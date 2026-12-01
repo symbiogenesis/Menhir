@@ -259,15 +259,14 @@ end) = struct
      address would require another layer of functorisation. *)
 
   let unprint : label -> address =
-    let accu = ref Label.Map.empty in
+    let reverse_mapping = LabelTable.create 1023 in
     iter begin fun addr ->
       let label = print addr in
-      accu := Label.Map.add label addr !accu
+      LabelTable.replace reverse_mapping label addr
     end;
-    let reverse_mapping = !accu in
     fun label ->
       try
-        Label.Map.find label reverse_mapping
+        LabelTable.find reverse_mapping label
       with Not_found ->
         Printf.eprintf "Argh! Cannot unprint %s.\n%!" (Label.export label);
         assert false
@@ -285,6 +284,8 @@ end) = struct
   let cfg =
     (* The control flow graph under construction. *)
     MRef.with_state Label.Map.empty @@ fun cfg ->
+    (* The set of the labels that appear in the domain of [cfg]. *)
+    let processed = LabelTable.create 1023 in
     (* A waiting queue of addresses for which we must generate code. *)
     let waiting = Queue.create() in
     (* Insert the entry points into the queue. *)
@@ -294,16 +295,17 @@ end) = struct
     (* Process the waiting queue. *)
     MQueue.repeat waiting @@ fun (addr : address) ->
     let label = print addr in
-    if not (Label.Map.mem label !cfg) then begin
+    if not (LabelTable.mem processed label) then begin
       (* Generate code for this address. *)
       let tblock = code addr in
       (* Add it to the control flow graph. *)
       cfg := Label.Map.add label tblock !cfg;
+      LabelTable.add processed label ();
       (* Examine the successors of this block and insert them into the
          queue, if they have not been processed already. (I am lazy, so
          I allow a label to be inserted several times into the queue.) *)
       tblock.block |> Block.successors @@ fun (target : label) ->
-      if not (Label.Map.mem target !cfg) then
+      if not (LabelTable.mem processed target) then
         Queue.add (unprint target) waiting
     end
 

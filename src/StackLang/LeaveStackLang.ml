@@ -1121,14 +1121,21 @@ let def_block label =
 
 module G = struct
   type node = label
-  let count = ref 0
-  let index =
-    Label.Map.map (fun _block -> MInt.postincrement count) program.cfg
-  let n = !count
+  (* The labels are numbered in increasing order. *)
+  let n = Label.Map.cardinal program.cfg
+  let index : int LabelTable.t =
+    let index = LabelTable.create n in
+    let count = ref 0 in
+    Label.Map.iter (fun label _block ->
+      LabelTable.add index label (MInt.postincrement count)
+    ) program.cfg;
+    index
   let index label =
-    Label.Map.find label index
+    LabelTable.find index label
+  let find =
+    StackLang.index program
   let successors yield label =
-    Block.successors yield (lookup program label).block
+    Block.successors yield (find label).block
   let iter yield =
     Label.Map.iter (fun label _block -> yield label) program.cfg
 end
