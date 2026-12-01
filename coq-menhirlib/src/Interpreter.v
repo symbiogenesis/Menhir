@@ -67,15 +67,24 @@ Definition reprove {P} `{Decidable P} (p : thunkP P) : P :=
   | right np => False_ind _ (np (p I))
   end.
 
+(* Expose the equality eliminator where we cast a semantic value, so
+   extraction can erase the symbol indices and equality computation. *)
+Local Notation "'cast_value' F eq a" :=
+  (eq_rect _ F a _ (reprove eq)) (at level 10, F, eq, a at level 9).
+
 (** Combination of reprove with eq_rect. *)
 Definition cast {T : Type} (F : T -> Type) {x y : T} (eq : thunkP (x = y))
                 {DEC : unit -> Decidable (x = y)}:
                 F x -> F y :=
   fun a => eq_rect x F a y (@reprove _ (DEC ()) eq).
 
+Lemma cast_value_eq T F (x : T) (eq : thunkP (x = x)) `{forall x y, Decidable (x = y)} a :
+  cast_value F eq a = a.
+Proof. by rewrite -Eqdep_dec.eq_rect_eq_dec. Qed.
+
 Lemma cast_eq T F (x : T) (eq : thunkP (x = x)) `{forall x y, Decidable (x = y)} a :
   cast F eq a = a.
-Proof. by rewrite /cast -Eqdep_dec.eq_rect_eq_dec. Qed.
+Proof. apply cast_value_eq. Qed.
 
 (** Input buffers and operations on them. **)
 CoInductive buffer : Type :=
@@ -187,7 +196,7 @@ unshelve refine
           return thunkP (prefix (t::q) (symb_stack_of_stack stk)) -> stack * A
        with
          | existT _ state_cur sem::stack_rec => fun Hp =>
-           let sem_conv := cast symbol_semantic_type _ sem in
+           let sem_conv := cast_value symbol_semantic_type _ sem in
            pop q _ stack_rec _ (action sem_conv)
          | [] => fun Hp => False_rect _ _
        end Hp
@@ -222,7 +231,7 @@ Proof.
   - destruct stk as [|[st sem]]=>/=; [by destruct pop_subproof0|].
     remember (pop_subproof t symbols_to_pop stk st Hp) as EQ eqn:eq. clear eq.
     generalize EQ. revert Hp action. rewrite <-(EQ I)=>Hp action ?.
-    rewrite cast_eq. rewrite IH. split.
+    rewrite cast_value_eq. rewrite IH. split.
     + intros. by constructor.
     + intros H. inversion H. by subst_existT.
 Qed.
@@ -305,7 +314,7 @@ refine
       let sem := eq_rect _ _ sem _ e in
       Progress_sr (existT noninitstate_type state_new sem::stk') buffer
     | None => fun Hval =>
-      let sem := cast symbol_semantic_type _ sem in
+      let sem := cast_value symbol_semantic_type _ sem in
       Accept_sr sem buffer
     end (fun _ => _))
    (fun _ => pop_state_valid _ _ _ _ _ _ _)).

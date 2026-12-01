@@ -88,7 +88,7 @@ Proof.
     generalize (Non_terminal_pt prod ptl). rewrite ->EQ. intros pt. by constructor.
   - intros Hstk'. destruct Hword1; [|by destruct Hstk'].
     generalize (reduce_step_subproof0 init prod [] (fun _ : True => Hstk')).
-    simpl in Hstk'. rewrite -Hstk' // => EQ. rewrite cast_eq.
+    simpl in Hstk'. rewrite -Hstk' // => EQ. rewrite cast_value_eq.
     exists (Non_terminal_pt prod ptl). by split.
 Qed.
 

@@ -647,7 +647,7 @@ Proof.
     change (ptl_sem ptl (prod_action prod))
       with (pt_sem (Non_terminal_pt prod ptl)).
     generalize (Non_terminal_pt prod ptl). clear ptl. destruct ptz.
-    + intros pt. f_equal. by rewrite cast_eq.
+    + intros pt. f_equal. by rewrite cast_value_eq.
     + edestruct Hgoto. eapply ptz_stack_compat_cons_state_has_future, Hstk0.
 Qed.
 
