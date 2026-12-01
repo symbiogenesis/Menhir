@@ -300,24 +300,10 @@ let encode_Shift s =
   else
     encode_ShiftDiscard s
 
-let encode_Fail =                   (*        00 *)
-  0
-
 (* Encodings of entries in the goto table. *)
 
 let encode_Goto node =              (* 1 + node *)
   1 + Lr1.encode node
-
-let encode_NoGoto =                 (* 0 *)
-  0
-
-(* Encodings of entries in the error bitmap. *)
-
-let encode_Error =                  (* 0 *)
-  0
-
-let encode_NoError =                (* 1 *)
-  1
 
 (* Encodings of terminal and nonterminal symbols in the production table. *)
 
@@ -351,47 +337,62 @@ let encode_bool b =
 
 (* Table generation. *)
 
-(* The action table. *)
+(* The action table and the error bitmap both omit the [#] column. *)
 
-let action node t =
+let action_width =
+  assert (Terminal.encode Terminal.sharp = Terminal.n - 1);
+  Terminal.n - 1
 
-  (* If this state has a default reduction, then the action table is
-     never looked up; this table entry is irrelevant. *)
-  if Lr1.has_default_reduction node then encode_Fail else
+(* The folds below build descending rows. Merge them in that order and
+   accumulate the result in ascending order. The reduction fold omits any
+   column already present in the shift row. *)
 
-  match SymbolMap.find (Symbol.T t) (Lr1.transitions node) with
-  | target ->
-      (* [node] has a transition to [target]. *)
-      encode_Shift target
+let rec merge_action_rows shifts reductions row =
+  match shifts, reductions with
+  | [], rest | rest, [] ->
+      List.rev_append rest row
+  | ((t, _) as shift) :: remaining_shifts,
+    ((u, _) as reduction) :: remaining_reductions ->
+      if t > u then
+        merge_action_rows remaining_shifts reductions (shift :: row)
+      else
+        merge_action_rows shifts remaining_reductions (reduction :: row)
 
-  | exception Not_found ->
-
-      match TerminalMap.find t (Lr1.reductions node) with
-      | prods ->
-          (* [node] has a reduction. *)
-          let prod = MList.single prods in
-          encode_Reduce prod
-
-      | exception Not_found ->
-          (* [node] has no action. *)
-          encode_Fail
-
-(* In the error bitmap and in the action table, the row that corresponds to
-   the special terminal symbol [#] is never accessed. Thus, we do not create
-   this row. This does not create a gap in the table, because this is the
-   right-most row. For sanity, we check this fact here. *)
-
-let () =
-  assert (Terminal.encode Terminal.sharp = Terminal.n - 1)
+let action_row node =
+  if Lr1.has_default_reduction node then
+    [] (* this row is never looked up *)
+  else
+    let transitions = Lr1.transitions node in
+    let shifts =
+      SymbolMap.fold (fun symbol target row ->
+        match symbol with
+        | Symbol.T t when not (Terminal.equal t Terminal.sharp) ->
+            (Terminal.encode t, encode_Shift target) :: row
+        | _ ->
+            row
+      ) transitions []
+    in
+    let reductions =
+      TerminalMap.fold (fun t prods row ->
+        if Terminal.equal t Terminal.sharp || SymbolMap.mem (Symbol.T t) transitions then
+          row (* a shift takes precedence over a reduction *)
+        else
+          (Terminal.encode t, encode_Reduce (MList.single prods)) :: row
+      ) (Lr1.reductions node) []
+    in
+    merge_action_rows shifts reductions []
 
 (* The goto table. *)
 
-let goto node nt =
-  try
-    let target = SymbolMap.find (Symbol.N nt) (Lr1.transitions node) in
-    encode_Goto target
-  with Not_found ->
-    encode_NoGoto
+let goto_row node =
+  SymbolMap.fold (fun symbol target row ->
+    match symbol with
+    | Symbol.N nt ->
+        (Nonterminal.encode nt, encode_Goto target) :: row
+    | Symbol.T _ ->
+        row
+  ) (Lr1.transitions node) []
+  |> List.rev
 
 (* The default reductions table. *)
 
@@ -405,25 +406,13 @@ let default_reduction node =
 (* Generate the table definitions. *)
 
 let action, marshal_error =
-  let matrix = Lr1.init (fun node -> Terminal.initx (action node)) in
-  let insignificant entry = (entry = encode_Fail) in
-  let action = marshal_2D_sparse_matrix "action" "action" insignificant matrix in
-  (* Every failing action is an error. Neither table is accessed in a state
-     with a default reduction. The packed action table no longer needs the
-     matrix, so reuse it for the error bitmap. *)
-  Array.iter (fun row ->
-    for j = 0 to Array.length row - 1 do
-      row.(j) <- if row.(j) = encode_Fail then encode_Error else encode_NoError
-    done
-  ) matrix;
-  action, prepare_2D_matrix "error" "error" matrix
+  let rows = Lr1.init action_row in
+  let action = marshal_2D_sparse_rows "action" "action" ~width:action_width rows in
+  let marshal_error = prepare_2D_bitmap "error" "error" ~width:action_width rows in
+  action, marshal_error
 
 let goto =
-  let insignificant entry = (entry = encode_NoGoto) in
-  marshal_2D_sparse_matrix "goto" "goto" insignificant @@
-  Lr1.init @@ fun node ->
-  Nonterminal.init @@ fun nt ->
-  goto node nt
+  marshal_2D_sparse_rows "goto" "goto" ~width:Nonterminal.n (Lr1.init goto_row)
 
 let error =
   marshal_error ()

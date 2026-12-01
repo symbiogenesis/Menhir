@@ -37,3 +37,8 @@ val compress :
   'a ->
   'a array array ->
   'a table
+
+(**[compress_sparse ~cols dummy rows] accepts rows whose significant entries
+   are listed in order of strictly increasing column index, with each column
+   index between zero (included) and [cols] (excluded). *)
+val compress_sparse : cols:int -> 'a -> (int * 'a) list array -> 'a table

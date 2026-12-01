@@ -208,24 +208,38 @@ let marshal_1D_array name x (a : int array) =
 
 (* 2D matrix: accessor function [x : int -> int -> int]. *)
 
-let prepare_2D_matrix name x (m : int matrix) =
+let marshal_2D_matrix name x (m : int matrix) =
   let width = matrix_width m in
-  let packed = PackedIntArray.pack (flatten m) in
+  marshal_1D_array name x (flatten m) @
+  [ def_inline x @@ unflatten width x ]
+
+(* Pack a bitmap directly from the positions of its set bits. [PackedIntArray]
+   stores the first bit in the most significant position of the first byte;
+   rows are contiguous, with padding only at the end of the matrix. *)
+
+let prepare_2D_bitmap name x ~width rows =
+  let bits = width * Array.length rows in
+  let bytes = Bytes.make (div bits 8) '\000' in
+  Array.iteri (fun i row ->
+    List.iter (fun (j, _) ->
+      let index = width * i + j in
+      let byte = index lsr 3 in
+      let mask = 0x80 lsr (index land 7) in
+      let c = Char.code (Bytes.get bytes byte) lor mask in
+      Bytes.set bytes byte (Char.chr c)
+    ) row
+  ) rows;
+  let packed = (1, Bytes.unsafe_to_string bytes) in
   fun () ->
     marshal_packed_1D_array name x packed @
     [ def_inline x @@ unflatten width x ]
 
-let marshal_2D_matrix name x m =
-  prepare_2D_matrix name x m ()
-
 (* 2D sparse matrix: accessor function [x : int -> int -> int]. *)
 
-let marshal_2D_sparse_matrix name x insignificant (m : int matrix) =
-  let displacement, data = compress insignificant 0 m in
+let marshal_sparse_table name x size population (displacement, data) =
   Report.log X.info
     "The %s table has %d entries; %d non-zero; %d compressed."
-    name (matrix_size m) (population insignificant m)
-    (Array.length displacement + Array.length data);
+    name size population (Array.length displacement + Array.length data);
   (* Define an accessor function for the displacement table. *)
   let x_disp = x ^ "_displacement" in
   marshal_1D_array (name ^ " displacement") x_disp displacement @
@@ -234,6 +248,22 @@ let marshal_2D_sparse_matrix name x insignificant (m : int matrix) =
   marshal_1D_array (name ^ " data") x_data data @
   (* Combine the two to obtain an accessor function [x] for the matrix. *)
   [ def_inline x @@ row_displacement_decode x_disp x_data ]
+
+let marshal_2D_sparse_matrix name x insignificant (m : int matrix) =
+  let table = compress insignificant 0 m in
+  marshal_sparse_table name x (matrix_size m) (population insignificant m) table
+
+let marshal_2D_sparse_rows name x ~width rows =
+  let table =
+    if Settings.pack_classic then
+      RowDisplacementEncodeClassic.compress_sparse ((=) 0) 0 rows
+    else
+      RowDisplacementEncode.compress_sparse ~cols:width 0 rows
+  in
+  let population =
+    Array.fold_left (fun total row -> total + List.length row) 0 rows
+  in
+  marshal_sparse_table name x (Array.length rows * width) population table
 
 (* Array of arrays: accessor function [x : int -> int list]. *)
 

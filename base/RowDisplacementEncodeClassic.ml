@@ -43,59 +43,10 @@ let[@inline] encode (displacement : int) : displacement =
 type 'a row =
     (int * 'a) list
 
-(* [compress insignificant dummy m n t] turns the two-dimensional
-   table [t] into a compressed table. The parameter [insignificant]
-   determines which data values are insignificant, and can thus be
-   overwritten with other values. The parameter [dummy] is used to
-   fill holes in the data array. [m] and [n] are the integer
-   dimensions of the table [t]. The type ['a] must support OCaml's
-   polymorphic equality test. *)
-
-let compress
-    (insignificant : 'a -> bool)
-    (dummy : 'a)
-    (m : int) (n : int)
-    (t : 'a array array)
-    : 'a table =
-
+let compress_sparse insignificant dummy rows : 'a table =
   let equal : 'a -> 'a -> bool = (=) in
-
-  (* Be defensive. *)
-
-  assert (Array.length t = m);
-  assert begin
-    for i = 0 to m - 1 do
-      assert (Array.length t.(i) = n)
-    done;
-    true
-  end;
-
-  (* This turns a row-as-array into a row-as-sparse-list. The row is
-     accompanied by its index [i] and by its rank (the number of its
-     significant entries, that is, the length of the row-as-a-list. *)
-
-  let sparse (i : int) (line : 'a array) : int * int * 'a row (* index, rank, row *) =
-
-    let rec loop (j : int) (rank : int) (row : 'a row) =
-      if j < 0 then
-        i, rank, row
-      else
-        let x = line.(j) in
-        if insignificant x then
-          loop (j - 1) rank row
-        else
-          loop (j - 1) (1 + rank) ((j, x) :: row)
-    in
-
-    loop (n - 1) 0 []
-
-  in
-
-  (* Construct an array of all rows, together with their index and rank. *)
-
-  let rows : (int * int * 'a row) array = (* index, rank, row *)
-    Array.mapi sparse t
-  in
+  let m = Array.length rows in
+  let rows = Array.mapi (fun i row -> i, List.length row, row) rows in
 
   (* Sort this array by decreasing rank. This does not have any impact
      on correctness, but reportedly improves compression. The
@@ -215,17 +166,23 @@ let compress
 
   displacement, InfiniteArray.domain data
 
-(* A simpler version of [compress], which does not require [m] and [n]
-   as arguments. *)
-
-let compress
-  (insignificant : 'a -> bool)
-  (dummy : 'a)
-  (t : 'a array array)
-  : 'a table =
-  let m = Array.length t in
-  if m = 0 then
-    [||], [||]
+let compress insignificant dummy t =
+  let sparsify line =
+    let rec loop j row =
+      if j < 0 then
+        row
+      else
+        let x = line.(j) in
+        if insignificant x then
+          loop (j - 1) row
+        else
+          loop (j - 1) ((j, x) :: row)
+    in
+    loop (Array.length line - 1) []
+  in
+  if Array.length t = 0 then
+    ([||], [||])
   else
     let n = Array.length t.(0) in
-    compress insignificant dummy m n t
+    assert (Array.for_all (fun row -> Array.length row = n) t);
+    compress_sparse insignificant dummy (Array.map sparsify t)

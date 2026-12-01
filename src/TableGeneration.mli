@@ -65,10 +65,12 @@ val marshal_irregular_3D_array: string -> var -> int array matrix -> valdefs
    function [x : int -> int -> int]. *)
 val marshal_2D_matrix: string -> var -> int matrix -> valdefs
 
-(**[prepare_2D_matrix] packs an integer matrix immediately, but delays
-   reporting its size and producing its definitions until called. The
-   returned function only retains the packed representation and metadata. *)
-val prepare_2D_matrix: string -> var -> int matrix -> unit -> valdefs
+(**[prepare_2D_bitmap] packs a bitmap immediately, but delays reporting its
+   size and producing its definitions until called. The row lists identify its
+   set columns. The returned function only retains the packed bitmap and
+   metadata. *)
+val prepare_2D_bitmap:
+  string -> var -> width:int -> (int * int) list array -> unit -> valdefs
 
 (**[marshal_2D_sparse_matrix] marshals a sparse 2D matrix. In a sparse matrix,
    some entries are considered insignificant: the user promises to never
@@ -79,5 +81,10 @@ val prepare_2D_matrix: string -> var -> int matrix -> unit -> valdefs
    is an accessor function [x : int -> int -> int]. *)
 val marshal_2D_sparse_matrix:
   string -> var -> (int -> bool) -> int matrix -> valdefs
+
+(**[marshal_2D_sparse_rows] is like [marshal_2D_sparse_matrix], with only
+   significant, nonzero entries, in strictly increasing column order. *)
+val marshal_2D_sparse_rows:
+  string -> var -> width:int -> (int * int) list array -> valdefs
 
 end (* Make *)

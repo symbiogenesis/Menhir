@@ -458,36 +458,13 @@ end (* Pack *)
    - Based on this information,
      construct a displacement table and a data table. *)
 
-let compress_nonempty (type a)
-  (insignificant : a -> bool) (dummy : a)
-  (t : a array array)
+let compress_sparse (type a) ~cols (dummy : a) (rows : a sparse_row array)
 : a table =
   let module C = struct
-
-  (* [sparsify] turns a dense row, represented as an array, into a sparse row. *)
-
-  let rec sparsify (line : a array) j (row : a sparse_row) =
-    if j < 0 then
-      row
-    else
-      let x = line.(j) in
-      if insignificant x then
-        sparsify line (j - 1) row
-      else
-        sparsify line (j - 1) ((j, x) :: row)
-
-  let[@inline] sparsify (line : a array) : a sparse_row =
-    sparsify line (Array.length line - 1) []
-
-  (* Construct an array of sparse rows. *)
-
-  let rows : a sparse_row array =
-    Array.map sparsify t
 
   (* Construct a merge plan; that is, gather compatible rows in groups. *)
 
   let merge_plan : group list =
-    let cols = Array.length t.(0) in (* this requires [t] to be nonempty *)
     merge_rows rows cols
 
   (* [compare_cells] compares two cells that originate in two rows that we
@@ -547,7 +524,7 @@ let compress_nonempty (type a)
 
   (* Allocate and populate the displacement and data arrays. *)
 
-  let displacement : int array = Array.make (Array.length t) 0
+  let displacement : int array = Array.make (Array.length rows) 0
   let data : a array = Array.make width dummy
 
   let store offset rgroup =
@@ -564,10 +541,20 @@ let compress_nonempty (type a)
   (* Return the compressed tables. *)
   in C.(displacement, data)
 
-(* The case where [t] has length zero must be dealt with separately. *)
-
 let compress insignificant dummy t =
+  let rec sparsify line j row =
+    if j < 0 then
+      row
+    else
+      let x = line.(j) in
+      if insignificant x then
+        sparsify line (j - 1) row
+      else
+        sparsify line (j - 1) ((j, x) :: row)
+  in
   if Array.length t = 0 then
     ([||], [||])
   else
-    compress_nonempty insignificant dummy t
+    let cols = Array.length t.(0) in
+    let rows = Array.map (fun line -> sparsify line (Array.length line - 1) []) t in
+    compress_sparse ~cols dummy rows
