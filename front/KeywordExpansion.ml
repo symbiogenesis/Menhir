@@ -14,11 +14,17 @@ open Keyword
 open IL
 open ILConstruction
 
-module Make (G : sig val grammar : grammar end) = struct
+module Make
+  (G : sig val grammar : grammar end)
+  (C : sig val channel : Report.channel val warn_nullable_positions : bool end)
+= struct
 open G
+open C
 
-(* Determine which symbols are nullable and which symbols generate a subset of
-   {epsilon}. This is used to optimize the expansion of $symbolstartpos. *)
+(* Determine which symbols are nullable, which symbols generate a subset of
+   {epsilon}, and which symbols can start with a nullable symbol followed by at
+   least one more symbol. This is used to optimize and validate the expansion
+   of position keywords. *)
 
 module Nullable =
   Nullable.Make(G)
@@ -29,6 +35,9 @@ module NonEpsilon =
   NonEpsilon.Make(G)
 let epsilon : symbol -> bool =
   fun nt -> not (NonEpsilon.symbol nt)
+
+module StartsWithNullable =
+  StartsWithNullable.Make(G)
 
 (* [symbolstartpos producers i n] constructs an expression which, beginning at
    index [i], looks for the first non-empty producer and returns its start
@@ -59,7 +68,18 @@ let epsilon : symbol -> bool =
    symbol, once inlined, can be seen to be a sequence of empty and nonempty
    symbols. *)
 
-let rec symbolstartpos producers i n
+let check_starts_with_nullable branch_pos producer =
+  if warn_nullable_positions then
+    match StartsWithNullable.symbol producer.prod_symbol with
+    | Some s ->
+        Report.warning channel [branch_pos]
+          "the computation of $symbolstartpos or $sloc inspects symbol %s,\n\
+           which can start with the nullable symbol %s."
+          producer.prod_symbol s
+    | None ->
+        ()
+
+let rec symbolstartpos branch_pos producers i n
 : IL.expr * KeywordSet.t =
   if i = n then
     (* Return [$endpos]. *)
@@ -77,17 +97,20 @@ let rec symbolstartpos producers i n
     and x = prod_id producer in
     let startp = Position (RightNamed x, WhereStart, FlavorPosition)
     and   endp = Position (RightNamed x, WhereEnd,   FlavorPosition) in
-    if not (nullable symbol) then
+    if not (nullable symbol) then begin
+      check_starts_with_nullable branch_pos producer;
       (* The start and end positions must differ. *)
       EVar (kposvar startp),
       KeywordSet.singleton startp
+    end
     else
-      let continue, keywords = symbolstartpos producers (i + 1) n in
+      let continue, keywords = symbolstartpos branch_pos producers (i + 1) n in
       if epsilon symbol then
         (* The start and end positions must be the same. *)
         continue,
         keywords
-      else
+      else begin
+        check_starts_with_nullable branch_pos producer;
         (* In the general case, a runtime test is required. *)
         EIfThenElse (
           EApp (EVar "(!=)", [ EVar (kposvar startp); EVar (kposvar endp) ]),
@@ -95,6 +118,7 @@ let rec symbolstartpos producers i n
           continue
         ),
         KeywordSet.add startp (KeywordSet.add endp keywords)
+      end
 
 (* [define keyword1 f keyword2] macro-expands [keyword1] as [f(keyword2)],
    where [f] is a function of expressions to expressions. *)
@@ -152,10 +176,10 @@ let expand_ofs keyword action =
 (* [$symbolstartpos] is expanded into a cascade of [if] constructs, modeled
    after [Parsing.symbol_start_pos]. *)
 
-let expand_symbolstartpos producers n keyword action =
+let expand_symbolstartpos branch_pos producers n keyword action =
   match keyword with
   | Position (Left, WhereSymbolStart, FlavorPosition) ->
-      let expansion, keywords = symbolstartpos producers 0 n in
+      let expansion, keywords = symbolstartpos branch_pos producers 0 n in
       Action.define keyword keywords
         (mlet [ PVar (kposvar keyword) ] [ expansion ])
         action
@@ -167,17 +191,24 @@ let expand_symbolstartpos producers n keyword action =
 
 (* [$startpos] and [$endpos] are expanded away.  *)
 
-let expand_startend producers n keyword action =
+let expand_startend branch_pos producers n keyword action =
   match keyword with
   | Position (Left, WhereStart, flavor) ->
 
       (* [$startpos] is defined as [$startpos($1)] if this production has
          nonzero length and [$endpos($0)] otherwise. *)
       define keyword (fun e -> e) (
-        if n > 0 then
-          let x = prod_id (List.hd producers) in
+        if n > 0 then begin
+          let first = List.hd producers in
+          let x = prod_id first in
+          if warn_nullable_positions && nullable first.prod_symbol then
+            Report.warning channel [branch_pos]
+              "using $startpos, $loc, or $startofs in a production whose\n\
+               first symbol (%s) is nullable may yield an unexpected position;\n\
+               consider using $symbolstartpos or $sloc."
+              first.prod_symbol;
           Position (RightNamed x, WhereStart, flavor)
-        else
+        end else
           Position (Before, WhereEnd, flavor)
       ) action
 
@@ -208,7 +239,7 @@ let expand_round f action =
    do this in this order because each round can cause new keywords to appear,
    which must eliminated by the following rounds. *)
 
-let expand_action producers action =
+let expand_action branch_pos producers action =
   let n = List.length producers in
 
   (* Expand [loc] keywords away first. *)
@@ -222,18 +253,18 @@ let expand_action producers action =
 
   (* Expand [$symbolstartpos] away. *)
 
-  let action = expand_round (expand_symbolstartpos producers n) action in
+  let action = expand_round (expand_symbolstartpos branch_pos producers n) action in
 
   (* Then, expand away the non-[ofs] keywords. *)
 
-  let action = expand_round (expand_startend producers n) action in
+  let action = expand_round (expand_startend branch_pos producers n) action in
 
   action
 
 (* Put everything together. *)
 
 let expand_branch branch =
-  { branch with action = expand_action branch.producers branch.action }
+  { branch with action = expand_action branch.branch_position branch.producers branch.action }
 
 let expand_rule rule =
   { rule with branches = List.map expand_branch rule.branches }
@@ -243,7 +274,11 @@ let grammar =
 
 end (* Make *)
 
-let expand grammar =
+let expand channel warn_nullable_positions grammar =
   let module G = struct let grammar = grammar end in
-  let module M = Make(G) in
+  let module C = struct
+    let channel = channel
+    let warn_nullable_positions = warn_nullable_positions
+  end in
+  let module M = Make(G)(C) in
   M.grammar

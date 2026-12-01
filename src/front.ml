@@ -313,8 +313,9 @@ let grammar =
 (* Expand away some of the position keywords. *)
 
 let grammar =
+  monitor @@ fun c ->
   Time.time "Expanding away certain position keywords" @@ fun () ->
-  KeywordExpansion.expand grammar
+  KeywordExpansion.expand c Settings.warn_nullable_positions grammar
 
 (* ------------------------------------------------------------------------- *)
 

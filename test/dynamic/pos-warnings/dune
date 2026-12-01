@@ -1,0 +1,66 @@
+(rule
+  (target unsafe_symbolstartpos_default.err)
+  (deps unsafe_symbolstartpos.mly)
+  (action
+    (with-stderr-to %{target}
+      (with-accepted-exit-codes 0
+        (run menhir --no-code-generation --strict %{deps})))))
+
+(rule
+  (target unsafe_symbolstartpos.err)
+  (deps unsafe_symbolstartpos.mly)
+  (action
+    (with-stderr-to %{target}
+      (with-accepted-exit-codes 0
+        (run menhir --no-code-generation --warn-nullable-positions %{deps})))))
+
+(rule
+  (target unsafe_symbolstartpos_strict.err)
+  (deps unsafe_symbolstartpos.mly)
+  (action
+    (with-stderr-to %{target}
+      (with-accepted-exit-codes 1
+        (run menhir --no-code-generation --strict --warn-nullable-positions %{deps})))))
+
+(rule
+  (target safe_symbolstartpos.err)
+  (deps safe_symbolstartpos.mly)
+  (action
+    (with-stderr-to %{target}
+      (with-accepted-exit-codes 0
+        (run menhir --no-code-generation --strict --warn-nullable-positions %{deps})))))
+
+(rule
+  (target nullable_startpos_default.err)
+  (deps nullable_startpos.mly)
+  (action
+    (with-stderr-to %{target}
+      (with-accepted-exit-codes 0
+        (run menhir --no-code-generation --strict %{deps})))))
+
+(rule
+  (target nullable_startpos_warn.err)
+  (deps nullable_startpos.mly)
+  (action
+    (with-stderr-to %{target}
+      (with-accepted-exit-codes 0
+        (run menhir --no-code-generation --warn-nullable-positions %{deps})))))
+
+(rule
+  (target nullable_startpos_strict.err)
+  (deps nullable_startpos.mly)
+  (action
+    (with-stderr-to %{target}
+      (with-accepted-exit-codes 1
+        (run menhir --no-code-generation --strict --warn-nullable-positions %{deps})))))
+
+(test
+  (name test)
+  (deps
+    unsafe_symbolstartpos_default.err
+    unsafe_symbolstartpos.err
+    unsafe_symbolstartpos_strict.err
+    safe_symbolstartpos.err
+    nullable_startpos_default.err
+    nullable_startpos_warn.err
+    nullable_startpos_strict.err))

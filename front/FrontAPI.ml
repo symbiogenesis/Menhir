@@ -100,3 +100,15 @@ module type TOKEN_TYPE_SETTINGS = sig
   val mode: [ `DefineTokenType | `UseExternalTokenType of string]
 
 end
+
+module type KEYWORD_EXPANSION_SETTINGS = sig
+
+  (**[warn_nullable_positions] determines whether warnings should be emitted
+     for nullable-prefix position pitfalls: when [$symbolstartpos] or [$sloc]
+     inspects a right-hand side symbol that can start with a nullable symbol
+     followed by another symbol, or when [$startpos], [$loc], or [$startofs]
+     is used in a non-empty production whose first right-hand side symbol is
+     nullable. *)
+  val warn_nullable_positions: bool
+
+end

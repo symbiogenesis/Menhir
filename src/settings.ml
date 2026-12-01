@@ -352,6 +352,9 @@ let kill_priorities =
 let avoid_eos =
   ref false
 
+let warn_nullable_positions =
+  ref false
+
 (* When new command line options are added, please update both the manual
    in [doc/manual.tex] and the man page in [doc/menhir.1]. *)
 
@@ -490,6 +493,7 @@ let options = [
   "--unused-tokens", Arg.Set ignore_all_unused_tokens, " Do not warn about any unused token";
   "--update-errors", Arg.String set_update_errors, "<filename> Update auto-comments in a .messages file";
   "--version", Arg.Set version, " Show version number and exit";
+  "--warn-nullable-positions", Arg.Set warn_nullable_positions, " Warn on nullable-prefix position issues";
   "-b", Arg.Set_string base, "<basename> Synonymous with --base <basename>";
   "-lg", Arg.Set_int Channels.logG, " Synonymous with --log-grammar";
   "-la", Arg.Set_int Channels.logA, " Synonymous with --log-automaton";
@@ -950,3 +954,6 @@ let kill_priorities =
 
 let avoid_eos =
   !avoid_eos
+
+let warn_nullable_positions =
+  !warn_nullable_positions
