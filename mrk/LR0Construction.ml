@@ -493,8 +493,15 @@ type t =
    where g is the number of items in the source LR(0) state. Items are
    numbered in the order of presentation by [Item.Set.fold]. *)
 
-type symbolic_transition_target =
-    node * SymbolicLookahead.t array
+(* The field [target] is mutable because, while the automaton is under
+   construction, a transition can be created before its target state has
+   received a number. This field is never modified once the construction of
+   the automaton is over. *)
+
+type symbolic_transition_target = {
+  mutable target: node;
+  lookahead: SymbolicLookahead.t array;
+}
 
 (* The automaton is represented by (growing) arrays of states (sets of items),
    symbolic transition information, and symbolic reduction information,
@@ -611,23 +618,40 @@ let rec explore (symbol : Symbol.t option) (kernel : kernel) : node =
     InfiniteArray.set _reverse_reductions k rev_reds;
 
     (* For each transition, extract the kernel of the target state and the
-       symbolic lookahead sets of its items. This is done for all transitions
-       before any of them is explored, so that the map [trans], which is much
-       more bulky than these arrays, can be reclaimed at once, as opposed to
-       being kept alive throughout the exploration of the states that lie
-       beyond this one. Because the exploration is depth-first, the opposite
-       choice would keep a map alive for every state along the current path,
-       and would force the garbage collector to repeatedly traverse them. *)
+       symbolic lookahead sets of its items, and create the transition. This
+       is done for all transitions before any target state is explored, so
+       that the map [trans], which is bulky, can be reclaimed at once, as
+       opposed to being kept alive throughout the exploration of the states
+       that lie beyond this one. Because the exploration is depth-first, the
+       opposite choice would keep a map alive for every state along the
+       current path, and would force the garbage collector to repeatedly
+       traverse them. *)
 
-    let targets = SymbolMap.map split trans in
+    (* If the target state exists already, then its number is recorded at
+       once, and its kernel is dropped. Otherwise, the transition is created
+       with a dummy target and is added to a list of pending transitions. *)
 
-    (* Explore the transitions to further LR(0) states. *)
-
+    let pending = ref [] in
     InfiniteArray.set _transitions k (
-      targets |> SymbolMap.mapi @@ fun symbol (kernel, lookahead) ->
-      let (k : node) = explore (Some symbol) kernel in
-      ((k, lookahead) : symbolic_transition_target)
+      trans |> SymbolMap.mapi @@ fun symbol symbolic_state ->
+      let kernel, lookahead = split symbolic_state in
+      match KernelTable.find map kernel with
+      | target ->
+          { target; lookahead }
+      | exception Not_found ->
+          let transition = { target = -1; lookahead } in
+          pending := (symbol, kernel, transition) :: !pending;
+          transition
     );
+
+    (* Explore the pending transitions, by increasing order of symbols. This
+       creates the missing target states in the same order as if all of the
+       transitions were explored by increasing order of symbols, since
+       exploring a transition whose target state exists has no effect. *)
+
+    List.rev !pending |> List.iter begin fun (symbol, kernel, transition) ->
+      transition.target <- explore (Some symbol) kernel
+    end;
 
     k
 
@@ -682,12 +706,12 @@ let get_start node =
 
 let outgoing_edges node =
   InfiniteArray.get _transitions node
-  |> SymbolMap.map @@ fun (target, _) ->
+  |> SymbolMap.map @@ fun { target; _ } ->
      target
 
 let foreach_outgoing_edge node yield =
   InfiniteArray.get _transitions node
-  |> SymbolMap.iter @@ fun symbol (target, _) ->
+  |> SymbolMap.iter @@ fun symbol { target; _ } ->
      yield symbol target
 
 let outgoing_symbols node f =
@@ -832,24 +856,24 @@ let interpret (s : t) (sls : SymbolicLookahead.t) : TerminalSet.t =
 let transitions (s : t) : t SymbolMap.t =
   let (k, _) = s in
   InfiniteArray.get _transitions k
-  |> SymbolMap.map @@ fun ((k, sr) : symbolic_transition_target) ->
+  |> SymbolMap.map @@ fun { target = k; lookahead = sr } ->
      (k, Array.map (interpret s) sr)
 
 let foreach_successor (s : t) (yield : t -> unit) : unit =
   let (k, _) = s in
   InfiniteArray.get _transitions k
-  |> SymbolMap.iter @@ fun _symbol ((k', sr) : symbolic_transition_target) ->
+  |> SymbolMap.iter @@ fun _symbol { target = k'; lookahead = sr } ->
      yield (k', Array.map (interpret s) sr)
 
 let map_transitions (s : t) (f : t -> 'a) : 'a SymbolMap.t =
   let (k, _) = s in
   InfiniteArray.get _transitions k
-  |> SymbolMap.map @@ fun ((k', sr) : symbolic_transition_target) ->
+  |> SymbolMap.map @@ fun { target = k'; lookahead = sr } ->
      f (k', Array.map (interpret s) sr)
 
 let transition symbol (s : t) : t =
   let (k, _) = s in
-  let ((k, sr) : symbolic_transition_target) =
+  let { target = k; lookahead = sr } =
     try
       SymbolMap.find symbol (InfiniteArray.get _transitions k)
     with Not_found ->
