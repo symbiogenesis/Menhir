@@ -19,7 +19,10 @@
    Stdlib.Set and Baby. *)
 
 (**A set. *)
-type 'a tree
+type 'a tree = private
+  | TLeaf
+  | TSingle of 'a
+  | TNode of { l : 'a tree; v : 'a; r : 'a tree; w : int }
 
 (**The empty set. *)
 val empty: 'a tree

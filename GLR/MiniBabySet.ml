@@ -11,14 +11,18 @@
 (* This is a stripped-down copy of the weight-balanced binary trees found in
    the library Baby by François Pottier. *)
 
+(* Weight invariant: weight 1 <=> TLeaf, weight 2 <=> TSingle, weight >= 3 <=> TNode. *)
 type 'v tree =
   | TLeaf
+  | TSingle of 'v
   | TNode of { l : 'v tree; v : 'v; r : 'v tree; w : int }
 
 let[@inline] weight t =
   match t with
   | TLeaf ->
       1
+  | TSingle _ ->
+      2
   | TNode { w; _ } ->
       w
 
@@ -48,12 +52,13 @@ let[@inline] siblings l r =
 
 let rec check t =
   match t with
-  | TLeaf ->
+  | TLeaf | TSingle _ ->
       ()
   | TNode { l; r; w; _ } ->
       check l;
       check r;
       assert (w = weight l + weight r);
+      assert (w >= 3);
       assert (siblings l r)
 
 let[@inline] create'' w l v r =
@@ -62,7 +67,8 @@ let[@inline] create'' w l v r =
      can temporarily create a node that does not satisfy the invariant.
   assert (siblings l r);
    *)
-  TNode { l; v; r; w }
+  if w = 2 then TSingle v
+  else TNode { l; v; r; w }
 
 let[@inline] create l v r =
   let w = weight l + weight r in
@@ -74,8 +80,7 @@ let[@inline] create' wl l v wr r =
   create'' w l v r
 
 let[@inline] singleton x =
-  let w = 2 in
-  create'' w TLeaf x TLeaf
+  TSingle x
 
 let impossible () =
   assert false
@@ -83,20 +88,24 @@ let impossible () =
 let rotate_left l v r =
   match r with
   | TLeaf -> impossible()
+  | TSingle rv ->
+      create (create l v TLeaf) rv TLeaf
   | TNode { l = rl; v = rv; r = rr; _ } ->
-  create (create l v rl) rv rr
+      create (create l v rl) rv rr
 
 let rotate_right l v r =
   match l with
   | TLeaf -> impossible()
+  | TSingle lv ->
+      create TLeaf lv (create TLeaf v r)
   | TNode { l = ll; v = lv; r = lr; _ } ->
-  create ll lv (create lr v r)
+      create ll lv (create lr v r)
 
 let balance_right_heavy wl l v wr r =
   assert (wl = weight l && wr = weight r);
   assert (right_heavy wl wr);
   match r with
-  | TLeaf -> impossible()
+  | TLeaf | TSingle _ -> impossible()
   | TNode { l = rl; v = rv; r = rr; _ } ->
   let wrl = weight rl in
   let wrr = wr - wrl in
@@ -112,7 +121,7 @@ let balance_left_heavy wl l v wr r =
   assert (wl = weight l && wr = weight r);
   assert (left_heavy wl wr);
   match l with
-  | TLeaf -> impossible()
+  | TLeaf | TSingle _ -> impossible()
   | TNode { l = ll; v = lv; r = lr; _ } ->
   let wll = weight ll in
   let wlr = wl - wll in
@@ -223,7 +232,15 @@ let empty =
 let rec add cmp x t =
   match t with
   | TLeaf ->
-      singleton x
+      TSingle x
+  | TSingle v ->
+      let c = cmp x v in
+      if c = 0 then
+        t
+      else if c < 0 then
+        TNode { l = TSingle x; v; r = TLeaf; w = 3 }
+      else
+        TNode { l = TLeaf; v; r = TSingle x; w = 3 }
   | TNode { l; v; r; _ } ->
       let c = cmp x v in
       if c = 0 then
@@ -238,7 +255,14 @@ let rec add cmp x t =
 let rec add_absent cmp x t =
   match t with
   | TLeaf ->
-      singleton x
+      TSingle x
+  | TSingle v ->
+      let c = cmp x v in
+      assert (c <> 0);
+      if c < 0 then
+        TNode { l = TSingle x; v; r = TLeaf; w = 3 }
+      else
+        TNode { l = TLeaf; v; r = TSingle x; w = 3 }
   | TNode { l; v; r; _ } ->
       let c = cmp x v in
       assert (c <> 0);
@@ -253,6 +277,8 @@ let rec mem cmp x t =
   match t with
   | TLeaf ->
       false
+  | TSingle v ->
+      cmp x v = 0
   | TNode { l; v; r; _ } ->
       let c = cmp x v in
       c = 0 || mem cmp x (if c < 0 then l else r)
@@ -261,6 +287,8 @@ let rec find cmp x t =
   match t with
   | TLeaf ->
       None
+  | TSingle v ->
+      if cmp x v = 0 then Some v else None
   | TNode { l; v; r; _ } ->
       let c = cmp x v in
       if c = 0 then Some v
@@ -270,6 +298,8 @@ let rec iter f t =
   match t with
   | TLeaf ->
       ()
+  | TSingle v ->
+      f v
   | TNode { l; v; r; _ } ->
       iter f l; f v; iter f r
 
@@ -277,22 +307,21 @@ let rec for_all p t =
   match t with
   | TLeaf ->
       true
+  | TSingle v ->
+      p v
   | TNode { l; v; r; _ } ->
       for_all p l && p v && for_all p r
 
 let[@inline] is_singleton t =
   match t with
-  | TLeaf ->
+  | TSingle _ ->
+      true
+  | TLeaf | TNode _ ->
       false
-  | TNode { w; _ } ->
-      (* [w] is [weight t]. The weight of a singleton is 2. Relying on the
-         weight removes the need to read the fields [l] and [r]. *)
-      w = 2
 
 let[@inline] extract_singleton t =
   match t with
-  | TNode { l; v; r; w } ->
-      assert (l = TLeaf && r = TLeaf && w = 2);
+  | TSingle v ->
       v
-  | _ ->
+  | TLeaf | TNode _ ->
       assert false

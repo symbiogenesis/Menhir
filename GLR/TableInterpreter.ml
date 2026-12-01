@@ -124,6 +124,19 @@ module[@inline] Make (T : TABLES) = struct
       assert (opcode = ua_ShiftOpcode || opcode = ua_ReduceOpcode);
       if opcode = ua_ShiftOpcode then `Shift param else `Reduce param
 
+    let[@inline] unique_action_code (s : state) input =
+      let c = T.default_reduction s in
+      if c <> dr_NoDefRed then
+        ((decode_DefRed c) lsl 2) lor ua_ReduceOpcode
+      else
+        let token = Input.lookahead input in
+        let t = T.token2terminal token in
+        if T.unique_action_bitmap s t = uab_Fail then ua_Fail
+        else
+          let action = T.unique_action s t in
+          assert (action <> ua_Fail);
+          action
+
   end (* State *)
 
 end

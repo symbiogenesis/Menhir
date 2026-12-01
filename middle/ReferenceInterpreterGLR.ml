@@ -235,6 +235,35 @@ module Data = struct
           let t = Input.lookahead input in
           (force unique_action).(s).(Terminal.encode t)
 
+    let unique_action_code_tbl : int matrix =
+      lazy (
+        Lr1.init @@ fun s ->
+        Terminal.init @@ fun t ->
+        let shift : state option =
+          if tabulate then (force shifts).(encode s).(Terminal.encode t)
+          else shift s t
+        and prods : production list =
+          if tabulate then (force reductions).(encode s).(Terminal.encode t)
+          else reduce s t
+        in
+        match shift, prods with
+        | None, [] -> 0
+        | Some s', [] -> (s' lsl 2) lor 2
+        | None, [prod] -> (prod lsl 2) lor 1
+        | Some _, _ :: _
+        | None, _ :: _ :: _ -> 3
+      )
+
+    let unique_action_code (s : state) input =
+      match Lr1.test_default_reduction (decode s) with
+      | Some (prod, ts) ->
+          let prod = Production.encode prod in
+          maybe_lookahead ts input;
+          (prod lsl 2) lor 1
+      | None ->
+          let t = Input.lookahead input in
+          (force unique_action_code_tbl).(s).(Terminal.encode t)
+
   end (* State *)
 
 end

@@ -122,6 +122,11 @@ module type DATA = sig
     val unique_action : state -> token input ->
       [`Shift of state | `Reduce of production | `Fail | `Fork ]
 
+    (**[unique_action_code state input] returns an unboxed integer encoding
+       the unique action: [0] for Fail, [3] for Fork, [(prod lsl 2) lor 1]
+       for Reduce, and [(state lsl 2) lor 2] for Shift. *)
+    val unique_action_code : state -> token input -> int
+
   end
 
 end

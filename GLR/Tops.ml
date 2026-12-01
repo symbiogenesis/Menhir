@@ -213,6 +213,15 @@ let[@inline] find tops (state : state) =
   assert (node.date <= tops.now);
   if node.date = tops.now then Some node else None
 
+let[@inline] find_or_sentinel tops (state : state) =
+  let s = (state :> int) in
+  let node = tops.table.(s) in
+  assert (node.date <= tops.now);
+  if node.date = tops.now then node else sentinel
+
+let[@inline] is_sentinel (node : node) =
+  node == sentinel
+
 let[@inline] bump tops =
   (* Bump the date. *)
   tops.now <- tops.now + 1;

@@ -35,6 +35,14 @@ end) : sig
      in the set [tops]. *)
   val find : t -> state -> node option
 
+  (**[find_or_sentinel tops state] returns the node whose state is [state] in
+     [tops], or a sentinel node (satisfying [is_sentinel]) if absent. *)
+  val find_or_sentinel : t -> state -> node
+
+  (**[is_sentinel node] tests whether [node] is the sentinel returned by
+     [find_or_sentinel]. *)
+  val is_sentinel : node -> bool
+
   (**[iter tops] enumerates the nodes in the set [tops]. *)
   val iter : t -> (node -> unit) -> unit
 
