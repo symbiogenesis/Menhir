@@ -305,9 +305,13 @@ module Pack : sig
 
 end = struct
 
-  type table = V.vector
-  let create = V.create
-  let width = V.width
+  type table = {
+    occupancy: V.vector;
+    last_offset: (S.t, int) Hashtbl.t;
+  }
+
+  let create () = { occupancy = V.create (); last_offset = Hashtbl.create 16 }
+  let width table = V.width table.occupancy
 
   (* [valid v a] determines whether the address [a] is valid with respect
      to the vector [v], that is, less than the length of this vector. *)
@@ -443,8 +447,22 @@ end = struct
 
   let add table row =
     let index, cells = import row in
-    let offset = add table 0 0 cells in
-    offset - index
+    if S.is_empty cells then
+      0
+    else (
+      (* For rows with the same normalized shape, only the occupancy changes
+         between searches. It only grows, so previously rejected positions
+         are still unavailable, as is the position where we placed the last
+         row. Resume immediately after it to preserve first-fit packing. *)
+      let start =
+        match Hashtbl.find_opt table.last_offset cells with
+        | None -> 0
+        | Some offset -> offset + 1
+      in
+      let offset = add table.occupancy (start / A.bound) (start mod A.bound) cells in
+      Hashtbl.replace table.last_offset cells offset;
+      offset - index
+    )
 
 end (* Pack *)
 
