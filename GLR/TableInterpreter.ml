@@ -64,8 +64,7 @@ module[@inline] Make (T : TABLES) = struct
       (* If there is one, then there are no transitions. *)
       if T.default_reduction s = dr_NoDefRed then
       (* There is no default reduction. Request the lookahead symbol. *)
-      let token = Input.lookahead input in
-      let t = T.token2terminal token in
+      let t = Input.lookahead_terminal input T.token2terminal in
       (* Consult the shift bitmap. *)
       if T.shift_bitmap s t = sb_DoNotFail then
       (* The shift bitmap says "go". Consult the shift table. *)
@@ -80,8 +79,7 @@ module[@inline] Make (T : TABLES) = struct
       let c = T.default_reduction s in
       if c <> dr_NoDefRed then yield (decode_DefRed c) else
       (* There is no default reduction. Request the lookahead symbol. *)
-      let token = Input.lookahead input in
-      let t = T.token2terminal token in
+      let t = Input.lookahead_terminal input T.token2terminal in
       (* Consult the reductions table. *)
       List.iter yield (T.reductions s t)
 
@@ -111,8 +109,7 @@ module[@inline] Make (T : TABLES) = struct
       let c = T.default_reduction s in
       if c <> dr_NoDefRed then `Reduce (decode_DefRed c) else
       (* There is no default reduction. Request the lookahead symbol. *)
-      let token = Input.lookahead input in
-      let t = T.token2terminal token in
+      let t = Input.lookahead_terminal input T.token2terminal in
       (* Consult the unique action bitmap. *)
       if T.unique_action_bitmap s t = uab_Fail then `Fail else
       (* Consult the unique action table.  *)
@@ -129,8 +126,7 @@ module[@inline] Make (T : TABLES) = struct
       if c <> dr_NoDefRed then
         ((decode_DefRed c) lsl 2) lor ua_ReduceOpcode
       else
-        let token = Input.lookahead input in
-        let t = T.token2terminal token in
+        let t = Input.lookahead_terminal input T.token2terminal in
         if T.unique_action_bitmap s t = uab_Fail then ua_Fail
         else
           let action = T.unique_action s t in

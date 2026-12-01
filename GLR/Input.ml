@@ -9,7 +9,55 @@
 (******************************************************************************)
 
 open Lexing
-module V = MiniVector
+
+(* The positions of the tokens that have been consumed are stored in chunks.
+   A chunk holds the positions of [chunk_tokens] consecutive tokens: the start
+   and end positions of the token whose index in the chunk is [i] are stored
+   at offsets [2 * i] and [2 * i + 1]. A spine, an array of chunks, gives
+   access to the chunks. Thus, the position of an arbitrary token is found in
+   constant time, and, in contrast with a pair of vectors that grow by
+   doubling, positions are never copied when the input grows: only the spine,
+   which is 128 times shorter than the input, is ever reallocated.
+
+   A chunk occupies 256 words, which is the size of the largest block that
+   OCaml allocates in the minor heap. Most of the time, therefore, the chunk
+   that is being filled is still young, and writing a position into it is
+   cheap.
+
+   As an exception, so as to keep the cost of parsing a very short input low,
+   the first chunk begins its life as a short array and is reallocated, with
+   doubled length, until it reaches its full size. *)
+
+let chunk_bits =
+  7
+
+let chunk_tokens =
+  1 lsl chunk_bits
+
+let chunk_mask =
+  chunk_tokens - 1
+
+let chunk_size =
+  2 * chunk_tokens
+
+let initial_chunk_size =
+  8
+
+(* The state of the one-place buffer that holds the lookahead token is
+   described by the integer field [terminal], as follows. *)
+
+(**No token has been read. The field [lookahead_token] is meaningless. *)
+let empty =
+  -2
+
+(**A token has been read and is stored in the field [lookahead_token].
+   Its integer code has not been computed yet. *)
+let unknown =
+  -1
+
+(* A nonnegative value of the field [terminal] indicates that a token has been
+   read and is stored in the field [lookahead_token] and that [terminal] is
+   the integer code of this token. *)
 
 type 'token input = {
 
@@ -20,17 +68,29 @@ type 'token input = {
   (**The lexing buffer. *)
 
   mutable lookahead_token: 'token;
-  (**The first unconsumed token may or may not have been obtained already
-     from the lexer. This field should have type ['token option]. To avoid
-     allocating an option, we use the address of the [input] object itself
-     as a sentinel value, standing for [None]. (Cute, eh?) (Danger!)
-     We save 2 words of memory per token, and about 2% in time, it seems. *)
+  (**The first unconsumed token, if it has been obtained already from the
+     lexer. This field should have type ['token option]. To avoid allocating
+     an option, we rely on the field [terminal] to tell whether this field
+     currently holds a token. This field must be read only if [terminal] is
+     not [empty]. *)
 
-  startpos: position V.vector;
-  (**A vector of the start positions of the tokens that we have consumed. *)
+  mutable terminal: int;
+  (**The state of the lookahead buffer; see above. *)
 
-  endpos: position V.vector;
-  (**A vector of the end positions of the tokens that we have consumed. *)
+  mutable count: int;
+  (**The number of tokens that have been consumed. *)
+
+  mutable chunk: position array;
+  (**The chunk that receives the positions of the next token to be consumed,
+     unless [count] is a multiple of [chunk_tokens], in which case this chunk
+     does not exist yet. This chunk is also the last element of the spine. *)
+
+  mutable spine: position array array;
+  (**The chunks. The start position of the token whose index is [i], where
+     [i < count], is found in the chunk [spine.(i lsr chunk_bits)], at offset
+     [2 * (i land chunk_mask)]. Its end position immediately follows. The
+     slots of the spine that lie beyond the last chunk contain an empty
+     array. *)
 
   initp: position;
   (**The initial position. This position is obtained from the lexing buffer
@@ -39,34 +99,94 @@ type 'token input = {
 }
 
 let create lexer lexbuf =
-  let lookahead_token = Obj.magic () (* overwritten below *)
-  and startpos = V.create()
-  and endpos = V.create()
+  (* This dummy token is never read, because [terminal] is [empty]. *)
+  let lookahead_token = Obj.magic ()
+  and terminal = empty
+  and count = 0
+  and chunk = [||]
+  and spine = [||]
   and initp = lexbuf.lex_curr_p in
-  let input = { lexer; lexbuf; lookahead_token; startpos; endpos; initp } in
-  input.lookahead_token <- Obj.magic input;
-  input
+  { lexer; lexbuf; lookahead_token; terminal; count; chunk; spine; initp }
+
+(* [new_chunk input c] allocates the chunk whose index is [c], installs it in
+   the spine, and makes it the current chunk. The spine is reallocated if it
+   is full. The slots of a chunk are initialized with the initial position;
+   any position would do. *)
+
+let[@inline never] new_chunk input c =
+  let size = if c = 0 then initial_chunk_size else chunk_size in
+  let chunk = Array.make size input.initp in
+  let spine = input.spine in
+  let n = Array.length spine in
+  let spine =
+    if c < n then spine
+    else begin
+      let spine' = Array.make (if n = 0 then 4 else 2 * n) [||] in
+      Array.blit spine 0 spine' 0 n;
+      input.spine <- spine';
+      spine'
+    end
+  in
+  spine.(c) <- chunk;
+  input.chunk <- chunk;
+  chunk
+
+(* [grow_first_chunk input] doubles the length of the first chunk. This
+   chunk is full, and has not reached its full size yet. *)
+
+let[@inline never] grow_first_chunk input =
+  let chunk = input.chunk in
+  let n = Array.length chunk in
+  assert (input.spine.(0) == chunk && n < chunk_size);
+  let chunk' = Array.make (2 * n) input.initp in
+  Array.blit chunk 0 chunk' 0 n;
+  input.spine.(0) <- chunk';
+  input.chunk <- chunk';
+  chunk'
 
 let[@inline] consume input =
   (* It would be surprising if the parser would consume a token without
      having examined it first. (An LR parser will never do this.) So, we
      consider this situation an error. *)
-  assert (input.lookahead_token != Obj.magic input);
-  (* Push the positions of the current lookahead symbol (which we are about
-     to consume) into the position vectors. *)
-  V.push input.startpos input.lexbuf.lex_start_p;
-  V.push input.endpos input.lexbuf.lex_curr_p;
+  assert (input.terminal <> empty);
+  (* Store the positions of the current lookahead symbol (which we are about
+     to consume) in the current chunk. *)
+  let count = input.count in
+  let i = 2 * (count land chunk_mask) in
+  let chunk =
+    if i = 0 then new_chunk input (count lsr chunk_bits)
+    else
+      let chunk = input.chunk in
+      (* Only the first chunk can be shorter than [chunk_size]. *)
+      if i < Array.length chunk then chunk else grow_first_chunk input
+  in
+  let lexbuf = input.lexbuf in
+  chunk.(i) <- lexbuf.lex_start_p;
+  chunk.(i + 1) <- lexbuf.lex_curr_p;
+  input.count <- count + 1;
   (* Record the fact that we have not yet read the next token. *)
-  input.lookahead_token <- Obj.magic input
+  input.terminal <- empty
 
 let[@inline] lookahead input =
-  let token = input.lookahead_token in
-  if token != Obj.magic input then
-    token
-  else
+  if input.terminal <> empty then
+    input.lookahead_token
+  else begin
     let token = input.lexer input.lexbuf in
     input.lookahead_token <- token;
+    input.terminal <- unknown;
     token
+  end
+
+let[@inline] lookahead_terminal input token2terminal =
+  let t = input.terminal in
+  if 0 <= t then
+    t
+  else begin
+    let t = token2terminal (lookahead input) in
+    assert (0 <= t);
+    input.terminal <- t;
+    t
+  end
 
 (* -------------------------------------------------------------------------- *)
 
@@ -103,19 +223,32 @@ let[@inline] lookahead input =
    is nullable. Another idea is to just be aware of this problem and exchange
    the positions [pos1] and [pos2] in this case. *)
 
-(* In this module, the vectors [startpos] and [endpos] record the start
-   position and end position of the input symbols that have been consumed.
-   These vectors serve as a basis in the translation of dates to
-   positions. *)
+(* In this module, the chunks record the start position and end position of
+   the input symbols that have been consumed. They serve as a basis in the
+   translation of dates to positions. *)
 
 type date =
   int
 
+(* [get input i offset] reads the start position ([offset = 0]) or the end
+   position ([offset = 1]) of the token whose index is [i].
+
+   The two array accesses are unchecked. They are safe provided [0 <= i] and
+   [i < input.count] hold, because [consume] has then written the two
+   positions of the token [i] through bounds-checked accesses, at the very
+   same indices, before incrementing [count]; and because, since then, the
+   spine and the first chunk can only have been replaced with longer copies
+   of themselves. The functions [end_position] and [start_position] check
+   that [i] lies in this range before they call [get]. *)
+
+let[@inline] get input i offset =
+  let chunk = Array.unsafe_get input.spine (i lsr chunk_bits) in
+  Array.unsafe_get chunk (2 * (i land chunk_mask) + offset)
+
 let[@inline] end_position input date =
-  let endpos = input.endpos in
-  assert (0 <= date && date <= V.length endpos);
+  assert (0 <= date && date <= input.count);
   if 0 < date then
-    V.unsafe_get endpos (date-1)
+    get input (date - 1) 1
   else
     (* This case is problematic, but should arise only if we are asked about
        the end position of an epsilon production or of a nullable symbol. *)
@@ -125,10 +258,9 @@ let[@inline] end_position input date =
     input.initp
 
 let[@inline] start_position input date =
-  let startpos = input.startpos in
-  assert (0 <= date && date <= V.length startpos);
-  if date < V.length startpos then
-    V.unsafe_get startpos date
+  assert (0 <= date && date <= input.count);
+  if date < input.count then
+    get input date 0
   else
     (* This case is problematic, but should arise only if we are asked about
        the start position of an epsilon production or of a nullable symbol. *)

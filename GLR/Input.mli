@@ -10,8 +10,8 @@
 
 (**This module provides an abstraction of the input stream that is convenient
    for use in an LR or GLR parser. It manages a one-place buffer which stores
-   the lookahead symbol. It also manages two vectors of positions, which are
-   used to translate dates into positions. *)
+   the lookahead symbol. It also records the positions of the tokens that have
+   been consumed, so as to translate dates into positions. *)
 
 open Lexing
 
@@ -29,6 +29,14 @@ val create : (lexbuf -> 'a) -> lexbuf -> 'a input
 (**[lookahead input] returns the first token of the input stream, without
    consuming it. *)
 val lookahead : 'a input -> 'a
+
+(**[lookahead_terminal input token2terminal] returns the integer code of the
+   first token of the input stream, without consuming it. This code is
+   [token2terminal (lookahead input)]; it is computed at most once per token.
+   The function [token2terminal] must map every token to a nonnegative
+   integer, and the same function must be used in every call that concerns
+   the input stream [input]. *)
+val lookahead_terminal : 'a input -> ('a -> int) -> int
 
 (**[consume input] consumes the first token of the input stream. It is an
    error to call [consume] without first calling [lookahead] at least once. *)
