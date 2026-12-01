@@ -154,10 +154,19 @@ let threshold =
   None
   (* or: [Some seconds] *)
 
-let menhir_args base flags =
-  base @ flags @ A"%{deps}" :: []
+(* The source files are passed to Menhir under their plain names, exactly as
+   they are declared in the [deps] field of the rule. We do not write
+   [%{deps}], because the manner in which Dune spells the expansion of this
+   variable depends on the version of Dune: Dune 3.24 and newer produce
+   [./foo.mly] where older versions produce [foo.mly]. Menhir repeats the
+   file name that it is given in its diagnostics, and derives a prefix from
+   it when it must rename a symbol, so the spelling of this name is visible
+   in the expected output. *)
 
-let menhir impose_timeout base flags =
+let menhir_args base flags sources =
+  base @ flags @ atoms sources
+
+let menhir impose_timeout base flags sources =
   match impose_timeout, threshold with
   | `WithTimeout, Some threshold ->
       (* We must use a [system] action. *)
@@ -166,12 +175,12 @@ let menhir impose_timeout base flags =
          (status=$?; if (( $status == 124 )) ; then \
            echo 'TIMEOUT after %d seconds.' ; fi; exit $status)"
           threshold
-          (show_list (menhir_args base flags))
+          (show_list (menhir_args base flags sources))
           threshold
   | `NoTimeout, _
   | _, None ->
       (* We can use a [run] action. *)
-      L(A"run" :: A"menhir" :: menhir_args base flags)
+      L(A"run" :: A"menhir" :: menhir_args base flags sources)
 
 (* Constructing and printing a rule to run Menhir.
 
@@ -205,13 +214,44 @@ let run positive out err basenames outputs flags =
     | `Negative -> `NoTimeout
   in
   (* Run Menhir. *)
+  let sources = mlys basenames in
   print (rule
     outputs
-    (mlys basenames)
+    sources
     (redirect (out, err) (
       possibly_expecting_failure positive (
-        menhir impose_timeout (base basenames) flags
+        menhir impose_timeout (base basenames) flags sources
   ))))
+
+(* -------------------------------------------------------------------------- *)
+
+(* Comparing a file with an expected result that is allowed to be absent. *)
+
+(* Some reference files are optional: if the file [expected] does not exist,
+   then the file [actual] is expected to be empty. We do not rely on Dune's
+   [diff] action to give this meaning to a missing file, because this depends
+   on the version of Dune: Dune 2.8 to 3.21 behave as if a missing file was
+   empty, whereas Dune 3.22 and newer report a difference between a missing
+   file and an empty file. Instead, we emit a rule in fallback mode, which
+   creates an empty file [expected] in the build directory if and only if
+   this file does not exist in the source tree. Thus, [diff] always compares
+   two files that exist. If the comparison fails, the content of the file
+   [actual] is shown, in the form of a diff against either the existing
+   reference file or the empty file. *)
+
+(* This rule is emitted regardless of whether the file [expected] exists at
+   the time [dune.auto] is generated. So, adding or removing an optional
+   reference file does not require running [make depend]. *)
+
+(* When the file [expected] does not exist in the source tree, a failed
+   comparison does not register a promotion, because the file that is compared
+   is then not a source file. (As noted in the main Makefile, [make promote]
+   does not create reference files.) A new optional reference file must be
+   created by hand, by copying the file [actual] out of the build directory. *)
+
+let diff_optional alias expected actual =
+  print (fallback_empty expected);
+  print (phony alias (diff expected actual))
 
 (* -------------------------------------------------------------------------- *)
 
@@ -256,11 +296,10 @@ let compile ocamlbase =
       (ocamlc source)))
   );
   (* Compare the log file with an expected result. *)
-  (* If the file [expected] does not exist, then Dune >= 2.8.0 behaves as if
-     this file exists and is empty, which is fine; we expect the compiler log
-     to be empty. *)
+  (* The file [expected] normally does not exist; then, we expect the compiler
+     log to be empty. *)
   let expected = log ^ ".exp" in
-  print (phony test (diff expected log))
+  diff_optional test expected log
 
 (* -------------------------------------------------------------------------- *)
 
@@ -339,7 +378,9 @@ let process_positive_test basenames : unit =
   (* Check the .automaton and .conflicts files. *)
   print (phony quick (diff (id ^ ".automaton.exp") automaton));
   print (phony quick (diff (id ^ ".automaton.resolved.exp") automaton_resolved));
-  print (phony quick (diff (id ^ ".conflicts.exp") conflicts));
+  (* The file %.conflicts.exp is optional. If it does not exist, then we
+     expect the file %.conflicts to be empty. *)
+  diff_optional quick (id ^ ".conflicts.exp") conflicts;
 
   (* Run menhir in --GLR mode, with --test-GLR. Also pass --kill-priorities
      and --avoid-eos; these options are needed in order to ensure that a
@@ -477,19 +518,24 @@ let good_or_bad () =
    We could use a pipe and [set -o pipefail], but this is specific to
    bash. Instead, we go through a temporary file. *)
 
+(* As in good/ and bad/, the source files are passed to Menhir under their
+   plain names, and are declared as dependencies of the rule. We do not write
+   [%{dep:...}], whose expansion is spelled [./foo] by some versions of Dune:
+   the names of the .messages files appear in Menhir's output. *)
+
 let n = 10
 
 let merge mly lhs rhs out err xout xerr =
   let tmp = sprintf "%s.tmp" out in
-  print (rule [] [] (
+  print (rule [tmp; err] [mly; lhs; rhs] (
     redirect_stdout tmp (
     redirect_stderr err (
       not_expecting_failure (
-        system
-          "%%{bin:menhir} %%{dep:%s} \\\n        \
-           --merge-errors %%{dep:%s} \\\n        \
-           --merge-errors %%{dep:%s}"
-            mly lhs rhs
+        L (atoms [
+          "run"; "menhir"; mly;
+          "--merge-errors"; lhs;
+          "--merge-errors"; rhs;
+        ])
   )))));
   print (rule [] [] (
     redirect_stdin tmp (

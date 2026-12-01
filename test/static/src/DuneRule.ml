@@ -34,6 +34,18 @@ let phony (alias : string) (action : sexp) =
     L[A"action"; action]
   ]
 
+(* Constructing a rule in fallback mode, which creates an empty file [target]
+   in the build directory if and only if this file does not exist in the
+   source tree. If this file exists in the source tree, then this rule is
+   ignored by dune, and the source file is used. *)
+
+let fallback_empty (target : string) =
+  L[A"rule";
+    L[A"target"; A target];
+    L[A"mode"; A"fallback"];
+    L[A"action"; L[A"write-file"; A target; A"\"\""]]
+  ]
+
 (* Constructing a diff action. *)
 
 let diff (expected : string) (actual : string) =
