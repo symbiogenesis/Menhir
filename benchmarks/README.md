@@ -47,7 +47,9 @@ Useful options (`run.py --help` lists them all):
 | `--jobs N` | parallelism of the untimed build steps; measurements are always sequential |
 | `--work-dir DIR` | keep the generated parsers, executables and inputs for inspection |
 | `--provenance TEXT` | a sentence that says where the run took place; recorded in the results and shown in reports |
-| `--readme FILE` | also rewrite the generated parts of the README from the results |
+| `--json FILE` | write the results: revisions, toolchain, method and every raw sample |
+| `--markdown FILE` | write the detailed report (without this option, it is printed) |
+| `--readme FILE` | also rewrite the section Performance of the README from the results |
 
 ### What is measured
 
@@ -77,10 +79,11 @@ Useful options (`run.py --help` lists them all):
   * GLR: a synthetic grammar with a deterministic part, an ambiguous part,
     and a mix of both (`ci/workloads/glr-synthetic`).
 
-  Per workload: CPU time per token, tokens per second, allocated bytes per
-  token, minor and promoted words per token, minor and major collections,
-  peak major heap and peak RSS. Per generated parser: the size of `parser.ml`
-  and of `parser.o`, and the CPU time of `ocamlopt -c parser.ml`.
+  The reports show, per workload, the CPU time and the allocated bytes per
+  token, and per generated parser, the size of `parser.ml` and of `parser.o`
+  and the CPU time of `ocamlopt -c parser.ml`. The results file also records
+  the time of the fastest pass, minor and promoted words, minor and major
+  collections, the peak major heap and the peak RSS of every sample.
 
 * **`rocq`**: on CompCert's C grammar, the time of `menhir --rocq`, of
   `rocq c Parser.v`, and of each validator under `vm_compute`. Each build's
@@ -115,16 +118,22 @@ several inputs, and expects each damaged run to be rejected.
 
 ### Reading the results
 
-Samples of the two builds are taken in pairs, one build right after the
-other, in alternating order. Tables show the median, and for a comparison the
-median of the per-pair ratios with the smallest and largest ratio in brackets.
-A change is marked ≈ when the pairs do not agree on its direction.
+A run produces one results file, and two documents are rendered from it:
 
-Parser time is CPU time per token. A benchmark process makes several passes
-over its input; `ns/token` averages over all passes, and `ns/token, fastest
-pass` keeps the fastest one. The latter is much less sensitive to other
-activity on the machine, but it leaves out the major GC work that falls in
-other passes, so it complements the average and does not replace it.
+* the **overview**, which is the section Performance of the top-level
+  `README.md`: one line per area, with the typical and the best speed-up and
+  the memory saved, then the largest gains and any confirmed regression;
+* the **detailed report**, which shows every workload, the method, and the
+  noise of the run. The Performance workflow shows it as its run summary.
+
+Samples of the two builds are taken in pairs, one build right after the
+other, in alternating order. A cell `a → b` shows the two medians. A change is
+the median of the per-pair ratios, followed by the smallest and the largest
+of these ratios. A change in time is written as a speed factor, so that
+`2.0× faster` means half the time. A change is marked ≈ when the pairs do not
+agree on its direction, which means that it is within noise.
+
+Parser time is the CPU time of all timed parses of a process, per token.
 
 When the two builds produce the same executable, byte for byte (this is the
 case for the code back-end whenever both builds generate the same parser,
@@ -132,16 +141,15 @@ because such a parser needs no runtime library), the workload is reported as
 a control: the builds cannot differ there, and the difference that is measured
 anyway shows the noise of the run.
 
-`--json` records the revisions, the toolchain, the CPU model, the method
-parameters and every raw sample. Reports are pure functions of that file:
+Both documents are pure functions of the results file:
 
 ```sh
 python3 benchmarks/ci/readme.py            # rewrite README.md and results/latest.md
 python3 benchmarks/ci/readme.py --check    # fail if they are out of date
 ```
 
-`results/latest.json` holds the measurements that the README is rendered
-from, and `results/latest.md` is the full report for the same data.
+`results/latest.json` holds the published measurements, and
+`results/latest.md` is the detailed report for the same data.
 
 ### Baseline policy
 

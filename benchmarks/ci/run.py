@@ -70,9 +70,10 @@ def arguments():
     parser.add_argument("--provenance", metavar="TEXT",
                         help="where and how this run took place, recorded in the results")
     parser.add_argument("--json", type=Path, metavar="FILE", help="write the raw results")
-    parser.add_argument("--markdown", type=Path, metavar="FILE", help="write the full report")
+    parser.add_argument("--markdown", type=Path, metavar="FILE",
+                        help="write the detailed report (default: print it)")
     parser.add_argument("--readme", type=Path, metavar="FILE",
-                        help="update the generated parts of this README from the results")
+                        help="update the section Performance of this README from the results")
     args = parser.parse_args()
     if args.runs < 1:
         parser.error("--runs must be positive")
@@ -184,7 +185,7 @@ def main() -> None:
         log(f"wrote {args.json}")
         # Everything below is rendered from the file, as a later reader would.
         results = json.loads(args.json.read_text(encoding="utf-8"))
-    summary = report.render_summary(results)
+    summary = report.render_report(results)
     if args.markdown:
         args.markdown.parent.mkdir(parents=True, exist_ok=True)
         args.markdown.write_text(summary, encoding="utf-8")
@@ -192,7 +193,7 @@ def main() -> None:
     else:
         sys.stdout.write(summary)
     if args.readme:
-        readme.update(args.readme, results, args.json, args.markdown)
+        readme.update(args.readme, results, args.markdown)
         log(f"updated {args.readme}")
 
 

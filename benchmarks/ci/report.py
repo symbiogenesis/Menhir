@@ -2,10 +2,13 @@
 
 Everything here is a pure function of the results (the JSON document that
 run.py writes), so a report can be regenerated from a committed file.
+
+Two documents are rendered from the same statistics: a short overview, which
+readme.py places in the README, and a detailed report, which shows every
+workload.
 """
 
 from dataclasses import dataclass
-import math
 import statistics
 from typing import Callable
 
@@ -60,11 +63,37 @@ def format_pct(ratio: float) -> str:
     return f"{pct:+.1f}%"
 
 
-def format_factor(ratio: float) -> str:
-    """Format a ratio that is far from 1 as a multiplication or a division."""
-    factor = ratio if ratio >= 1 else 1 / ratio
-    text = f"{factor:.0f}" if factor >= 20 else f"{factor:.1f}"
-    return f"×{text}" if ratio >= 1 else f"÷{text}"
+def format_factor(factor: float) -> str:
+    """Format a factor that is at least 1: `1.30×`, `3.1×`, `35×`."""
+    if factor >= 9.95:
+        return f"{factor:.0f}×"
+    if factor >= 1.995:
+        return f"{factor:.1f}×"
+    return f"{factor:.2f}×"
+
+
+NO_CHANGE = "no change"
+
+
+def format_speed(ratio: float) -> str:
+    """Format a ratio of candidate time to baseline time as a speed factor.
+
+    Half the time is `2.0× faster`; twice the time is `2.0× slower`.
+    """
+    factor = format_factor(1 / ratio if ratio < 1 else ratio)
+    if factor == "1.00×":
+        return NO_CHANGE
+    return f"{factor} faster" if ratio < 1 else f"{factor} slower"
+
+
+def format_saving(ratio: float) -> str:
+    """Format a ratio of candidate to baseline memory in words: `39% less`."""
+    if ratio >= 1.995:
+        return f"{format_factor(ratio)} more"
+    pct = round(100.0 * (1.0 - ratio))
+    if pct == 0:
+        return NO_CHANGE
+    return f"{pct}% less" if pct > 0 else f"{-pct}% more"
 
 
 # ------------------------------------------------------------------------------
@@ -73,60 +102,50 @@ def format_factor(ratio: float) -> str:
 
 @dataclass(frozen=True)
 class Metric:
-    title: str
+    title: str  # the heading of a column
+    noun: str  # how a sentence names the quantity
     value: Callable
     format: Callable
+    unit: str = ""  # appended to a formatted value, if `format` gives a bare number
     # A noisy metric varies from run to run; its range is shown and tested.
     noisy: bool = True
+    # A change in a time is reported as a speed factor, any other change as a percentage.
+    time: bool = False
+
+    def show(self, value: float) -> str:
+        """Format a value so that it can stand alone, with its unit."""
+        return f"{self.format(value)} {self.unit}".rstrip()
 
 
 def tokens(sample):
     return sample["tokens"] * sample["repeats"]
 
 
-def words(sample, key):
-    return sample[key] / tokens(sample)
-
-
-def rss(sample, key="max_rss_kib"):
-    kib = sample.get(key)
+def rss(sample):
+    kib = sample.get("max_rss_kib")
     return kib * 1024 if kib else None
 
 
+# CPU time of all timed parses of a process, per token consumed.
 NS_PER_TOKEN = Metric(
-    "ns/token", lambda s: 1e9 * s["cpu_seconds"] / tokens(s), format_number)
-MTOKENS_PER_SECOND = Metric(
-    "Mtokens/s", lambda s: tokens(s) / s["cpu_seconds"] / 1e6, format_number)
-# The fastest of the passes of a process is less sensitive to interference
-# from other processes than the mean of its passes, which NS_PER_TOKEN uses.
-FASTEST_PASS = Metric(
-    "ns/token, fastest pass", lambda s: 1e9 * s["best_pass_cpu_seconds"] / s["tokens"],
-    format_number)
+    "Time (ns/token)", "time", lambda s: 1e9 * s["cpu_seconds"] / tokens(s),
+    format_number, unit="ns/token", time=True)
 BYTES_PER_TOKEN = Metric(
-    "bytes/token",
+    "Allocation (bytes/token)", "allocation",
     lambda s: (s["minor_words"] + s["major_words"] - s["promoted_words"])
     * s["word_bytes"] / tokens(s),
-    format_number, noisy=False)
-MINOR_WORDS = Metric(
-    "minor words/token", lambda s: words(s, "minor_words"), format_number, noisy=False)
-PROMOTED_WORDS = Metric(
-    "promoted words/token", lambda s: words(s, "promoted_words"), format_number)
-MINOR_COLLECTIONS = Metric(
-    "minor GCs/Mtoken", lambda s: 1e6 * words(s, "minor_collections"), format_number)
-MAJOR_COLLECTIONS = Metric(
-    "major GCs/Mtoken", lambda s: 1e6 * words(s, "major_collections"), format_number)
-TOP_HEAP = Metric(
-    "peak major heap", lambda s: s["top_heap_words"] * s["word_bytes"], format_bytes)
-PEAK_RSS = Metric("peak RSS", lambda s: rss(s, "peak_rss_kib"), format_bytes)
+    format_number, unit="bytes/token", noisy=False)
 
-WALL = Metric("wall time", lambda s: s["wall_seconds"], format_duration)
-CPU = Metric("CPU time", lambda s: s["cpu_seconds"], format_duration)
-MAX_RSS = Metric("peak RSS", rss, format_bytes)
-OUTPUT_SIZE = Metric("output", lambda s: s["output_bytes"], format_bytes, noisy=False)
+CPU = Metric("CPU time", "time", lambda s: s["cpu_seconds"], format_duration, time=True)
+MAX_RSS = Metric("Peak memory", "peak memory", rss, format_bytes)
 
-COMPILE_CPU = Metric("`ocamlopt -c` CPU time", lambda s: s["compile_cpu_seconds"], format_duration)
-ML_SIZE = Metric("`parser.ml`", lambda s: s["ml_bytes"], format_bytes, noisy=False)
-OBJECT_SIZE = Metric("`parser.o`", lambda s: s["object_bytes"], format_bytes, noisy=False)
+COMPILE_CPU = Metric(
+    "`ocamlopt -c` CPU time", "compilation time", lambda s: s["compile_cpu_seconds"],
+    format_duration, time=True)
+ML_SIZE = Metric(
+    "Size of `parser.ml`", "source size", lambda s: s["ml_bytes"], format_bytes, noisy=False)
+OBJECT_SIZE = Metric(
+    "Size of `parser.o`", "object size", lambda s: s["object_bytes"], format_bytes, noisy=False)
 
 
 # ------------------------------------------------------------------------------
@@ -186,38 +205,19 @@ def ratio(workload: dict, metric: Metric) -> Summary | None:
 MINIMUM_PAIRS = 3
 
 
-def faster(change: Summary) -> bool:
+def improved(change: Summary, metric: Metric) -> bool:
     """Whether every pair of samples shows a decrease, over enough pairs to mean something."""
-    return change.count >= MINIMUM_PAIRS and change.high < 1.0
+    return (change.count >= MINIMUM_PAIRS or not metric.noisy) and change.high < 1.0
 
 
-def slower(change: Summary) -> bool:
+def worsened(change: Summary, metric: Metric) -> bool:
     """Whether every pair of samples shows an increase, over enough pairs to mean something."""
-    return change.count >= MINIMUM_PAIRS and change.low > 1.0
+    return (change.count >= MINIMUM_PAIRS or not metric.noisy) and change.low > 1.0
 
 
-def distinguishable(change: Summary) -> bool:
+def confirmed(change: Summary, metric: Metric) -> bool:
     """Whether the pairs of samples agree on the direction of the change."""
-    return faster(change) or slower(change)
-
-
-def geometric_mean(values) -> float:
-    return math.exp(statistics.fmean(math.log(value) for value in values))
-
-
-# ------------------------------------------------------------------------------
-# Cells.
-
-
-def cell(summary: Summary | None, metric: Metric, with_range: bool) -> str:
-    if summary is None:
-        return "–"
-    text = metric.format(summary.median)
-    if with_range and metric.noisy and summary.count > 1:
-        low, high = metric.format(summary.low), metric.format(summary.high)
-        if low != high:
-            text += f" ({low} – {high})"
-    return text
+    return improved(change, metric) or worsened(change, metric)
 
 
 def same_executable(workload: dict) -> bool:
@@ -231,8 +231,34 @@ def same_executable(workload: dict) -> bool:
     return workload["parameters"].get("executables_identical") is True
 
 
+# ------------------------------------------------------------------------------
+# Cells.
+
+
+def cell(summary: Summary | None, metric: Metric) -> str:
+    return "–" if summary is None else metric.format(summary.median)
+
+
+def change_text(ratio_: float, metric: Metric) -> str:
+    return format_speed(ratio_) if metric.time else format_pct(ratio_)
+
+
+def change_range(change: Summary, metric: Metric) -> str:
+    """The smallest and the largest per-pair change, or nothing if they read the same."""
+    low, high = change.low, change.high
+    if change_text(low, metric) == change_text(high, metric):
+        return ""
+    if not metric.time:
+        return f"{format_pct(low)} to {format_pct(high)}"
+    if high < 1.0:
+        return f"{format_factor(1 / high)} to {format_factor(1 / low)}"
+    if low > 1.0:
+        return f"{format_factor(low)} to {format_factor(high)}"
+    return f"{format_speed(high)} to {format_speed(low)}"
+
+
 def change_cell(change: Summary | None, metric: Metric, control: bool = False) -> str:
-    """Format a change: the median ratio, its range over the pairs, and a verdict.
+    """Format a change: the median of the per-pair ratios, then their range.
 
     The mark ≈ means that the pairs of samples do not all agree on the
     direction of the change, so it cannot be told apart from noise.
@@ -240,43 +266,44 @@ def change_cell(change: Summary | None, metric: Metric, control: bool = False) -
     if change is None:
         return "–"
     if control and metric.noisy:
-        return f"same executable (noise: {format_pct(change.low)} to {format_pct(change.high)})"
-    text = format_pct(change.median)
-    if change.median <= 0.5 or change.median >= 2.0:
-        text += f" ({format_factor(change.median)})"
-    if format_pct(change.low) != format_pct(change.high):
-        text += f" [{format_pct(change.low)}, {format_pct(change.high)}]"
-    elif not metric.noisy:
+        return "same executable"
+    text = change_text(change.median, metric)
+    spread = change_range(change, metric)
+    if not spread and not metric.noisy:
         return text
-    return text if distinguishable(change) else f"≈ {text}"
+    if spread:
+        text += f" ({spread})"
+    return text if confirmed(change, metric) else f"≈ {text}"
 
 
-def table(header, rows) -> list:
-    lines = ["| " + " | ".join(header) + " |"]
-    lines.append("| " + " | ".join(["---"] + ["---:"] * (len(header) - 1)) + " |")
+def table(header, rows, align_left: int = 1) -> list:
+    """A Markdown table whose first `align_left` columns are left-aligned."""
+    marks = ["---"] * align_left + ["---:"] * (len(header) - align_left)
+    lines = ["| " + " | ".join(header) + " |", "| " + " | ".join(marks) + " |"]
     lines += ["| " + " | ".join(row) + " |" for row in rows]
     return lines
 
 
-def comparison_table(workloads, metrics, with_range: bool, first="Workload") -> list:
-    """One row per workload. For every metric: baseline, candidate, change.
+def comparison_table(workloads, metrics) -> list:
+    """One row per workload. For every metric: baseline → candidate, then the change.
 
     A last column tells whether the builds generated identical files, for
     the workloads where this was checked.
     """
     identity = any("outputs_identical" in workload["parameters"] for workload in workloads)
-    header = [first]
+    header = ["Workload"]
     for metric in metrics:
-        header += [f"Baseline {metric.title}", f"Candidate {metric.title}", "Change"]
+        header += [f"{metric.title}: baseline → candidate", "Change"]
     if identity:
         header.append("Identical output")
     rows = []
     for workload in workloads:
         row = [workload["label"]]
         for metric in metrics:
+            before = cell(variant(workload, metric, BASELINE), metric)
+            after = cell(variant(workload, metric, CANDIDATE), metric)
             row += [
-                cell(variant(workload, metric, BASELINE), metric, with_range),
-                cell(variant(workload, metric, CANDIDATE), metric, with_range),
+                f"{before} → {after}",
                 change_cell(ratio(workload, metric), metric, same_executable(workload)),
             ]
         if identity:
@@ -286,17 +313,21 @@ def comparison_table(workloads, metrics, with_range: bool, first="Workload") -> 
     return table(header, rows)
 
 
-def absolute_table(workloads, metrics, variants, first="Workload") -> list:
-    """One row per workload and build, without a comparison."""
-    several = len(variants) > 1
-    header = [first] + (["Build"] if several else []) + [metric.title for metric in metrics]
+def absolute_table(workloads, metrics) -> list:
+    """One row per workload, for a single build: the median and the range of the samples."""
     rows = []
     for workload in workloads:
-        for name in variants:
-            row = [workload["label"]] + ([name] if several else [])
-            row += [cell(variant(workload, metric, name), metric, True) for metric in metrics]
-            rows.append(row)
-    return table(header, rows)
+        row = [workload["label"]]
+        for metric in metrics:
+            summary = variant(workload, metric, CANDIDATE)
+            text = cell(summary, metric)
+            if summary is not None and metric.noisy and summary.count > 1:
+                low, high = metric.format(summary.low), metric.format(summary.high)
+                if low != high:
+                    text += f" ({low} – {high})"
+            row.append(text)
+        rows.append(row)
+    return table(["Workload"] + [metric.title for metric in metrics], rows)
 
 
 # ------------------------------------------------------------------------------
@@ -306,104 +337,102 @@ def absolute_table(workloads, metrics, variants, first="Workload") -> list:
 @dataclass(frozen=True)
 class Group:
     key: str
-    title: str
+    area: str  # the name of the group, in overviews
+    short: str  # what precedes the label of one of the group's workloads, out of context
+    title: str  # the heading of the group's section
     text: str
-    metrics: tuple  # the metrics that are compared
-    extra: tuple = ()  # more metrics, shown per build in the full report
-    detail: bool = False  # whether the group is left out of the short report
-    headline: str = ""  # how the group is named in the summary
+    metrics: tuple  # the metrics that are compared: a time first, then memory or sizes
+    detail: bool = False  # whether the group is left out of overviews
 
 
-RUNTIME = (NS_PER_TOKEN, FASTEST_PASS, BYTES_PER_TOKEN)
-GC = (MTOKENS_PER_SECOND, MINOR_WORDS, PROMOTED_WORDS, MINOR_COLLECTIONS, MAJOR_COLLECTIONS,
-      TOP_HEAP, PEAK_RSS)
+RUNTIME = (NS_PER_TOKEN, BYTES_PER_TOKEN)
 
 GROUPS = (
     Group(
-        "generator", "Generating parsers",
+        "generator", "Generating parsers", "`menhir`", "Generating parsers",
         "Time and memory of one run of `menhir` on a grammar of `test/static/good`. Both builds "
         "write to the same path, and the generated `.ml` and `.mli` files are compared byte for "
         "byte. For the code back-end, the semantic actions are first replaced with unit actions "
         "(`--only-preprocess-uu`) and the reply of OCaml's type inference is prepared beforehand, "
         "so the timed command is `menhir --infer-read-reply`.",
-        (CPU, MAX_RSS), (WALL, OUTPUT_SIZE), headline="generating parsers",
+        (CPU, MAX_RSS),
     ),
     Group(
-        "code", "Running parsers: code back-end",
+        "code", "Parsers: code back-end", "Code back-end", "Running parsers: code back-end",
         "The code back-end is Menhir's default. Tokens come from an array in memory, so the "
         "figures are those of the parser and of its semantic actions.",
-        RUNTIME, GC, headline="code back-end parsers",
+        RUNTIME,
     ),
     Group(
-        "table", "Running parsers: table back-end, monolithic API",
+        "table", "Parsers: table back-end", "Table back-end",
+        "Running parsers: table back-end, monolithic API",
         "`menhir --table`, linked with `menhirLib`, called through `Parser.main`.",
-        RUNTIME, GC, headline="table back-end parsers, monolithic API",
+        RUNTIME,
     ),
     Group(
-        "incremental", "Running parsers: table back-end, incremental API",
+        "incremental", "Parsers: table back-end, incremental API", "Table back-end",
+        "Running parsers: table back-end, incremental API",
         "The same parsers, driven through `MenhirInterpreter`: by `loop`, by `loop_handle`, and "
         "by a hand-written loop that calls `offer` and `resume` and sees every checkpoint.",
-        RUNTIME, GC, headline="table back-end parsers, incremental API",
+        RUNTIME,
     ),
     Group(
-        "glr", "Running parsers: GLR back-end, deterministic grammars",
+        "glr", "Parsers: GLR back-end", "GLR back-end",
+        "Running parsers: GLR back-end, deterministic grammars",
         "`menhir --GLR`, linked with `menhirGLR`, on the same grammars and inputs as above. "
         "Menhir reports no conflict in these grammars once their precedence declarations are "
         "applied, so the GLR parser has a single stack throughout.",
-        RUNTIME, GC, headline="GLR parsers on deterministic grammars",
+        RUNTIME,
     ),
     Group(
-        "glr-synthetic", "Running parsers: GLR back-end, synthetic workloads",
+        "glr-synthetic", "Parsers: GLR back-end, ambiguity and start-up", "GLR back-end",
+        "Running parsers: GLR back-end, synthetic workloads",
         "A grammar written for the purpose: a deterministic list, an ambiguous expression "
         "whose value is the number of its parse trees, and a mix of both. Its automaton is "
         "inflated by 2,000 unused alternatives; the first workload parses a 2-token input "
         "20,000 times per pass and so measures the cost of starting a parse.",
-        RUNTIME, GC, headline="GLR parsers on synthetic workloads",
+        RUNTIME,
     ),
     Group(
-        "errors", "Syntax errors: detection and recovery",
+        "errors", "Syntax errors: detection and recovery", "Syntax errors",
+        "Syntax errors: detection and recovery",
         "Detection: 100 sentences, each damaged in one place; a parse must stop at exactly the "
         "expected token (and, through the incremental API, report its positions). Recovery: a "
         "grammar with an `error` production under `--strategy legacy`; the parser must skip "
         "each damaged line and still compute the right result.",
-        RUNTIME, GC, headline="syntax error detection and recovery",
+        RUNTIME,
     ),
     Group(
-        "end-to-end", "End to end: ocamllex lexer and source locations",
+        "end-to-end", "Lexing and parsing JSON text", "Lexing and parsing",
+        "End to end: ocamllex lexer and source locations",
         "JSON text is read by an ocamllex lexer that tracks line numbers, and every semantic "
         "action stores `$loc`. The lexer's time is included; it is the same code for both builds.",
-        RUNTIME, GC, headline="end-to-end parsing with an ocamllex lexer",
+        RUNTIME,
     ),
     Group(
-        "code-levels", "Running parsers: code back-end at lower optimization levels",
+        "rocq", "Rocq back-end: CompCert's C parser", "Rocq back-end",
+        "Rocq back-end: CompCert's C parser",
+        "`Parser.vy` of CompCert 3.18. Each build's own copy of `coq-menhirlib` is compiled "
+        "with the same Rocq. Compiling `Parser.v` runs both validators inside its proofs; each "
+        "validator is also timed alone with `Time Eval vm_compute` and must return `true`.",
+        (CPU,),
+    ),
+    Group(
+        "code-levels", "", "", "Running parsers: code back-end at lower optimization levels",
         "The code back-end with `-O 0` and `-O 1` (the default is `-O 2`).",
-        RUNTIME, GC, detail=True,
+        RUNTIME, detail=True,
     ),
     Group(
-        "artifacts", "Size and compilation time of the generated parsers",
+        "artifacts", "", "", "Size and compilation time of the generated parsers",
         "The generated `parser.ml`, the object file that `ocamlopt -c` makes of it, and the "
         "CPU time of that compilation.",
         (COMPILE_CPU, ML_SIZE, OBJECT_SIZE), detail=True,
     ),
-    Group(
-        "rocq", "Rocq back-end: CompCert's C parser",
-        "`Parser.vy` of CompCert 3.18. Each build's own copy of `coq-menhirlib` is compiled "
-        "with the same Rocq. Compiling `Parser.v` runs both validators inside its proofs; each "
-        "validator is also timed alone with `Time Eval vm_compute` and must return `true`.",
-        (CPU,), (WALL, MAX_RSS), headline="Rocq back-end",
-    ),
 )
 
 
-def workloads_of(results: dict, group: Group, detail: bool) -> list:
-    return [
-        workload for workload in results["workloads"]
-        if workload["group"] == group.key and (detail or not workload["detail"])
-    ]
-
-
-def variants_of(results: dict) -> list:
-    return list(results["builds"])
+def workloads_of(results: dict, group: Group) -> list:
+    return [workload for workload in results["workloads"] if workload["group"] == group.key]
 
 
 def comparing(results: dict) -> bool:
@@ -419,12 +448,13 @@ class Aggregate:
     """The changes of one metric across the workloads of a group."""
 
     count: int
-    mean: float  # geometric mean of the per-workload median ratios
+    typical: float  # median of the per-workload median ratios
     low: float  # smallest per-workload median ratio
     high: float  # largest per-workload median ratio
     better: int  # workloads where every pair shows a decrease
     worse: int  # workloads where every pair shows an increase
     controls: int  # workloads where both builds run the same executable
+    best: float | None  # the median ratio of the largest confirmed decrease
 
     @property
     def unclear(self) -> int:
@@ -433,7 +463,7 @@ class Aggregate:
 
 def aggregate(workloads, metric: Metric) -> Aggregate | None:
     """Aggregate the changes of a metric. A control counts as no change at all."""
-    medians, better, worse, controls = [], 0, 0, 0
+    medians, gains, worse, controls = [], [], 0, 0
     for workload in workloads:
         change = ratio(workload, metric)
         if change is None:
@@ -441,102 +471,222 @@ def aggregate(workloads, metric: Metric) -> Aggregate | None:
         if metric.noisy and same_executable(workload):
             medians.append(1.0)
             controls += 1
-        else:
-            medians.append(change.median)
-            if metric.noisy:
-                better += faster(change)
-                worse += slower(change)
-            else:
-                better += change.high < 1.0
-                worse += change.low > 1.0
+            continue
+        medians.append(change.median)
+        if improved(change, metric):
+            gains.append(change.median)
+        worse += worsened(change, metric)
     if not medians:
         return None
     return Aggregate(
-        len(medians), geometric_mean(medians), min(medians), max(medians),
-        better, worse, controls,
+        len(medians), statistics.median(medians), min(medians), max(medians),
+        len(gains), worse, controls, min(gains, default=None),
     )
 
 
-def aggregate_cell(summary: Aggregate | None) -> str:
-    if summary is None:
-        return "–"
-    if summary.controls == summary.count:
-        return "none: same executables"
-    text = format_pct(summary.mean)
-    if summary.count > 1 and format_pct(summary.low) != format_pct(summary.high):
-        text += f" ({format_pct(summary.low)} to {format_pct(summary.high)})"
-    return text
+@dataclass(frozen=True)
+class Area:
+    """One line of an overview: a group, with its time and its memory aggregated."""
+
+    group: Group
+    time: Aggregate
+    memory: Aggregate | None
+    memory_metric: Metric | None
 
 
-def summary_table(results: dict) -> list:
-    """One row per group: how the group's main metrics changed across its workloads."""
-    header = ["Area", "Workloads", "Time: geometric mean (range)",
-              "Faster / unclear / slower / same executable",
-              "Other metrics: geometric mean (range)"]
-    rows = []
+def areas(results: dict) -> list:
+    found = []
     for group in GROUPS:
-        workloads = workloads_of(results, group, detail=False)
-        if not workloads or group.detail:
+        if group.detail:
             continue
+        workloads = workloads_of(results, group)
         time = aggregate(workloads, group.metrics[0])
         if time is None:
             continue
-        others = "; ".join(
-            f"{metric.title}: {aggregate_cell(aggregate(workloads, metric))}"
-            for metric in group.metrics[1:]
-        )
+        metric = group.metrics[1] if len(group.metrics) > 1 else None
+        found.append(Area(group, time, aggregate(workloads, metric) if metric else None, metric))
+    return found
+
+
+@dataclass(frozen=True)
+class Finding:
+    """A confirmed change of one metric of one workload."""
+
+    group: Group
+    workload: dict
+    metric: Metric
+    change: Summary
+
+    @property
+    def name(self) -> str:
+        return f"{self.group.short} · {self.workload['label']}"
+
+    def before(self) -> str:
+        return self.metric.show(variant(self.workload, self.metric, BASELINE).median)
+
+    def after(self) -> str:
+        return self.metric.show(variant(self.workload, self.metric, CANDIDATE).median)
+
+
+def findings(results: dict, wanted: Callable) -> list:
+    found = []
+    for group in GROUPS:
+        if group.detail:
+            continue
+        for workload in workloads_of(results, group):
+            for metric in group.metrics:
+                change = ratio(workload, metric)
+                control = metric.noisy and same_executable(workload)
+                if change is not None and not control and wanted(change, metric):
+                    found.append(Finding(group, workload, metric, change))
+    return found
+
+
+# An overview sets the typical speed-up of an area in bold from this factor on.
+EMPHASIZED_GAIN = 1.1
+# A gain below this factor is not listed among the largest ones.
+NOTABLE_GAIN = 1.5
+# A loss below this factor is not listed as a regression.
+NOTABLE_LOSS = 1.05
+
+
+def largest_gains(results: dict, limit: int = 6, per_group: int = 2) -> list:
+    """The largest confirmed speed-ups, at most `per_group` for each group."""
+    gains = findings(
+        results,
+        lambda change, metric:
+            metric.time and improved(change, metric) and change.median <= 1 / NOTABLE_GAIN)
+    gains.sort(key=lambda finding: finding.change.median)
+    chosen, taken = [], {}
+    for finding in gains:
+        if taken.get(finding.group.key, 0) < per_group and len(chosen) < limit:
+            chosen.append(finding)
+            taken[finding.group.key] = taken.get(finding.group.key, 0) + 1
+    return chosen
+
+
+def regressions(results: dict) -> list:
+    """The confirmed losses, in time or in memory, largest first."""
+    losses = findings(
+        results,
+        lambda change, metric: worsened(change, metric) and change.median >= NOTABLE_LOSS)
+    losses.sort(key=lambda finding: -finding.change.median)
+    return losses
+
+
+def describe_loss(finding: Finding) -> str:
+    if finding.metric.time:
+        return f"{finding.name}: {format_speed(finding.change.median)}"
+    return f"{finding.name}: {format_saving(finding.change.median)} {finding.metric.noun}"
+
+
+def typical_cell(time: Aggregate) -> str:
+    """How an overview states the typical change in time of an area."""
+    if time.controls == time.count:
+        return "unchanged: identical code"
+    if time.better == 0 and time.worse == 0:
+        return "within noise"
+    return format_speed(time.typical)
+
+
+def memory_cell(memory: Aggregate | None) -> str:
+    """How an overview states the typical change in memory of an area."""
+    if memory is None:
+        return "–"
+    text = format_saving(memory.typical)
+    if memory.best is not None and memory.typical - memory.best >= 0.10:
+        text += f" (up to {round(100.0 * (1.0 - memory.best))}%)"
+    return text
+
+
+def overview_table(results: dict) -> list:
+    """One row per area: the typical speed-up, the best one, and the memory saved."""
+    rows = []
+    for area in areas(results):
+        typical = typical_cell(area.time)
+        if area.time.better > 0 and area.time.typical <= 1 / EMPHASIZED_GAIN:
+            typical = f"**{typical}**"
+        best = "–" if area.time.best is None else format_speed(area.time.best)
+        rows.append([area.group.area, typical, best, memory_cell(area.memory)])
+    return table(["Area", "Speed: typical", "Speed: best case", "Memory"], rows, align_left=4)
+
+
+def gains_table(results: dict) -> list:
+    rows = [
+        [finding.name, finding.before(), finding.after(),
+         f"**{format_speed(finding.change.median)}**"]
+        for finding in largest_gains(results)
+    ]
+    return table(["Largest gains", "Before", "After", ""], rows) if rows else []
+
+
+def summary_table(results: dict) -> list:
+    """One row per area, with the counts and ranges that the overview leaves out."""
+    header = ["Area", "Workloads", "Typical change in time", "Best to worst workload",
+              "Faster / within noise / slower / same executable", "Typical change in memory"]
+    rows = []
+    for area in areas(results):
+        time = area.time
+        if time.controls == time.count:
+            typical, span = "same executables", "–"
+        else:
+            typical = format_speed(time.typical)
+            span = f"{format_speed(time.low)} to {format_speed(time.high)}"
+        memory = "–"
+        if area.memory is not None:
+            memory = f"{area.memory_metric.noun}: {format_pct(area.memory.typical)}"
+            low, high = format_pct(area.memory.low), format_pct(area.memory.high)
+            if low != high:
+                memory += f" ({low} to {high})"
         rows.append([
-            group.title, str(time.count), aggregate_cell(time),
-            f"{time.better} / {time.unclear} / {time.worse} / {time.controls}", others or "–",
+            area.group.title, str(time.count), typical, span,
+            f"{time.better} / {time.unclear} / {time.worse} / {time.controls}", memory,
         ])
     return table(header, rows)
 
 
+# ------------------------------------------------------------------------------
+# Noise.
+
+
 def controls(results: dict) -> list:
     """What the workloads that run the same executable in both builds say about noise."""
-    lines = []
-    for metric in (NS_PER_TOKEN, FASTEST_PASS):
-        changes = []
-        for workload in results["workloads"]:
-            if same_executable(workload):
-                change = ratio(workload, metric)
-                if change is not None:
-                    changes.append(change)
-        if not changes:
-            return []
-        if not lines:
-            lines.append(
-                f"- Control: {len(changes)} workloads run the very same executable in both "
-                "builds, so the candidate cannot differ from the baseline there. What these "
-                "workloads show is the noise that the other rows are subject to:"
-            )
-        medians = sorted(abs(change.median - 1.0) for change in changes)
-        fooled = sum(distinguishable(change) for change in changes)
-        lines.append(
-            f"  - `{metric.title}`: the per-pair ratios range from "
-            f"{format_pct(min(c.low for c in changes))} to "
-            f"{format_pct(max(c.high for c in changes))}; the median ratio of a workload is off "
-            f"by {100 * statistics.median(medians):.1f}% at the median and by "
-            f"{100 * medians[-1]:.1f}% at worst; {fooled} of the {len(changes)} controls would "
-            "have passed for a consistent change."
-        )
-    return lines
+    changes = []
+    for workload in results["workloads"]:
+        if same_executable(workload):
+            change = ratio(workload, NS_PER_TOKEN)
+            if change is not None:
+                changes.append(change)
+    if not changes:
+        return []
+    medians = sorted(abs(change.median - 1.0) for change in changes)
+    fooled = sum(confirmed(change, NS_PER_TOKEN) for change in changes)
+    return [
+        f"- Control: {len(changes)} workloads run the very same executable in both builds, so "
+        "the candidate cannot differ from the baseline there, and what they show is the noise "
+        "that every other row is subject to. Their per-pair ratios range from "
+        f"{format_pct(min(c.low for c in changes))} to {format_pct(max(c.high for c in changes))}; "
+        f"the median ratio of a workload is off by {100 * statistics.median(medians):.1f}% at "
+        f"the median and by {100 * medians[-1]:.1f}% at worst; {fooled} of the {len(changes)} "
+        "controls would have passed for a confirmed change."
+    ]
 
 
 def noise(results: dict) -> list:
-    """For every suite, the run-to-run spread of the time samples of each build."""
-    lines = controls(results)
+    """The controls, then for every suite the run-to-run spread of each build's time samples."""
+    lines = controls(results) if comparing(results) else []
     for suite in ("generator", "runtime", "rocq"):
         spreads = []
         for group in GROUPS:
             if group.key == "artifacts":
                 continue
-            for workload in results["workloads"]:
-                if workload["suite"] == suite and workload["group"] == group.key:
-                    for name in variants_of(results):
-                        summary = variant(workload, group.metrics[0], name)
-                        if summary is not None and summary.count > 1:
-                            spreads.append(summary.spread)
+            for workload in workloads_of(results, group):
+                if workload["suite"] != suite:
+                    continue
+                for name in results["builds"]:
+                    summary = variant(workload, group.metrics[0], name)
+                    if summary is not None and summary.count > 1:
+                        spreads.append(summary.spread)
         if spreads:
             lines.append(
                 f"- `{suite}` suite, {len(spreads)} series of time samples: (max − min) / median "
@@ -601,42 +751,45 @@ def provenance(results: dict) -> list:
     return lines
 
 
-def method(results: dict) -> list:
+def reading(results: dict) -> list:
+    """How the tables of the detailed report are to be read."""
+    if not comparing(results):
+        return [
+            "- A cell shows the median of the samples and, in parentheses, the smallest and "
+            "the largest sample.",
+            "- Parser time is CPU time (user + system) spent in the timed parses, divided by "
+            "the number of tokens consumed.",
+            "- Every timed parse is verified: its semantic value is compared with a reference "
+            "that was itself checked, and the amount of input consumed is checked. A failed "
+            "verification aborts the suite.",
+        ]
     runs = results["method"]["runs"]
-    lines = []
-    if comparing(results):
-        lines += [
-            "Both builds are measured with the same compiler, inputs and flags. The samples of "
-            "a workload are taken in pairs, one build right after the other, and the order "
-            "alternates from pair to pair. A cell shows the median of the samples. A change is "
-            "the median of the per-pair ratios of candidate to baseline, followed by the smallest "
-            "and largest of these ratios in brackets: negative means that the candidate uses "
-            "less.",
-            "",
-            "A change is marked **≈** when the pairs do not all agree on its direction, or when "
-            f"there are fewer than {MINIMUM_PAIRS} pairs; such a change cannot be told apart "
-            "from noise. Conversely, if the samples were independent, a comparison of two "
-            "identical builds would escape this mark by chance with probability "
-            f"2/2^{runs} = {100 * 2 / 2**runs:.1f}% per row, and more often than that when the "
-            "machine drifts, so a small unmarked change in a long table is weak evidence on its "
-            "own. Allocation figures are deterministic and carry no range when all pairs agree.",
-        ]
-    else:
-        lines += [
-            "A cell shows the median of the samples and, in parentheses, the smallest and the "
-            "largest sample.",
-        ]
-    lines += [
-        "",
-        "Parser time is CPU time (user + system) spent in the timed parses, divided by the "
-        "number of tokens consumed. A process makes several passes over its input: `ns/token` "
-        "averages over all of them, and `ns/token, fastest pass` keeps the fastest one, which "
-        "suffers less from interference by other processes but leaves out the major GC work "
-        "that happens to fall in other passes. Every timed parse is verified: its semantic "
-        "value is compared with a reference that was itself checked, and the amount of input "
-        "consumed is checked. A failed verification aborts the suite.",
+    return [
+        "- Both builds are measured with the same compiler, inputs and flags. The samples of a "
+        "workload are taken in pairs, one build right after the other, and the order alternates "
+        "from pair to pair.",
+        "- A cell `a → b` shows the median of the baseline's samples, then the median of the "
+        "candidate's.",
+        "- A change is the median of the per-pair ratios of candidate to baseline, followed in "
+        "parentheses by the smallest and the largest of these ratios. A change in time is "
+        "written as a speed factor: `2.0× faster` means half the time. Any other change is a "
+        "percentage: negative means that the candidate uses less.",
+        "- **≈** marks a change whose pairs do not all agree on its direction, or that rests on "
+        f"fewer than {MINIMUM_PAIRS} pairs. Such a change is within noise. Conversely, two "
+        "identical builds would escape this mark by chance with probability "
+        f"2/2^{runs} = {100 * 2 / 2**runs:.1f}% per row if the samples were independent, so a "
+        "small unmarked change is weak evidence on its own.",
+        "- `same executable` means that both builds produced one and the same executable, byte "
+        "for byte, so nothing can have changed. These workloads serve as controls.",
+        "- In the summary, the typical change of an area is that of its median workload, where "
+        "a control counts as no change.",
+        "- Parser time is CPU time (user + system) spent in the timed parses, divided by the "
+        "number of tokens consumed. Allocation is deterministic and carries no range when all "
+        "pairs agree.",
+        "- Every timed parse is verified: its semantic value is compared with a reference that "
+        "was itself checked, and the amount of input consumed is checked. A failed verification "
+        "aborts the suite.",
     ]
-    return lines
 
 
 # ------------------------------------------------------------------------------
@@ -709,102 +862,59 @@ def input_notes(results: dict) -> list:
 
 
 # ------------------------------------------------------------------------------
-# Reports.
+# The detailed report.
 
 
-def group_section(results: dict, group: Group, full: bool, level: str) -> list:
-    workloads = workloads_of(results, group, detail=full)
+def summary(results: dict) -> list:
+    lines = [
+        "How each area changed from the baseline to the candidate. The sections below show "
+        "every workload.",
+        "",
+    ]
+    lines += summary_table(results)
+    lines.append("")
+    gains = gains_table(results)
+    if gains:
+        lines += gains + [""]
+    losses = regressions(results)
+    if losses:
+        lines += ["Confirmed regressions:", ""]
+        lines += [f"- {describe_loss(finding)}" for finding in losses]
+        lines.append("")
+    notes = identity_notes(results)
+    if notes:
+        lines += notes + [""]
+    return lines
+
+
+def group_section(results: dict, group: Group) -> list:
+    workloads = workloads_of(results, group)
     if not workloads:
         return []
-    lines = [f"{level} {group.title}", "", group.text, ""]
-    if not comparing(results):
-        lines += absolute_table(workloads, group.metrics + group.extra, variants_of(results))
-        return lines + [""]
-    lines += comparison_table(workloads, group.metrics, full)
-    lines.append("")
-    if full and group.extra:
-        lines += absolute_table(workloads, group.extra, variants_of(results))
-        lines.append("")
-    return lines
-
-
-def side_by_side(results: dict) -> list:
-    """The candidate's back-ends and APIs, side by side, on the large inputs."""
-    columns = (
-        ("code", "monolithic", "code"),
-        ("table", "monolithic", "table"),
-        ("table", "loop", "table, `loop`"),
-        ("table", "loop-handle", "table, `loop_handle`"),
-        ("table", "manual", "table, manual loop"),
-        ("glr", "glr", "GLR"),
-    )
-    index = {}
-    for workload in results["workloads"]:
-        parameters = workload["parameters"]
-        if workload["suite"] == "runtime" and parameters.get("input") == "large":
-            key = (parameters["grammar"], parameters["generation"], parameters["api"])
-            index[key] = workload
-    grammars = sorted({grammar for grammar, _, _ in index})
-    rows = []
-    for grammar in grammars:
-        row = [f"`{grammar}`"]
-        for generation, api, _ in columns:
-            workload = index.get((grammar, generation, api))
-            summary = variant(workload, NS_PER_TOKEN, CANDIDATE) if workload else None
-            row.append(cell(summary, NS_PER_TOKEN, False))
-        rows.append(row)
-    if not rows:
-        return []
-    return table(["Grammar (ns/token)"] + [title for _, _, title in columns], rows)
-
-
-def render(results: dict, full: bool, level: str = "##") -> list:
-    """The body of a report: summary, method, and one section per group."""
-    lines = []
+    lines = [f"## {group.title}", "", group.text, ""]
     if comparing(results):
-        lines += [f"{level} Summary", ""]
-        lines += [
-            "Change from baseline to candidate, aggregated over the workloads of each area. "
-            "The fourth column counts the workloads where every pair of samples shows less time "
-            "(faster), where the pairs disagree (unclear), where every pair shows more time "
-            "(slower), and where both builds run the same executable, so that nothing can "
-            "have changed; the latter count as 0% in the mean.",
-            "",
-        ]
-        lines += summary_table(results)
-        lines.append("")
-        notes = identity_notes(results)
-        if notes:
-            lines += notes + [""]
-    lines += [f"{level} Method", ""]
-    lines += method(results)
-    lines.append("")
-    spread = noise(results)
-    if spread:
-        lines += ["Noise in this run, measured on its own samples:", ""] + spread + [""]
-    for group in GROUPS:
-        if group.detail and not full:
-            continue
-        lines += group_section(results, group, full, level)
-        if group.key == "table" and full:
-            matrix = side_by_side(results)
-            if matrix:
-                lines += [
-                    f"{level} Running parsers: the candidate's back-ends side by side", "",
-                    "CPU time per token of the candidate build on the 100k-token sentences.", "",
-                ] + matrix + [""]
-    if full:
-        for notes in (verification_notes(results), input_notes(results)):
-            if notes:
-                lines += notes + [""]
-    return lines
+        lines += comparison_table(workloads, group.metrics)
+    else:
+        lines += absolute_table(workloads, group.metrics)
+    return lines + [""]
 
 
-def render_summary(results: dict) -> str:
-    """The full report, as a Markdown document."""
-    title = "Menhir performance comparison" if comparing(results) else "Menhir performance"
-    lines = [f"# {title}", ""]
+def render_report(results: dict) -> str:
+    """The detailed report, as a Markdown document."""
+    lines = ["# Menhir performance: detailed results", ""]
     lines += provenance(results)
     lines.append("")
-    lines += render(results, full=True)
+    if comparing(results):
+        lines += ["## Summary", ""] + summary(results)
+    lines += ["## How to read this report", ""] + reading(results) + [""]
+    for group in GROUPS:
+        lines += group_section(results, group)
+    spread = noise(results)
+    if spread:
+        lines += ["## Noise in this run", ""] + spread + [""]
+    notes = [notes for notes in (verification_notes(results), input_notes(results)) if notes]
+    if notes:
+        lines += ["## Verification and inputs", ""]
+        for block in notes:
+            lines += block + [""]
     return "\n".join(lines).rstrip() + "\n"
