@@ -734,13 +734,27 @@ let compatible (k1, tsr1) (k2, tsr2) =
      (t ∈ tsr1.(i) ∧ t ∈ tsr2.(j) ⇒ t ∈ tsr2.(i) ∨ t ∈ tsr1.(j)).
      Equivalently, (tsr2.(i) \ tsr1.(i)) is disjoint from ⋃_{j<i} (tsr1.(j) \ tsr2.(j)),
      and symmetrically, checked in O(n) via running difference unions. *)
-  let rec loop i acc12 acc21 =
-    if i = n then
-      true
-    else
-      let s1 = tsr1.(i)
-      and s2 = tsr2.(i) in
-      if s1 == s2 then
+  if n <= 1 then true
+  else if n = 2 then
+    let s1_0 = tsr1.(0) and s2_0 = tsr2.(0) in
+    s1_0 == s2_0 ||
+    let s1_1 = tsr1.(1) and s2_1 = tsr2.(1) in
+    s1_1 == s2_1 ||
+    (disjoint (diff s2_1 s1_1) (diff s1_0 s2_0) &&
+     disjoint (diff s1_1 s2_1) (diff s2_0 s1_0))
+  else
+    let rec start i =
+      if i >= n - 1 then true
+      else
+        let s1 = tsr1.(i) and s2 = tsr2.(i) in
+        if s1 == s2 then start (i + 1)
+        else loop (i + 1) (diff s1 s2) (diff s2 s1)
+    and loop i acc12 acc21 =
+      let s1 = tsr1.(i) and s2 = tsr2.(i) in
+      if i = n - 1 then
+        s1 == s2 ||
+        (disjoint (diff s2 s1) acc12 && disjoint (diff s1 s2) acc21)
+      else if s1 == s2 then
         loop (i + 1) acc12 acc21
       else
         let d12 = diff s1 s2
@@ -748,8 +762,8 @@ let compatible (k1, tsr1) (k2, tsr2) =
         disjoint d21 acc12 &&
         disjoint d12 acc21 &&
         loop (i + 1) (union acc12 d12) (union acc21 d21)
-  in
-  loop 0 empty empty
+    in
+    start 0
 
 (* This function determines whether two (core-equivalent) states can
    be merged without creating an end-of-stream conflict, now or in the
