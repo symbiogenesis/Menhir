@@ -1,0 +1,25 @@
+# Menhir repository instructions
+
+## Build and test
+
+- Follow `INSTALLATION.md` for compiler and dependency versions. This checkout uses OCaml 5.5.2 and Dune 3.25.0. Run commands from the intended opam switch and check `ocamlopt -version` and `dune --version` before comparing results.
+- Use `dune build @install` to build Menhir and its OCaml libraries. Use `--profile release` for performance builds. Use `make test` to run `@test` and `@runtest` across the repository.
+- Start with the tests nearest the change. `test/static` checks the generator and its diagnostics. `test/dynamic` and `demos` exercise generated parsers. Useful focused targets include `@test/dynamic/table-compression/runtest`, `@test/dynamic/semantics/test`, `@demos/calc-incremental/test`, and `@demos/calc-GLR/test`.
+- If a snapshot fails, reproduce it on the unchanged base with the same toolchain. Dune versions can change the spelling of paths in diagnostics, particularly an added `./` prefix. Some conflict fixtures also expect an empty output when the corresponding `.exp` file is absent. Inspect the actual diff before changing fixtures, and only promote outputs when the change intentionally affects them.
+- On Windows, use WSL if the OCaml and Rocq tools are installed there. Keep build copies on the Linux filesystem. Check `df -h /tmp /var/tmp` before running multiple builds. A WSL `/tmp` backed by tmpfs can fill while the Linux disk still has plenty of space.
+
+## Code and correctness
+
+- `front/` and `middle/` implement grammar preprocessing and automaton construction. `src/` contains the backends. `base/RowDisplacementEncode.ml` packs sparse tables. `lib/Engine.ml` drives deterministic table parsers, and `GLR/` handles generalized parsing.
+- For table packing changes, check decoding as well as the emitted parser and interface. Include cases with sparse and empty rows, negative displacement, and cells spanning machine-word boundaries when relevant.
+- For runtime changes, exercise the normal generated entry points. Include error recovery, source positions, input consumption, and incremental checkpoints when they use the changed code. For GLR, cover both deterministic execution and transitions into and out of ambiguity.
+- The Rocq backend is in `src/RocqBackend.ml`. Its interpreter and validators are in `coq-menhirlib/src/`. Build `coq-menhirlib` and regenerate the parsers from the same checkout. Use the same Rocq installation and Stdlib for every `.vo` in a check, and keep `ROCQPATH` pointed at the matching library.
+- Run `make -C demos/rocq-minicalc test` with that library for Rocq changes. For validator changes, check the relevant proof with `rocq check` and compare `Print Assumptions` against the baseline when claiming that proof assumptions are preserved.
+
+## Benchmarks
+
+- Focused benchmarks may run locally when investigating or validating a specific change.
+- Run comprehensive before-and-after comparisons through the [Performance GitHub Actions workflow](.github/workflows/performance.yml). Use the baseline revision as the control and the workflow revision as the candidate.
+- Dispatch the workflow from GitHub Actions with a baseline ref, or push a `benchmarks/` branch to compare its head with its merge base with the default branch. The run summary records the revisions, toolchain, and workload medians.
+- For either kind of benchmark, use the same compiler, build profile, inputs, and flags for both revisions. Build separately, alternate the measurement order over several pairs, and report medians with the workload and metric. Keep timing separate from compilation and other busy jobs where practical.
+- Verify the result of each measured workload. Compare generated files from a common output path when checking byte identity. For parser runs, check semantic results and input consumption. For Rocq validators, confirm that the computed result is `true`.
