@@ -257,18 +257,30 @@ let init () =
    out the queue, constructs the nodes that correspond to its successors in
    the new automaton, and enqueues them. *)
 
+(* The nodes [node] and [node.shadow] have the same LR(0) core. Indeed, this
+   is true of the start nodes, and a transition along a symbol in the new
+   automaton and in the existing automaton leads to the same LR(0) core,
+   namely the target of the corresponding transition in the LR(0) automaton.
+   Therefore, the outgoing transitions of [node.shadow] in the existing
+   automaton form a subset of the outgoing transitions of [node] in the new
+   automaton. A transition of [node] that does not exist at [node.shadow] has
+   no shadow. This can happen if a shift/reduce conflict has been resolved in
+   the existing automaton in favor of reduction. In this case, we ignore this
+   transition in the new automaton.
+
+   For this reason, instead of enumerating the transitions of [node] and
+   looking up each of them at [node.shadow], we enumerate the transitions of
+   [node.shadow], in the same order (that is, by increasing symbols), and
+   compute the target state in the new automaton only when a shadow exists
+   and is relevant. This avoids computing many states that are immediately
+   thrown away. *)
+
 let loop () =
   MQueue.repeat queue @@ fun node ->
-  Lr0.ALR1.transitions node.state |> SymbolMap.iter @@ fun symbol state ->
-  match SymbolMap.find symbol (A.transitions node.shadow) with
-  | shadow  ->
-      if relevant shadow then
-        explore (Some (symbol, node)) shadow (restrict state)
-  | exception Not_found ->
-      (* There is no shadow. This can happen if a shift/reduce conflict has
-         been resolved in the existing automaton in favor in reduction. In
-         this case, we ignore this transition in the new automaton. *)
-      ()
+  A.transitions node.shadow |> SymbolMap.iter @@ fun symbol shadow ->
+  if relevant shadow then
+    let state = Lr0.ALR1.transition symbol node.state in
+    explore (Some (symbol, node)) shadow (restrict state)
 
 (* If the main loop ends without finding a goal node, then fail. *)
 
