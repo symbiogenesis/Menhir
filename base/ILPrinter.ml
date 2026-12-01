@@ -17,7 +17,17 @@ module Printer (X : sig
      output channels of type [out_channel]. *)
   type channel
   val fprintf: channel -> ('a, channel, unit) format -> 'a
+  val output_char: channel -> char -> unit
   val output_substring: channel -> string -> int -> int -> unit
+
+  (* [checkpoint f] is invoked from time to time, at points where an
+     arbitrary amount of text may have been written to the channel [f] since
+     the previous checkpoint. It allows a channel that accumulates text in
+     memory to transfer this text elsewhere. *)
+  val checkpoint: channel -> unit
+
+  (* [flush f] is invoked when printing is finished. *)
+  val flush: channel -> unit
 
   (* The channel that is being written to. *)
   val f: channel
@@ -35,10 +45,8 @@ open X
 
 (* Basic output functions. *)
 
-(* These complement [fprintf] and [output_substring], declared above. *)
-
-let[@inline] output_char f c =
-  fprintf f "%c" c
+(* These complement [fprintf], [output_char], and [output_substring],
+   declared above. *)
 
 let[@inline] output_string f s =
   output_substring f s 0 (String.length s)
@@ -54,7 +62,9 @@ let output_escaped_string f s =
     let p = !pos in
     if p > 0 then begin
       output_substring f (Bytes.unsafe_to_string escape_buf) 0 p;
-      pos := 0
+      pos := 0;
+      (* A string literal can be very long. *)
+      checkpoint f
     end
   in
   let put c =
@@ -87,9 +97,6 @@ let output_escaped_string f s =
   flush ();
   output_char f '"'
 
-let[@inline] flush f =
-  fprintf f "%!"
-
 let whitespace =
   ref (String.make 80 ' ')
 
@@ -116,7 +123,8 @@ let line =
 
 let rawnl f =
   incr line;
-  output_char f '\n'
+  output_char f '\n';
+  checkpoint f
 
 (* [nl] emits a newline. *)
 
@@ -1036,17 +1044,52 @@ end
 
 (* Instantiation with output channels. *)
 
+(* The text is not written directly to the output channel [X.f]. Indeed, the
+   printer emits a large number of very short pieces of text, and each write
+   to an output channel requires a call to a C function, which locks and
+   unlocks the channel. Instead, the text is accumulated in a buffer, whose
+   content is transferred to the output channel whenever, at a checkpoint,
+   it is found to exceed a certain size, and when printing is finished. The
+   output channel receives the same sequence of characters. Because each of
+   the printing functions offered by [Make] ends with a call to [flush], the
+   buffer is empty when such a function returns; so, if the client writes
+   to [X.f] by other means between two calls to these functions, the order
+   of the writes is respected. *)
+
 module Make (X : sig
   val f: out_channel
   val print_line_directives: string option
   val comment: bool
 end) = struct
+
+  let threshold =
+    65536
+
+  (* The initial size of the buffer is small because some clients apply this
+     functor many times, each time to print a small piece of text. *)
+
+  let buffer =
+    Buffer.create 1024
+
+  let transfer () =
+    Buffer.output_buffer X.f buffer;
+    Buffer.clear buffer
+
   include Printer(struct
-    type channel = out_channel
-    include X
-    let fprintf = Printf.fprintf
-    let output_substring = output_substring
+    type channel = Buffer.t
+    let f = buffer
+    let print_line_directives = X.print_line_directives
+    let comment = X.comment
+    let fprintf = Printf.bprintf
+    let output_char = Buffer.add_char
+    let output_substring = Buffer.add_substring
+    let checkpoint buffer =
+      if Buffer.length buffer >= threshold then transfer()
+    let flush _buffer =
+      transfer();
+      flush X.f
   end)
+
 end
 
 (* -------------------------------------------------------------------------- *)
@@ -1062,7 +1105,10 @@ end) = struct
     type channel = Buffer.t
     include X
     let fprintf = Printf.bprintf
+    let output_char = Buffer.add_char
     let output_substring = Buffer.add_substring
+    let checkpoint _buffer = ()
+    let flush _buffer = ()
   end)
 end
 
