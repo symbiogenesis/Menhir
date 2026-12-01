@@ -79,11 +79,7 @@ type lr1state =
 
 (* Give an implicit definition of the graph that we wish to traverse. *)
 
-(* This section is identical to the one found in [LR1Canonical]. *)
-
 module G = struct
-
-  type t = lr1state
 
   let foreach_root f =
     Lr0.entry |> ProductionMap.iter @@ fun _prod (c : lr0state) ->
@@ -345,27 +341,85 @@ let redirect candidate =
    of a new graph [G'], whose vertices form a subset of the vertices that we
    have discovered during the first phase. *)
 
-module G' = struct
+(* [compute_successors state] is the array of the successors of [state] in the graph
+   [G'], in the order of [G.foreach_successor], that is, by increasing order
+   of the symbols that label the transitions. *)
 
-  include G
-
-  let foreach_successor (state : lr1state) f =
-    G.foreach_successor state @@ fun candidate ->
-    let successor = redirect candidate in
-    f successor
-
-end
+let compute_successors (state : lr1state) : lr1state array =
+  let successors = ref [] in
+  G.foreach_successor state (fun candidate ->
+    successors := redirect candidate :: !successors
+  );
+  MArray.rev_of_list !successors
 
 (* Traversing the graph [G'] yields a numbering of its vertices, which are
    the states of the final LR(1) automaton. *)
 
-(* The remainder of this file is identical to [LR1Canonical], except for one
-   use of [redirect] in the definition of [transition]. *)
+(* Every vertex of [G'] is a member of a family: this is true of the result
+   of [redirect], and we apply [redirect] to the roots as well. (The family
+   of a start node is a singleton, whose element is the root that was created
+   during the first phase.) No two members of a family are equal, and members
+   of distinct families have distinct cores, so two vertices of [G'] are equal
+   if and only if they are physically equal. We exploit this: a vertex is
+   mapped to its number by searching for its address in a list of the members
+   of its family that have been numbered so far. This is much cheaper than
+   comparing lookahead sets. *)
 
-include Fix.GraphNumbering.ForOrderedType(Lr0.ALR1)(G')
-  (* This defines [n : int],
-                  [encode : lr1state -> node],
-                  [decode : node -> lr1state]. *)
+let numbers : (lr1state * int) list array =
+  Lr0.init @@ fun _ -> []
+
+let rec assq (state : lr1state) (numbers : (lr1state * int) list) : int =
+  match numbers with
+  | [] ->
+      -1
+  | (state', i) :: numbers ->
+      if state == state' then i else assq state numbers
+
+(* [number state] is the number of the vertex [state], if it has been
+   numbered already; otherwise, it is -1. *)
+
+let number (state : lr1state) : int =
+  assq state numbers.(Lr0.encode (Lr0.ALR1.core state))
+
+(* The traversal is depth-first, in the following sense: the roots are
+   pushed onto a stack; then, repeatedly, a vertex is popped off the stack,
+   and, if it has not yet been numbered, it receives the next number and its
+   successors are pushed onto the stack, in order. (This is the discipline
+   implemented by [Fix.GraphNumbering]; we must respect it, as it determines
+   how the states of the automaton are numbered.) *)
+
+(* The successors of each vertex, which are computed during this traversal,
+   are recorded, so that the transitions of the automaton do not have to be
+   computed again when the function [transitions] is invoked. *)
+
+let (n : int), (states : lr1state array), (successors : int array array) =
+  let n = ref 0
+  and states = ref []
+  and successorss = ref [] in
+  let stack = Stack.create() in
+  G.foreach_root (fun root -> Stack.push (redirect root) stack);
+  while not (Stack.is_empty stack) do
+    let state = Stack.pop stack in
+    if number state < 0 then begin
+      let c = Lr0.encode (Lr0.ALR1.core state) in
+      numbers.(c) <- (state, !n) :: numbers.(c);
+      incr n;
+      let successors = compute_successors state in
+      states := state :: !states;
+      successorss := successors :: !successorss;
+      Array.iter (fun successor -> Stack.push successor stack) successors
+    end
+  done;
+  (* Every vertex has now been numbered. Convert the successors of each
+     vertex to their numbers. *)
+  let states = MArray.rev_of_list !states
+  and successorss = MArray.rev_of_list !successorss in
+  let number state =
+    let i = number state in
+    assert (i >= 0);
+    i
+  in
+  !n, states, Array.map (Array.map number) successorss
 
 type node =
   int
@@ -377,8 +431,8 @@ type t =
 
 (* Expose the mapping of nodes to LR(1) states. *)
 
-let state : node -> lr1state =
-  decode
+let state (i : node) : lr1state =
+  states.(i)
 
 (* -------------------------------------------------------------------------- *)
 
@@ -386,14 +440,29 @@ let state : node -> lr1state =
 
 let entry : node ProductionMap.t =
   Lr0.entry |> ProductionMap.map @@ fun (c : lr0state) ->
-  encode (Lr0.ALR1.start c)
+  number (redirect (Lr0.ALR1.start c))
 
 (* -------------------------------------------------------------------------- *)
 
 (* Expose the transitions of the LR(1) automaton. *)
 
+(* The array [successors.(i)] lists the successors of the node [i] by
+   increasing order of the symbols that label its outgoing transitions.
+   [Lr0.outgoing_symbols] constructs a map by applying a function to these
+   symbols, also in increasing order, so the two can be matched up. *)
+
 let transitions (i : node) : node SymbolMap.t =
-  Lr0.ALR1.map_transitions (state i) (fun cand -> encode (redirect cand))
+  let successors = successors.(i) in
+  let j = ref 0 in
+  let transitions =
+    Lr0.outgoing_symbols (Lr0.ALR1.core (state i)) (fun _symbol ->
+      let successor = successors.(!j) in
+      incr j;
+      successor
+    )
+  in
+  assert (!j = Array.length successors);
+  transitions
 
 (* -------------------------------------------------------------------------- *)
 
