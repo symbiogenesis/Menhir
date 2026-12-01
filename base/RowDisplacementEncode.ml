@@ -451,25 +451,73 @@ end = struct
         set_mask occ (addr + 1) mask1;
         write occ oaddr shift cells
 
-  let rec try_shifts occ len oaddr cells0 cells1 mask0 rest free =
+  (* [collisions cells0 cells1 elements] computes the set of the shifts,
+     comprised between 0 included and [A.bound] excluded, at which some
+     nonzero element of a mask collides with the two words [cells0] and
+     [cells1]. The mask is described by the array [elements] of its nonzero
+     elements. The two words and the result are bit sets, viewed as integers.
+
+     The element 0, which every mask has, is not taken into account: it
+     collides at the shifts that are elements of [cells0], and these shifts
+     are not candidates in the first place.
+
+     Whereas testing one shift at a time (using [compatible]) requires a
+     number of steps that is proportional to the number of shifts that are
+     tested, this function requires a number of steps that is proportional to
+     the number of elements of the mask. Indeed, an element [b] of the mask
+     collides with an element [x] of [cells0] at the shift [x - b], and with
+     an element [y] of [cells1] at the shift [y + A.bound - b]. The first set
+     of shifts is [cells0], shifted down by [b]; the second one is [cells1],
+     shifted up by [A.bound - b]. Because [b] is nonzero, both shift amounts
+     lie strictly between 0 and [A.bound]. *)
+
+  let collisions (cells0 : int) (cells1 : int) (elements : int array) : int =
+    let bad = ref 0 in
+    for i = 0 to Array.length elements - 1 do
+      let b = elements.(i) in
+      bad := !bad lor (cells0 lsr b) lor (cells1 lsl (A.bound - b))
+    done;
+    !bad
+
+  (* [find_fit] looks for the first position, in the lexicographic ordering
+     of pairs [(oaddr, shift)], at or after the position that it is given,
+     where the row whose first chunk is [mask0] and whose remaining chunks
+     are [rest] fits. At address [oaddr], the candidate shifts are the
+     elements of the set [free]; they are tried in increasing order. Every
+     shift that is skipped is known to be incompatible with some chunk of the
+     row. Therefore, how eagerly the candidates are filtered affects the time
+     that the search takes, but not its result. *)
+
+  (* The array [elements0] is either empty or the array of the nonzero
+     elements of [mask0]. If it is nonempty, and if there are more than two
+     candidates, then the shifts at which [mask0] does not fit are removed
+     from [free] in one go, using [collisions]. Otherwise, each candidate is
+     tested individually, in [try_shifts]. (This test is redundant, but
+     cheap, for a candidate that has survived the filter.) In a large table,
+     the search spends most of its time scanning words that have many free
+     bits (often half of them), none of which is a shift where a mask of a
+     dozen elements or more fits: there, testing the candidates one by one
+     costs several times more than filtering them. *)
+
+  let rec try_shifts occ len oaddr cells0 cells1 elements0 mask0 rest free =
     if free = 0 then
-      find_fit occ len (oaddr + 1) 0 mask0 rest
+      find_fit occ len (oaddr + 1) 0 elements0 mask0 rest
     else
       let lsb = free land (-free) in
       let cand = A.minimum (Obj.magic lsb : A.t) in
       if not (compatible cells0 cells1 mask0 cand) then
-        try_shifts occ len oaddr cells0 cells1 mask0 rest (free lxor lsb)
+        try_shifts occ len oaddr cells0 cells1 elements0 mask0 rest (free lxor lsb)
       else
         let cand' = fit_rest occ len oaddr free cand rest in
         if cand' = cand then
           (oaddr, cand)
         else if cand' < A.bound then
-          try_shifts occ len oaddr cells0 cells1 mask0 rest
+          try_shifts occ len oaddr cells0 cells1 elements0 mask0 rest
             (free land (lnot ((1 lsl cand') - 1)))
         else
-          find_fit occ len (oaddr + 1) 0 mask0 rest
+          find_fit occ len (oaddr + 1) 0 elements0 mask0 rest
 
-  and find_fit occ len oaddr shift mask0 rest =
+  and find_fit occ len oaddr shift elements0 mask0 rest =
     if oaddr >= len then
       (oaddr, shift)
     else
@@ -477,11 +525,30 @@ end = struct
       let cells0_int = (cells0 :> int) in
       let free = (lnot cells0_int) land (lnot ((1 lsl shift) - 1)) in
       if free = 0 then
-        find_fit occ len (oaddr + 1) 0 mask0 rest
+        find_fit occ len (oaddr + 1) 0 elements0 mask0 rest
       else
         let cells1 = if oaddr + 1 < len then V.get occ (oaddr + 1) else A.empty in
-        try_shifts occ len oaddr cells0 cells1 mask0 rest free
+        let free =
+          (* [free land (free - 1)] is [free] deprived of its least element. *)
+          let free' = free land (free - 1) in
+          if Array.length elements0 > 0 && free' land (free' - 1) <> 0 then
+            free land (lnot (collisions cells0_int (cells1 :> int) elements0))
+          else
+            free
+        in
+        try_shifts occ len oaddr cells0 cells1 elements0 mask0 rest free
 
+  (* [nonzero_elements mask0] is the array [elements0] that is passed to
+     [find_fit]. It is empty if [mask0] is more than half full: then, the
+     cost of [collisions], which is proportional to the number of elements
+     of [mask0], could exceed the cost of testing the candidates one by one,
+     which is proportional to the number of candidates, at most [A.bound]. *)
+
+  let nonzero_elements mask0 =
+    if A.cardinal mask0 <= A.bound / 2 then
+      Array.of_list (A.elements (A.remove 0 mask0))
+    else
+      [||]
   (* [add table row] fits the row [row] in the table [table].
      The position at which this row was inserted is returned. *)
 
@@ -500,8 +567,10 @@ end = struct
         let start = max cached_start (table.first_free_word * A.bound) in
         let occ = table.occupancy in
         let len = V.length occ in
+        let elements0 = nonzero_elements mask0 in
         let oaddr, shift =
-          find_fit occ len (start / A.bound) (start mod A.bound) mask0 rest
+          find_fit occ len (start / A.bound) (start mod A.bound)
+            elements0 mask0 rest
         in
         write occ oaddr shift cells;
         let len' = V.length occ in

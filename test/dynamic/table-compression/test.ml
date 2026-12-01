@@ -132,3 +132,44 @@ let () =
     ) in
     check cols rows
   done
+
+(* The following test pins down the exact tables that the fast packing
+   algorithm produces. This algorithm is meant to be deterministic, and the
+   search for a position where a row fits is meant to return the first such
+   position, regardless of the shortcuts that it takes. So, a change in the
+   digest below means that the content of every generated table-based parser
+   may have changed. (The algorithm works on machine words, so its result
+   depends on the word size; the digest is checked on 64-bit machines.) *)
+
+(* The rows are wide and numerous enough for the table to span many words,
+   and their density varies, so the first word of a row can be anything from
+   almost empty to full. A small range of values lets some rows be merged. *)
+
+let () =
+  (* A linear congruential generator, so that the rows do not depend on the
+     version of the OCaml standard library. *)
+  let state = ref 2026 in
+  let next bound =
+    state := (!state * 1103515245 + 12345) land 0x3FFFFFFF;
+    (!state lsr 8) mod bound
+  in
+  let digest = ref 0 in
+  let mix x = digest := (!digest * 31 + x) land 0x3FFFFFFF in
+  for trial = 0 to 59 do
+    let cols = 20 + next 230 in
+    let density = 1 + trial mod 15 in
+    let rows = Array.init (40 + next 260) (fun _ ->
+      let row = ref [] in
+      for j = cols - 1 downto 0 do
+        if next 16 < density then
+          row := (j, 1 + next 5) :: !row
+      done;
+      !row
+    ) in
+    check cols rows;
+    let displacement, data = RowDisplacementEncode.compress_sparse ~cols absent rows in
+    Array.iter mix displacement;
+    Array.iter mix data
+  done;
+  if Sys.word_size = 64 then
+    assert (!digest = 585711929)
