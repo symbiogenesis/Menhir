@@ -1,0 +1,18 @@
+(rule
+  (target grammar.cmly)
+  (deps grammar.mly)
+  (action
+    (with-stderr-to grammar.err
+      (run menhir --cmly %{deps}))))
+
+(rule
+  (target glr_grammar.cmly)
+  (deps glr_grammar.mly)
+  (action
+    (with-stderr-to glr_grammar.err
+      (run menhir --GLR --cmly %{deps}))))
+
+(test
+  (name test)
+  (deps grammar.cmly glr_grammar.cmly)
+  (libraries menhirSdk))

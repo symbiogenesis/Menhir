@@ -27,4 +27,9 @@ module Run (A : LR1_AUTOMATON) : sig
      declarations. *)
   val warn: channel -> unit
 
+  open Lr0.G
+
+  (**[extra_reductions lr1] lists the extra reductions added to state [lr1]. *)
+  val extra_reductions : node -> (Terminal.t * Production.t) list
+
 end

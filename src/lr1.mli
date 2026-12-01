@@ -27,3 +27,21 @@
 open MiddleAPI
 
 include LR1 with module Lr0 = Lr0
+
+open Lr0.G
+
+(**[extra_reductions lr1] lists the reductions added to state [lr1]
+   to obey %on_error_reduce directives. *)
+val extra_reductions : node -> (Terminal.t * Production.t) list
+
+(**[silent_transition_conflicts lr1] lists the transitions removed from state
+   [lr1] during silent conflict resolution. *)
+val silent_transition_conflicts : node -> (Terminal.t * node) list
+
+(**[silent_reduction_conflicts lr1] lists the reductions removed from state
+   [lr1] during silent conflict resolution. *)
+val silent_reduction_conflicts : node -> (Terminal.t * Production.t list) list
+
+(**[severe_reduction_conflicts lr1] lists the reductions removed from state
+   [lr1] during severe conflict resolution. *)
+val severe_reduction_conflicts : node -> (Terminal.t * Production.t list) list

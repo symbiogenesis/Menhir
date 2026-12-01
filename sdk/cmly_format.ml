@@ -123,6 +123,20 @@ type lr1_state_def = {
      as a default reduction. Regardless of the value of this field, the above
      fields are populated normally. *)
 
+  lr1_silent_transition_conflicts: (terminal * (lr0, lr1) Either.t) list;
+  (**Transitions suppressed during silent conflict resolution, with either the
+     target LR(1) state or its LR(0) core if the target was pruned. *)
+
+  lr1_silent_reduction_conflicts: (terminal * production list) list;
+  (**Reductions suppressed during silent conflict resolution. *)
+
+  lr1_severe_reduction_conflicts: (terminal * production list) list;
+  (**Reductions suppressed during severe conflict resolution. *)
+
+  lr1_extra_reductions: (terminal * production) list;
+  (**Reductions added to implement [%on_error_reduce] directives (these also
+     appear in [lr1_reductions]). *)
+
 }
 
 (* The surface syntax of a grammar, as found in the front-end.
@@ -135,7 +149,7 @@ type lr1_state_def = {
 
    - the "ground" grammar,
      after parameterized nonterminal symbols have been expanded,
-     but before %inline nonterminal symbols are eliminated.
+     both before and after %inline nonterminal symbols are eliminated.
 
    The type parameter ['symbol] designates the symbols that appear in the
    right-hand side of a production. In the higher grammar, it is [parameter];
@@ -218,4 +232,5 @@ type grammar = {
   g_on_error_reduce  : (string * priority_level) list;
   g_before_expansion : higher_syntax;
   g_before_inlining  : ground_syntax;
+  g_postprocessed    : ground_syntax;
 }

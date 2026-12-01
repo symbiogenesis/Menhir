@@ -10,6 +10,15 @@
 
 open MiddleAPI
 
+module type S = sig
+  module G : GRAMMAR
+  type node
+
+  val removed_transitions : node -> (G.Terminal.t * node) list
+
+  val removed_reductions : node -> (G.Terminal.t * G.Production.t list) list
+end
+
 module Run
 (A : LR1_AUTOMATON)
 (Precedence : sig
@@ -80,6 +89,12 @@ let _reductions : Reductions.t array =
 let _forbid_default_reduction : bool array =
   init A.forbid_default_reduction
 
+let _removed_transitions =
+  Array.make n []
+
+let _removed_reductions =
+  Array.make n []
+
 (* [severe_shift_reduce] and [severe_reduce_reduce] count the nodes that have
    severe shift/reduce and severe reduce/reduce conflicts. *)
 
@@ -115,15 +130,33 @@ let[@inline] reductions node =
 let[@inline] forbid_default_reduction node =
   _forbid_default_reduction.(A.encode node)
 
+let removed_transitions node =
+  _removed_transitions.(A.encode node)
+
+let removed_reductions node =
+  _removed_reductions.(A.encode node)
+
 (* Write accessors. *)
 
 let[@inline] kill_transition node (t : Terminal.t) =
   let i = A.encode node in
-  _transitions.(i) <- SymbolMap.remove (Symbol.T t) _transitions.(i)
+  let update = function
+    | None -> None
+    | Some target ->
+        _removed_transitions.(i) <- (t, target) :: _removed_transitions.(i);
+        None
+  in
+  _transitions.(i) <- SymbolMap.update (Symbol.T t) update _transitions.(i)
 
 let[@inline] filter_reductions node f =
   let i = A.encode node in
-  _reductions.(i) <- TerminalMap.filter f _reductions.(i)
+  let filter label prods =
+    if f label prods then true else (
+      _removed_reductions.(i) <- (label, prods) :: _removed_reductions.(i);
+      false
+    )
+  in
+  _reductions.(i) <- TerminalMap.filter filter _reductions.(i)
 
 let[@inline] kill_default_reduction node =
   _forbid_default_reduction.(A.encode node) <- true

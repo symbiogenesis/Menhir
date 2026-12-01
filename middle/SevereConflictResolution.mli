@@ -47,4 +47,10 @@ end)
      has been resolved. *)
   val diagnostics: unit -> unit
 
+  open Lr0.G
+
+  (**[removed_reductions lr1] lists the reductions suppressed in state [lr1]
+     during severe conflict resolution. *)
+  val removed_reductions : node -> (Terminal.t * Production.t list) list
+
 end

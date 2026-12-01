@@ -136,16 +136,38 @@ let transition (sym, node) : C.symbol * C.lr1 =
   (symbol sym, Lr1.encode node)
 
 let lr1_state (node : Lr1.node) : C.lr1_state_def =
+  let lift_reduction_conflict (t, prods) = (t2i t, List.map p2i prods) in
+  let lift_conflict_target node =
+    match Lr1.encode node with
+    | code -> Either.Right code
+    | exception Invalid_argument _ ->
+        Either.Left (Lr0.encode (Lr0.ALR1.core (Lr1.state node)))
+  in
   {
     C.lr1_lr0 = Lr0.encode (Lr0.ALR1.core (Lr1.state node));
     C.lr1_transitions =
       List.map transition (SymbolMap.bindings (Lr1.transitions node));
     C.lr1_reductions = (
-      let add t ps rs = (t2i t, p2i (List.hd ps)) :: rs in
+      let add t ps rs =
+        let t = t2i t in
+        List.fold_left (fun rs p -> (t, p2i p) :: rs) rs ps
+      in
       TerminalMap.fold_rev add (Lr1.reductions node) []
     );
     C.lr1_default_reduction =
       Option.map (fun (p, _ts) -> p2i p) (Lr1.test_default_reduction node);
+    C.lr1_silent_transition_conflicts = (
+      let add (t, node) = (t2i t, lift_conflict_target node) in
+      List.map add (Lr1.silent_transition_conflicts node)
+    );
+    C.lr1_silent_reduction_conflicts =
+      List.map lift_reduction_conflict (Lr1.silent_reduction_conflicts node);
+    C.lr1_severe_reduction_conflicts =
+      List.map lift_reduction_conflict (Lr1.severe_reduction_conflicts node);
+    C.lr1_extra_reductions = (
+      let add (t, prod) = (t2i t, p2i prod) in
+      List.map add (Lr1.extra_reductions node)
+    );
   }
 
 let entry_point prod node accu : (C.nonterminal * C.production * C.lr1) list =
@@ -273,6 +295,7 @@ let encode () : C.grammar =
         (StringMap.bindings Front.grammar.on_error_reduce);
     C.g_before_expansion = higher_syntax Front.grammar_before_expansion;
     C.g_before_inlining = basic_syntax Front.grammar_before_inlining;
+    C.g_postprocessed = basic_syntax Front.grammar;
   }
 
 let write oc (t : C.grammar) =
