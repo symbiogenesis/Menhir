@@ -4,5 +4,6 @@
 Makefile        export-ignore
 headache.config export-ignore
 *.txt           export-ignore
+LICENSE.txt     -export-ignore
 play.ml         export-ignore
 test            export-ignore

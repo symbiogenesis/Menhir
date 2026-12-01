@@ -7,13 +7,9 @@ and is supposed explain how things work.
 
 The code is organized in several libraries and directories:
 
-* The directories
-  [`bitsets`](bitsets/),
-  [`fix`](fix/),
-  and
-  [`pprint`](pprint/)
-  contain copies of the external libraries by the same names.
-  In Dune speak, these libraries are "vendored".
+* The generator vendors Bitsets at `3ae90fd29eb5b28a4293f4a2bb2914e4e6802f59`,
+  Fix `20261126`, and PPrint `20230830`. Their sources and license notices
+  are in [bitsets](bitsets/), [fix](fix/), and [pprint](pprint/).
 
 * The library `MenhirLib`, which resides in [`lib`](lib/),
   is the runtime support library for the parsers
