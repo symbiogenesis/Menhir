@@ -1,6 +1,10 @@
 ;; For the time being, this file is hand-written.
 ;; If and when more tests are added, it should be generated.
 
+;; The grammar is passed to Menhir under its plain name, as opposed to
+;; %{deps}, whose expansion is spelled ./foo.mly by Dune 3.24 and newer.
+;; Menhir repeats the name that it is given in its diagnostics.
+
 (rule
   (targets ocaml.4.13.0.out ocaml.4.13.0.err)
   (deps ocaml.4.13.0.mly)
@@ -8,7 +12,7 @@
     (with-stdout-to ocaml.4.13.0.out
     (with-stderr-to ocaml.4.13.0.err
     (with-accepted-exit-codes 0
-    (run menhir %{read-lines:ocaml.4.13.0.flags} --list-errors %{deps})
+    (run menhir %{read-lines:ocaml.4.13.0.flags} --list-errors ocaml.4.13.0.mly)
 )))))
 
 (rule
@@ -34,7 +38,7 @@
     (with-stdout-to compcert_pre_parser.out
     (with-stderr-to compcert_pre_parser.err
     (with-accepted-exit-codes 0
-    (run menhir %{read-lines:compcert_pre_parser.flags} --list-errors %{deps})
+    (run menhir %{read-lines:compcert_pre_parser.flags} --list-errors compcert_pre_parser.mly)
 )))))
 
 (rule
@@ -60,7 +64,7 @@
     (with-stdout-to unreachable_transition.out
     (with-stderr-to unreachable_transition.err
     (with-accepted-exit-codes 0
-    (run menhir %{read-lines:unreachable_transition.flags} --list-errors %{deps})
+    (run menhir %{read-lines:unreachable_transition.flags} --list-errors unreachable_transition.mly)
 )))))
 
 (rule
