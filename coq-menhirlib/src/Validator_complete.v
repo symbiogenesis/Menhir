@@ -215,14 +215,15 @@ Lemma is_validator_forall_items P1 b1 P2 b2 im :
                  | s :: fut' => b2 st prod pos lset s fut'
                  end)).
 Proof.
-  intros -> Hval1 Hval2 Val st prod fut lookahead (pos & -> & Hlookahead).
+  intros Him Hval1 Hval2 Val st prod fut lookahead (pos & -> & Hlookahead).
+  rewrite -Him in Hlookahead.
   rewrite /forallb_items StateProdPosMap.fold_1 in Val.
   assert (match future_of_prod prod pos with
-          | [] => b1 st prod pos (find_items_map (items_map ()) st prod pos)
-          | s :: fut' => b2 st prod pos (find_items_map (items_map ()) st prod pos) s fut'
+          | [] => b1 st prod pos (find_items_map im st prod pos)
+          | s :: fut' => b2 st prod pos (find_items_map im st prod pos) s fut'
           end = true).
   - unfold find_items_map in *.
-    assert (Hfind := @StateProdPosMap.find_2 _ (items_map ()) (st, prod, pos)).
+    assert (Hfind := @StateProdPosMap.find_2 _ im (st, prod, pos)).
     destruct StateProdPosMap.find as [lset|]; [|by edestruct (TerminalSet.empty_1); eauto].
     specialize (Hfind _ eq_refl). apply StateProdPosMap.elements_1 in Hfind.
     revert Val. generalize true at 1.
