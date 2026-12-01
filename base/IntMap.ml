@@ -44,8 +44,14 @@ end) ()
 
   (* Conversions. *)
 
+  (* In [domain], the keys are inserted by decreasing order. Where a bit set
+     is represented as a sorted list of words ([Bitsets.SparseBitSet]), this
+     makes every insertion take place at the front of the list, in constant
+     time, whereas inserting the keys by increasing order would traverse and
+     copy the list every time. The set that is obtained is the same. *)
+
   let domain m =
-    fold (fun k _v s ->
+    fold_rev (fun k _v s ->
       Domain.add k s
     ) m Domain.empty
 

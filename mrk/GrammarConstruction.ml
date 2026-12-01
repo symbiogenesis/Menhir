@@ -651,8 +651,13 @@ module Reductions = struct
   type reverse =
     TerminalSet.t ProductionMap.t
 
+  (* In [reverse], the terminal symbols are enumerated by decreasing order,
+     so that each of them is inserted at the front of a set of terminal
+     symbols. For sparse bit sets, this is the cheapest order of insertion
+     (see [IntMap.Make.domain]). The result does not depend on this order. *)
+
   let reverse (reductions : t) : reverse =
-    TerminalMap.fold (fun t prods accu ->
+    TerminalMap.fold_rev (fun t prods accu ->
       List.fold_left (fun accu prod ->
         let ts =
           try
