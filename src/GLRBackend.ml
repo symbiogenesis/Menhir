@@ -283,11 +283,11 @@ let uab_Fail = 1
 
 (* Encodings of entries in the shift table. *)
 
-let s_Shift s =
-  1 + Lr1.encode s
+(* The absence of a transition, [s_Fail], is encoded as 0. Such an entry is
+   insignificant; it does not appear in the sparse rows that we build. *)
 
-let s_Fail =
-  0
+let s_Shift s =                 (* 1 + s *)
+  1 + Lr1.encode s
 
 (* Encodings of entries in the shift bitmap. *)
 
@@ -296,15 +296,58 @@ let sb_Fail = 1
 
 (* Encodings of entries in the goto table. *)
 
+(* The absence of a transition, [encode_NoGoto], is encoded as 0. Such an
+   entry is insignificant; it does not appear in the sparse rows that we
+   build. *)
+
 let encode_Goto node =              (* 1 + node *)
   1 + Lr1.encode node
-
-let encode_NoGoto =                 (* 0 *)
-  0
 
 (* -------------------------------------------------------------------------- *)
 
 (* Table generation. *)
+
+(* The tables whose columns are indexed by terminal symbols do not have a
+   column for the special terminal symbol [#], which is never looked up. This
+   does not create a gap, because this is the right-most column. For sanity,
+   we check this fact here. *)
+
+let width =
+  assert (Terminal.encode Terminal.sharp = Terminal.n - 1);
+  Terminal.n - 1
+
+(* Instead of evaluating every cell of every two-dimensional table, which
+   costs a lookup in the transitions and reductions of a state for each of
+   its [width] columns, we enumerate the transitions and reductions of each
+   state. This yields the rows of the tables in a sparse form: a row is a
+   list of the pairs [(j, v)] such that the entry in column [j] is the
+   significant value [v], sorted by increasing column. The entries that do
+   not appear in this list are insignificant. *)
+
+type row =
+  (int * int) list
+
+let by_column (j1, _) (j2, _) =
+  compare (j1 : int) j2
+
+(* [fold_shifts f node accu] enumerates the transitions of the state [node]
+   that are labeled with a terminal symbol other than [#]. *)
+
+let fold_shifts f node accu =
+  SymbolMap.fold (fun symbol target accu ->
+    match symbol with
+    | Symbol.T t when not (Terminal.equal t Terminal.sharp) ->
+        f t target accu
+    | Symbol.T _
+    | Symbol.N _ ->
+        accu
+  ) (Lr1.transitions node) accu
+
+(* [reductions node t] is the list of the productions that the state [node]
+   can reduce when the lookahead symbol is [t]. *)
+
+let reductions node t : Production.t list =
+  try TerminalMap.find t (Lr1.reductions node) with Not_found -> []
 
 (* The unique action table. *)
 
@@ -315,65 +358,76 @@ let encode_NoGoto =                 (* 0 *)
 (* This table is essentially identical to the [action] table of the (LR)
    table back-end. *)
 
-let transitions node t : Lr1.node option =
-  SymbolMap.find_opt (Symbol.T t) (Lr1.transitions node)
+(* The entry for the state [node] and the terminal symbol [t] is:
 
-let reductions node t : Production.t list =
-  try TerminalMap.find t (Lr1.reductions node) with Not_found -> []
+   - [ua_Fail], an insignificant entry, if [node] has a default reduction
+     (then this row is never looked up) or if there is no action at all;
+   - [ua_Shift target] if there is a transition and no reduction;
+   - [ua_Reduce prod] if there is no transition and one reduction;
+   - [ua_Fork] if there are several actions. *)
 
-let unique_action node t =
-  (* If there is a default reduction, then this table entry is irrelevant. *)
+let unique_action_row node : row =
   if Lr1.has_default_reduction node then
-    ua_Fail
+    []
   else
-    match transitions node t, reductions node t with
-    | Some target, [] ->
-        (* There is a transition, and no reduction. *)
-        ua_Shift target
-    | None, [prod] ->
-        (* There is no transition, and one reduction. *)
-        ua_Reduce prod
-    | None, [] ->
-        (* There is no action at all. *)
-        ua_Fail
-    | _, _ ->
-        (* There are several actions. *)
-        ua_Fork
+    (* First, the columns where there is a transition. *)
+    let row =
+      fold_shifts (fun t target row ->
+        let action =
+          match reductions node t with
+          | [] -> ua_Shift target
+          | _ :: _ -> ua_Fork
+        in
+        (Terminal.encode t, action) :: row
+      ) node []
+    in
+    (* Then, the columns where there is no transition. *)
+    let transitions = Lr1.transitions node in
+    let row =
+      TerminalMap.fold (fun t prods row ->
+        if Terminal.equal t Terminal.sharp
+        || SymbolMap.mem (Symbol.T t) transitions then
+          row
+        else
+          match prods with
+          | [] -> row
+          | [prod] -> (Terminal.encode t, ua_Reduce prod) :: row
+          | _ :: _ :: _ -> (Terminal.encode t, ua_Fork) :: row
+      ) (Lr1.reductions node) row
+    in
+    List.sort by_column row
 
 (* The unique action bitmap reflects which entries in the [unique_action]
    table are [ua_Fail]. This justifies that the value [ua_Fail] in
    the unique action table can then be considered insignificant. *)
 
-let unique_action_bitmap node t =
-  if unique_action node t = ua_Fail then
-    uab_Fail
-  else
-    uab_DoNotFail
-
 (* The shift table. *)
 
 (* This table proposes a shift action, if there is one; otherwise, it proposes
-   nothing. *)
+   nothing. If there is a default reduction, then the row is irrelevant. *)
 
-let shift node t =
-  (* If there is a default reduction, then this table entry is irrelevant. *)
-  if Lr1.has_default_reduction node then s_Fail else
-  match transitions node t with
-  | Some target ->
-      (* There is a transition. *)
-      s_Shift target
-  | None ->
-      (* There is no transition. *)
-      s_Fail
+let shift_row node : row =
+  if Lr1.has_default_reduction node then
+    []
+  else
+    fold_shifts (fun t target row ->
+      (Terminal.encode t, s_Shift target) :: row
+    ) node []
+    |> List.sort by_column
 
 (* The shift bitmap reflects which entries in the [shift] table are
-   [ua_Fail]. *)
+   [s_Fail]. *)
 
-let shift_bitmap node t =
-  if shift node t = s_Fail then
-    sb_Fail
-  else
-    sb_DoNotFail
+(* [bitmap rows fail do_not_fail] is the dense bitmap that corresponds to
+   the sparse rows [rows]: the significant entries of [rows] are mapped to
+   [do_not_fail], and the others to [fail]. *)
+
+let bitmap (rows : row array) fail do_not_fail : int array array =
+  Array.map (fun row ->
+    let bits = Array.make width fail in
+    List.iter (fun (j, _) -> bits.(j) <- do_not_fail) row;
+    bits
+  ) rows
 
 (* The reductions table. *)
 
@@ -384,26 +438,27 @@ let shift_bitmap node t =
    to contain an empty list in this case, so it occupies zero space in
    the linearized table. *)
 
-let reductions node t : int array =
-  if Lr1.has_default_reduction node then [||] else
-  reductions node t |> Array.of_list |> Array.map Production.encode
-
-(* In the error bitmap and in the action table, the row that corresponds to
-   the special terminal symbol [#] is never accessed. Thus, we do not create
-   this row. This does not create a gap in the table, because this is the
-   right-most row. For sanity, we check this fact here. *)
-
-let () =
-  assert (Terminal.encode Terminal.sharp = Terminal.n - 1)
+let reductions_row node : int array array =
+  let row = Array.make width [||] in
+  if not (Lr1.has_default_reduction node) then
+    TerminalMap.iter (fun t prods ->
+      if not (Terminal.equal t Terminal.sharp) then
+        row.(Terminal.encode t) <-
+          prods |> Array.of_list |> Array.map Production.encode
+    ) (Lr1.reductions node);
+  row
 
 (* The goto table. *)
 
-let goto node nt =
-  try
-    let target = SymbolMap.find (Symbol.N nt) (Lr1.transitions node) in
-    encode_Goto target
-  with Not_found ->
-    encode_NoGoto
+let goto_row node : row =
+  SymbolMap.fold (fun symbol target row ->
+    match symbol with
+    | Symbol.N nt ->
+        (Nonterminal.encode nt, encode_Goto target) :: row
+    | Symbol.T _ ->
+        row
+  ) (Lr1.transitions node) []
+  |> List.sort by_column
 
 (* The default reductions table. *)
 
@@ -416,44 +471,38 @@ let default_reduction node =
 
 (* Generate the table definitions. *)
 
-let unique_action_bitmap =
-  marshal_2D_matrix "unique action bit" "unique_action_bitmap" @@
-  Lr1.init @@ fun node ->
-  Terminal.initx @@ fun t ->
-  unique_action_bitmap node t
+(* The order in which the tables are marshaled determines the order of the
+   information messages about their sizes. *)
 
-let unique_action =
-  let insignificant entry = (entry = ua_Fail) in
-  marshal_2D_sparse_matrix "unique action" "unique_action" insignificant @@
-  Lr1.init @@ fun node ->
-  Terminal.initx @@ fun t ->
-  unique_action node t
+let unique_action_bitmap, unique_action =
+  let rows = Lr1.init unique_action_row in
+  let bitmap =
+    marshal_2D_matrix "unique action bit" "unique_action_bitmap"
+      (bitmap rows uab_Fail uab_DoNotFail)
+  in
+  let table =
+    marshal_2D_sparse_rows "unique action" "unique_action" ~width rows
+  in
+  bitmap, table
 
-let shift_bitmap =
-  marshal_2D_matrix "shift bit" "shift_bitmap" @@
-  Lr1.init @@ fun node ->
-  Terminal.initx @@ fun t ->
-  shift_bitmap node t
-
-let shift =
-  let insignificant entry = (entry = s_Fail) in
-  marshal_2D_sparse_matrix "shift" "shift" insignificant @@
-  Lr1.init @@ fun node ->
-  Terminal.initx @@ fun t ->
-  shift node t
+let shift_bitmap, shift =
+  let rows = Lr1.init shift_row in
+  let bitmap =
+    marshal_2D_matrix "shift bit" "shift_bitmap"
+      (bitmap rows sb_Fail sb_DoNotFail)
+  in
+  let table =
+    marshal_2D_sparse_rows "shift" "shift" ~width rows
+  in
+  bitmap, table
 
 let reductions =
   marshal_irregular_3D_array "reductions" "reductions" @@
-  Lr1.init @@ fun node ->
-  Terminal.initx @@ fun t ->
-  reductions node t
+  Lr1.init reductions_row
 
 let goto =
-  let insignificant entry = (entry = encode_NoGoto) in
-  marshal_2D_sparse_matrix "goto" "goto" insignificant @@
-  Lr1.init @@ fun node ->
-  Nonterminal.init @@ fun nt ->
-  goto node nt
+  marshal_2D_sparse_rows "goto" "goto" ~width:Nonterminal.n @@
+  Lr1.init goto_row
 
 let default_reduction =
   marshal_1D_array "default reduction" "default_reduction" @@
