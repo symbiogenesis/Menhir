@@ -1,12 +1,12 @@
-# Menhir
+# Menhir — The High-Speed Fork
 
-**A high-performance Menhir fork for fast parser generation and Rocq verification.**
+**A drop-in Menhir fork engineered for faster parse-table generation, leaner table and GLR runtimes, and rapid Rocq validation.**
 
-Menhir is an LR(1) parser generator for OCaml. This fork speeds up building
-large parsers, running extracted Rocq parsers, and kernel-checking their
-safety and completeness proofs. The Rocq backend has been tested with
-Rocq 9.3.0. See the
-[benchmark results](#performance) below.
+Menhir is an LR(1) parser generator for OCaml. This fork delivers up to **1.87×**
+faster OCaml parse-table generation, lower-allocation native table parsers, up to
+**65×** faster GLR execution on short inputs, and **2.02×** faster Rocq safety
+validation (tested with Rocq 9.3.0). See the [benchmark results](#performance)
+below.
 
 Menhir has a [home page](http://cambium.inria.fr/~fpottier/menhir/).
 
@@ -75,59 +75,59 @@ CNRS.
 
 ## Performance
 
-These measurements use the dependency-updated fork at `fa0cc716` on ARM64
-WSL 2. The OCaml builds use OCaml 5.5.2 and Dune 3.25.0. Proof checking uses
-Rocq 9.3.0 and Stdlib 9.2.0. Each comparison uses the same inputs and flags.
-Elapsed times vary with host load.
+Measured in [GitHub Actions run 46593352736](https://github.com/symbiogenesis/Menhir/actions/runs/46593352736)
+comparing baseline `8aba8cb5` against optimized build `bc537b16` (identical
+source tree to `master`) on Ubuntu 24.04 (`x86_64`) with OCaml 5.5.2, Dune
+3.25.0, Rocq 9.3.0, and Stdlib 9.2.0.
 
-| Workload | Revisions | Before | After | Measurement |
-| --- | --- | ---: | ---: | --- |
-| HoldFast, check the generated `parse_complete` constant | `2e06cd15` → `fa0cc716` | 143.7 billion | 3.5 million | CPU instructions in the constant check |
-| HoldFast, check the generated parser module | `c1337e78` → `fa0cc716` | 89.2 billion | 41.8 billion | CPU instructions in `rocq check -norec` |
-| CompCert 3.18, evaluate the safety validator | `f5f9001e` → `e9a4f838` | 1.965 s | 0.402 s | Median Rocq VM elapsed time |
-| CompCert 3.18, recursively check `Parser.vo` | `e9a4f838` → `48584ba9` | 58.81 s | 50.24 s | CPU time, shared decoded lookaheads |
-| CompCert 3.18, generated Gallina | `e9a4f838` → `fa0cc716` | 2,793,514 bytes | 2,017,007 bytes | Size of `Parser.v` |
-| CompCert 3.18, evaluate the completeness validator | `48584ba9` → `fa0cc716` | 2.355 s | 1.392 s | Median Rocq VM elapsed time |
-| CompCert 3.18, recursively check `Parser.vo` | `48584ba9` → `fa0cc716` | 50.24 s / 43.74 s | 86.52 s / 38.12 s | CPU time in two paired runs |
-| CompCert 3.18, recursively check `Parser.vo` | `48584ba9` → `fa0cc716` | 1,537 MiB | 1,419 MiB | Median peak resident memory |
-| MiniCalc, parse a 240,000-token expression 15 times | `48584ba9` → `fa0cc716` | 0.271 s | 0.243 s | Median native CPU time after Rocq extraction |
-| SystemVerilog, generate OCaml tables | `e9a4f838` → `48584ba9` | 7.33 s | 6.33 s | Median elapsed time, reuse of the action matrix |
-| SystemVerilog, generate OCaml tables | `e9a4f838` → `48584ba9` | 465 MiB | 416 MiB | Median peak resident memory |
-| SystemVerilog, generate OCaml tables | `48584ba9` → `fa0cc716` | 6.33 s | 5.98 s | Median elapsed time, sparse table generation |
-| SystemVerilog, generate OCaml tables | `48584ba9` → `fa0cc716` | 416 MiB | 241 MiB | Median peak resident memory |
-| CCA C++, generate OCaml tables | `48584ba9` → `fa0cc716` | 548 MiB | 426 MiB | Median peak resident memory |
-| OxCaml, generate OCaml tables | `48584ba9` → `fa0cc716` | 113 MiB | 91 MiB | Median peak resident memory |
+Every number is the median of 5 alternating paired runs per workload. Lower
+time and memory are better; negative percentages and `>1×` speedups mean the
+fork is faster.
 
-The current HoldFast parser was regenerated from the frozen grammar used
-by both baselines with `menhir --rocq --strict`. `rocq check -profile FILE -norec MODULE`
-records the instruction counts for the generated module. The nine audited
-results close without assumptions.
+### Generating OCaml parse tables (`menhir --table`)
 
-The CompCert comparison generates `Parser.v` from `Parser.vy` with
-`menhir --rocq --strict --dump`. Each parser uses its matching
-`coq-menhirlib` for `rocq c` and `rocq check`. The VM rows are medians of five
-alternating runs per variant. The lookahead comparison uses one full recursive
-check per revision. The two full-check pairs for `48584ba9` and `fa0cc716` ran
-in opposite orders. CPU time moved in opposite directions, and peak memory
-fell in both pairs. Across three compilation pairs, median elapsed time was
-19.38 s on `48584ba9` and 11.25 s on `fa0cc716`. Median compilation peak memory rose
-from 991 MiB to 1,042 MiB. The automaton dumps and the assumptions of the
-four audited parser results matched.
-[CompCert 3.18](https://github.com/AbsInt/CompCert/tree/v3.18)
+Elapsed time to compile large grammars into compressed OCaml tables. Generated
+`.ml` and `.mli` outputs matched byte for byte across both builds.
 
-The MiniCalc row uses seven alternating native runs per variant. Each run
-checked the result and the remaining input buffer.
+| Grammar | Baseline | Candidate | Change |
+| --- | ---: | ---: | ---: |
+| SystemVerilog | 3.796 s | 2.034 s | -46.4% (1.87×) |
+| CCA C++ | 9.072 s | 5.766 s | -36.4% (1.57×) |
+| OxCaml | 1.503 s | 1.307 s | -13.0% (1.15×) |
 
-The table tests use `menhir --table` on `sysver.mly`, `cca_cpp.mly`, and
-`oxcaml.mly` from `test/static/good`. The controls restore the table
-implementation at the listed revision within the `fa0cc716` build. Three
-runs per implementation rotate or alternate the order. On SystemVerilog,
-the median time for Menhir's “Producing tables and abstract syntax” phase
-was 5.93 s with dense tables, 5.14 s with action matrix reuse, and 4.69 s
-with sparse tables. Generated OCaml source, interfaces, and table reports
-matched byte for byte across eight configurations, including classic
-packing and error recovery.
+### Running OCaml table parsers (`menhirLib`)
 
-Run `make test` for the OCaml regression suite, which includes 203 table
-compression cases, and `make -C demos/rocq-minicalc test` with the matching
-generator and library for the Rocq regression proofs.
+Native CPU time and heap allocations for 30 parses of 150,000 values each.
+Semantic results and input consumption were verified on every run.
+
+| Workload | Baseline CPU | Candidate CPU | CPU change | Baseline alloc | Candidate alloc | Alloc change |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Calc | 0.871 s | 0.825 s | -5.3% (1.06×) | 3.96 GiB | 3.62 GiB | -8.5% |
+| JSON | 1.247 s | 1.182 s | -5.2% (1.06×) | 3.22 GiB | 2.88 GiB | -10.4% |
+
+### Running GLR parsers (`menhirGLR`)
+
+Per-parse CPU time and heap allocations. Semantic results and full input
+consumption were verified on every run.
+
+| Workload | Baseline CPU | Candidate CPU | CPU change | Baseline alloc | Candidate alloc | Alloc change |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Deterministic (2 tokens) | 17.8 µs | 0.27 µs | -98.5% (65.2×) | 95.7 KiB | 1.25 KiB | -98.7% |
+| Deterministic (100,001 tokens) | 12.08 ms | 11.88 ms | -1.6% (1.02×) | 42.0 MiB | 41.9 MiB | -0.2% |
+| Ambiguous (100 operands) | 90.7 ms | 68.2 ms | -24.8% (1.33×) | 26.6 MiB | 26.6 MiB | 0.0% |
+| Ambiguous (100 operands, 16-token padding) | 197.3 ms | 77.9 ms | -60.5% (2.53×) | 32.9 MiB | 32.9 MiB | 0.0% |
+
+### Validating Rocq parsers (`coq-menhirlib`)
+
+Rocq VM time (`Eval vm_compute`) for `safe_validator` on
+[CompCert 3.18](https://github.com/AbsInt/CompCert/tree/v3.18), verified to
+evaluate to `true`.
+
+| Workload | Baseline | Candidate | Change |
+| --- | ---: | ---: | ---: |
+| CompCert 3.18 safety validator | 0.427 s | 0.211 s | -50.6% (2.02×) |
+
+### Reproducing and testing
+
+- **Benchmarks:** Run `.github/workflows/performance.yml` via GitHub Actions, or invoke the scripts under `benchmarks/ci/` locally.
+- **Test suites:** Run `make test` for the OCaml regression suite (including 203 table compression cases) and `make -C demos/rocq-minicalc test` for the Rocq regression proofs.
