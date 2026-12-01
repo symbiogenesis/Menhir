@@ -76,6 +76,8 @@ def prepare(builds: dict, mode: Mode, stem: str, where: Path) -> tuple:
     # Strip the semantic actions, once per build, and check that the builds
     # agree; then let each build go through the two-step inference protocol,
     # so that the timed command does not include a run of the OCaml compiler.
+    # Every command receives the grammar's own flags (such as --lalr), so that
+    # all back-ends are measured on the automaton that the test suite builds.
     stripped = {}
     for variant, build in builds.items():
         completed = run(
@@ -86,15 +88,16 @@ def prepare(builds: dict, mode: Mode, stem: str, where: Path) -> tuple:
     for variant, build in builds.items():
         private = where / variant
         private.mkdir()
-        run([build.menhir, *mode.flags, f"../{grammar.name}",
+        run([build.menhir, *mode.flags, *flags_of(stem), f"../{grammar.name}",
              "--infer-write-query", "mock.ml"], private)
         reply = run(["ocamlc", "-i", "mock.ml"], private)
         (private / "mock.mli").write_bytes(reply.stdout)
         commands[variant] = [
-            build.menhir, *mode.flags, "--base", "parser", grammar.name,
+            build.menhir, *mode.flags, *flags_of(stem), "--base", "parser", grammar.name,
             "--infer-read-reply", f"{variant}/mock.mli"]
     facts["command"] = [
-        "menhir", *mode.flags, f"{stem}-without-actions.mly", "--infer-read-reply", "mock.mli"]
+        "menhir", *mode.flags, *flags_of(stem), f"{stem}-without-actions.mly",
+        "--infer-read-reply", "mock.mli"]
     return commands, facts
 
 

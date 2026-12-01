@@ -9,7 +9,7 @@ on:
         type: string
       runs:
         description: Number of paired runs per workload
-        default: 5
+        default: 7
         type: number
       require_identical:
         description: Fail if the two revisions generate different files
@@ -28,14 +28,14 @@ defaults:
 jobs:
   compare:
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 150
     env:
       # The baseline of every comparison, unless a dispatch names another one:
       # the last commit of upstream Menhir that this fork is based on. This is
       # the only place where it is defined.
       DEFAULT_BASELINE: 37749ba2dd53cb3f04af783abe1c2eccfbf717d2
       BASELINE_REF: ${{ inputs.baseline }}
-      RUNS: ${{ inputs.runs || 5 }}
+      RUNS: ${{ inputs.runs || 7 }}
       REQUIRE_IDENTICAL: ${{ inputs.require_identical || false }}
       OPAM_VERSION: '2.6.1'
       OCAML_VERSION: '5.5.2'

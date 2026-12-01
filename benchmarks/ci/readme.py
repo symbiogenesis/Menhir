@@ -102,6 +102,10 @@ def overview(results: dict, details: str | None, guide: str) -> list:
 
 def render(readme: Path, results: dict, markdown_path: Path | None) -> str:
     """The contents that the README should have, given the results."""
+    if not report.complete(results):
+        raise ReadmeError(
+            "these results come from a partial run (--only, or a subset of the suites); "
+            "the README is rendered from a complete run only")
     text = readme.read_text(encoding="utf-8")
     if text.count(BEGIN) != 1 or text.count(END) != 1 or text.index(BEGIN) > text.index(END):
         raise ReadmeError(f"expected exactly one pair of markers in {readme}:\n  {BEGIN}\n  {END}")

@@ -42,6 +42,7 @@ class Grammar:
 
 INDEPENDENT = "independent oracle"
 AGREEMENT = "agreement of all back-ends, APIs and builds"
+UNVERIFIED = "not verified: a single executable ran on this input, so there was nothing to agree with"
 CLOSED_FORM = "closed-form expected value"
 
 GRAMMARS = {
@@ -378,6 +379,8 @@ def suite(builds: dict, work: Path, runs: int, compile_runs: int, jobs: int,
     # The digest of the verified results of every (grammar, input) pair. It
     # must be the same whatever the back-end, the API and the build.
     digests = {}
+    # The distinct executables that ran on every (grammar, input) pair.
+    witnesses = {}
     for index, workload in enumerate(chosen, start=1):
         log(f"runtime: [{index}/{len(chosen)}] {workload.id}")
         key = (workload.grammar, workload.input)
@@ -390,6 +393,7 @@ def suite(builds: dict, work: Path, runs: int, compile_runs: int, jobs: int,
 
         samples = paired(sample, builds, runs)
         for variant, values in samples.items():
+            witnesses.setdefault(key, set()).add(file_digest(executable(variant, workload)))
             for value in values:
                 digest = (value.pop("digest"), value["tokens"], value["rejected"])
                 if digests.setdefault(key, digest) != digest:
@@ -427,5 +431,13 @@ def suite(builds: dict, work: Path, runs: int, compile_runs: int, jobs: int,
                 "digest": digests[key][0],
             },
             "samples": samples,
+            "input_key": key,
         })
+    # A grammar without an oracle is verified by the agreement of several
+    # executables. If a single one ran on an input, nothing was compared.
+    for record in records:
+        key = record.pop("input_key", None)
+        if key is not None and record["verification"]["method"] == AGREEMENT \
+                and len(witnesses[key]) < 2:
+            record["verification"]["method"] = UNVERIFIED
     return records

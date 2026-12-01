@@ -1,5 +1,5 @@
 (* A benchmark driver for the synthetic GLR workloads. The grammar is
-   written by the harness; see [glr.py].
+   written by the harness; see [write_synthetic_grammar] in [inputs.py].
 
    Usage: [main.exe <workload> <batch> <repeats>]. A timed pass performs
    [batch] parses of the same input, each of which is verified. *)

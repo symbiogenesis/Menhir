@@ -61,12 +61,18 @@ let peak_rss_kib () =
    tokens consumed by one pass, and [rejected] is the number of parses of
    one pass that end with a syntax error. [digest] identifies the verified
    reference results, so that the harness can compare them across
-   executables. *)
+   executables.
+
+   The numbers of allocated words come from [Gc.counters], which is exact.
+   In OCaml 5, the corresponding fields of [Gc.quick_stat] advance only when
+   a minor collection takes place, so their difference can miss up to one
+   minor heap of allocation. *)
 
 let measure ~repeats ~units ~tokens ~rejected ~digest
     ~(run : int -> 'a) ~(check : int -> 'a -> unit) =
   Gc.full_major ();
   let before = Gc.quick_stat () in
+  let minor0, promoted0, major0 = Gc.counters () in
   let cpu = ref 0.0 and wall = ref 0.0 and best = ref infinity in
   for _ = 1 to repeats do
     let pass = ref 0.0 in
@@ -83,6 +89,7 @@ let measure ~repeats ~units ~tokens ~rejected ~digest
     cpu := !cpu +. !pass;
     if !pass < !best then best := !pass
   done;
+  let minor1, promoted1, major1 = Gc.counters () in
   let after = Gc.quick_stat () in
   Printf.printf
     "{\"units\": %d, \"repeats\": %d, \"tokens\": %d, \"rejected\": %d, \
@@ -94,9 +101,9 @@ let measure ~repeats ~units ~tokens ~rejected ~digest
       \"compactions\": %d, \"top_heap_words\": %d, \"peak_rss_kib\": %d}\n"
     units repeats tokens rejected digest
     !cpu !best !wall (Sys.word_size / 8)
-    (after.Gc.minor_words -. before.Gc.minor_words)
-    (after.Gc.promoted_words -. before.Gc.promoted_words)
-    (after.Gc.major_words -. before.Gc.major_words)
+    (minor1 -. minor0)
+    (promoted1 -. promoted0)
+    (major1 -. major0)
     (after.Gc.minor_collections - before.Gc.minor_collections)
     (after.Gc.major_collections - before.Gc.major_collections)
     (after.Gc.compactions - before.Gc.compactions)

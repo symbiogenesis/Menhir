@@ -92,6 +92,8 @@ def arguments():
             parser.error("the rocq suite needs --compcert")
     if args.readme and not args.json:
         parser.error("--readme needs --json, because the README is rendered from that file")
+    if args.readme and (args.only or set(args.suites) != set(SUITES)):
+        parser.error("--readme needs a complete run: all three suites, and no --only")
     return args
 
 
@@ -200,5 +202,5 @@ def main() -> None:
 if __name__ == "__main__":
     try:
         main()
-    except BenchmarkError as error:
+    except (BenchmarkError, readme.ReadmeError) as error:
         sys.exit(f"error: {error}")

@@ -261,7 +261,9 @@ def change_cell(change: Summary | None, metric: Metric, control: bool = False) -
     """Format a change: the median of the per-pair ratios, then their range.
 
     The mark ≈ means that the pairs of samples do not all agree on the
-    direction of the change, so it cannot be told apart from noise.
+    direction of the change, so it cannot be told apart from noise. Such a
+    change is shown by its range alone: its median is not an estimate of
+    anything, and it can even contradict the two medians next to it.
     """
     if change is None:
         return "–"
@@ -271,9 +273,9 @@ def change_cell(change: Summary | None, metric: Metric, control: bool = False) -
     spread = change_range(change, metric)
     if not spread and not metric.noisy:
         return text
-    if spread:
-        text += f" ({spread})"
-    return text if confirmed(change, metric) else f"≈ {text}"
+    if not confirmed(change, metric):
+        return f"≈ {spread or text}"
+    return f"{text} ({spread})" if spread else text
 
 
 def table(header, rows, align_left: int = 1) -> list:
@@ -661,8 +663,9 @@ def controls(results: dict) -> list:
         return []
     medians = sorted(abs(change.median - 1.0) for change in changes)
     fooled = sum(confirmed(change, NS_PER_TOKEN) for change in changes)
+    count = "1 workload runs" if len(changes) == 1 else f"{len(changes)} workloads run"
     return [
-        f"- Control: {len(changes)} workloads run the very same executable in both builds, so "
+        f"- Control: {count} the very same executable in both builds, so "
         "the candidate cannot differ from the baseline there, and what they show is the noise "
         "that every other row is subject to. Their per-pair ratios range from "
         f"{format_pct(min(c.low for c in changes))} to {format_pct(max(c.high for c in changes))}; "
@@ -748,7 +751,38 @@ def provenance(results: dict) -> list:
         f"- **Samples:** {method['runs']} per build and workload "
         f"({method['heavy_runs']} for the compilation of generated parsers and of `Parser.v`)"
     )
+    harness = results.get("harness") or {}
+    if harness.get("commit"):
+        lines.append(f"- **Benchmark suite:** {describe_build(harness)}")
+    if method.get("only"):
+        lines.append(
+            f"- **Partial run:** only the workloads whose identifier matches `{method['only']}`")
     return lines
+
+
+def complete(results: dict) -> bool:
+    """Whether the results cover all suites and all of their workloads."""
+    method = results["method"]
+    return not method.get("only") and set(method["suites"]) == {"generator", "runtime", "rocq"}
+
+
+def verified(results: dict) -> str:
+    """What a report may say about the verification of the timed parses."""
+    unverified = sorted({
+        f"`{workload['parameters']['grammar']}`" for workload in results["workloads"]
+        if (workload.get("verification") or {}).get("method", "").startswith("not verified")
+    })
+    text = (
+        "Every timed parse is verified: its semantic value is compared with a reference that "
+        "was itself checked, and the amount of input consumed is checked. A failed verification "
+        "aborts the suite."
+    )
+    if unverified:
+        text += (
+            f" In this run, the reference of {', '.join(unverified)} was not checked against "
+            "anything, because a single executable ran on its input."
+        )
+    return text
 
 
 def reading(results: dict) -> list:
@@ -759,9 +793,7 @@ def reading(results: dict) -> list:
             "the largest sample.",
             "- Parser time is CPU time (user + system) spent in the timed parses, divided by "
             "the number of tokens consumed.",
-            "- Every timed parse is verified: its semantic value is compared with a reference "
-            "that was itself checked, and the amount of input consumed is checked. A failed "
-            "verification aborts the suite.",
+            f"- {verified(results)}",
         ]
     runs = results["method"]["runs"]
     return [
@@ -775,7 +807,8 @@ def reading(results: dict) -> list:
         "written as a speed factor: `2.0× faster` means half the time. Any other change is a "
         "percentage: negative means that the candidate uses less.",
         "- **≈** marks a change whose pairs do not all agree on its direction, or that rests on "
-        f"fewer than {MINIMUM_PAIRS} pairs. Such a change is within noise. Conversely, two "
+        f"fewer than {MINIMUM_PAIRS} pairs. Such a change is within noise, so only the range of "
+        "its per-pair ratios is shown. Conversely, two "
         "identical builds would escape this mark by chance with probability "
         f"2/2^{runs} = {100 * 2 / 2**runs:.1f}% per row if the samples were independent, so a "
         "small unmarked change is weak evidence on its own.",
@@ -786,9 +819,7 @@ def reading(results: dict) -> list:
         "- Parser time is CPU time (user + system) spent in the timed parses, divided by the "
         "number of tokens consumed. Allocation is deterministic and carries no range when all "
         "pairs agree.",
-        "- Every timed parse is verified: its semantic value is compared with a reference that "
-        "was itself checked, and the amount of input consumed is checked. A failed verification "
-        "aborts the suite.",
+        f"- {verified(results)}",
     ]
 
 

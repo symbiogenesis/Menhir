@@ -45,11 +45,11 @@ Useful options (`run.py --help` lists them all):
 | `--only REGEX` | only the workloads whose identifier matches, e.g. `--only 'runtime:json:'` |
 | `--require-identical` | fail if the two builds generate different files (otherwise this is reported in a column) |
 | `--jobs N` | parallelism of the untimed build steps; measurements are always sequential |
-| `--work-dir DIR` | keep the generated parsers, executables and inputs for inspection |
+| `--work-dir DIR` | keep the generated parsers, executables and inputs for inspection; without it, they go to a temporary directory (several hundred MB under `$TMPDIR` or `/tmp`) and are deleted |
 | `--provenance TEXT` | a sentence that says where the run took place; recorded in the results and shown in reports |
 | `--json FILE` | write the results: revisions, toolchain, method and every raw sample |
 | `--markdown FILE` | write the detailed report (without this option, it is printed) |
-| `--readme FILE` | also rewrite the section Performance of the README from the results |
+| `--readme FILE` | also rewrite the section Performance of the README from the results; only for a complete run, without `--only` and with all three suites |
 
 ### What is measured
 
@@ -134,6 +134,15 @@ of these ratios. A change in time is written as a speed factor, so that
 agree on its direction, which means that it is within noise.
 
 Parser time is the CPU time of all timed parses of a process, per token.
+Every parse is timed on its own, so that the verification of its result is
+left out, and the two clock readings cost about half a microsecond per parse.
+This is negligible for the 100,000-token sentences, and it adds about half a
+nanosecond per token to the workloads that parse 1,000-token sentences, which
+pulls their ratios slightly towards 1.
+
+With `--runs N`, two identical builds would pass for a confirmed change by
+chance in 2/2^N of the rows if the samples were independent: 6% of them with
+5 runs, 1.6% with 7. The Performance workflow therefore defaults to 7.
 
 When the two builds produce the same executable, byte for byte (this is the
 case for the code back-end whenever both builds generate the same parser,
