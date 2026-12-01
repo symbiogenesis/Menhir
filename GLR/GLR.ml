@@ -370,7 +370,12 @@ end = struct
     q.keys <- keys;
     q.paths <- paths
 
-  let rec sift_up keys paths i key path =
+  (* The type annotations in [sift_up] and [sift_down] matter. Without them,
+     these functions are polymorphic in the types of the keys and paths, so
+     the keys are compared by the generic comparison function and the arrays
+     are accessed through generic (possibly-float) array primitives. *)
+
+  let rec sift_up (keys : int array) (paths : path array) i (key : int) path =
     if i = 0 then begin
       Array.unsafe_set keys 0 key;
       Array.unsafe_set paths 0 path
@@ -400,7 +405,7 @@ end = struct
     let key = (ext lsl prod_bits) lor (prod_mask - prod_id) in
     sift_up q.keys q.paths i key path
 
-  let rec sift_down keys paths len i key path =
+  let rec sift_down (keys : int array) (paths : path array) len i (key : int) path =
     let left = (i lsl 1) + 1 in
     if left >= len then begin
       Array.unsafe_set keys i key;
