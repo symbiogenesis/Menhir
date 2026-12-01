@@ -43,6 +43,11 @@ module A = Bitsets.WordBitSet
 module S = Bitsets.SparseBitSet
 module V = Bitsets.DenseBitVector
 
+let all_ones : A.t = Obj.magic (lnot 0)
+
+let () =
+  assert (A.cardinal all_ones = A.bound)
+
 (* A cell is a pair of an index and a piece of data. *)
 type 'a cell =
   int * 'a
@@ -137,13 +142,13 @@ let merge_rows (type a) (rows : a sparse_row array) (cols : int) : group list =
      have a cell in this column. *)
 
   let
-    (compatible : a cell -> S.t),
+    (compatible_ref : a cell -> S.t ref),
     (defined : S.t array)
   =
 
-    (* We use a hash table whose keys are cells. Therefore the type [a]
-       must support OCaml's polymorphic equality and hash functions. *)
-    let compatibility = Hashtbl.create 7 in
+    (* We use a single hash table whose keys are cells, sized to avoid
+       repeated resizing on large grammars. *)
+    let compatibility = Hashtbl.create (max 16 (cols * 4)) in
     let defined = Array.make cols S.empty in
 
     (* [register i cell] registers the existence of cell [cell] in row [i]. *)
@@ -167,15 +172,40 @@ let merge_rows (type a) (rows : a sparse_row array) (cols : int) : group list =
       List.iter (register i) rows.(i).cells
     done;
 
-    let compatible cell = !(Hashtbl.find compatibility cell) in
-    compatible, defined
+    let compatible_ref cell = Hashtbl.find compatibility cell in
+    compatible_ref, defined
 
   (* During the construction of a merge plan, a row is available until it
-     becomes part of a group; then, it is no longer available. The mutable
-     array [available] keeps track of which rows are still available. *)
+     becomes part of a group; then, it is no longer available. We track
+     availability both per-row and as a compact bitset so finding the next
+     available candidate scans 63 rows per word without closures/exceptions. *)
+
+  let n_rows =
+    Array.length rows
 
   let available =
-    Array.map (fun _ -> true) rows
+    Array.make n_rows true
+
+  let available_bits : A.t array =
+    let n_words = (n_rows + A.bound - 1) / A.bound in
+    Array.make n_words all_ones
+
+  let[@inline] mark_unavailable i =
+    available.(i) <- false;
+    let w_idx = i / A.bound in
+    let bit_pos = i - w_idx * A.bound in
+    available_bits.(w_idx) <- A.remove bit_pos available_bits.(w_idx)
+
+  let rec find_first_available (s : S.t) : int option =
+    match S.view s with
+    | S.N ->
+        None
+    | S.C (o, w, qs) ->
+        let m = A.inter w available_bits.(o / A.bound) in
+        if not (A.is_empty m) then
+          Some (o + A.minimum m)
+        else
+          find_first_available qs
 
   (* [build_group i] builds a new group, which contains at least the row [i].
      The array [available] is updated: the rows in the new group are marked as
@@ -194,15 +224,38 @@ let merge_rows (type a) (rows : a sparse_row array) (cols : int) : group list =
        the current row [i], we remove rows whose index is less than [i]. *)
     let incompatible = ref S.empty in
 
-    (* [update i cell] updates the sets [candidates] and [incompatible]
+    let rec drop_before base s =
+      match S.view s with
+      | S.C (o, _, qs) when o < base -> drop_before base qs
+      | _ -> s
+    in
+
+    (* [update is_root i cell] updates the sets [candidates] and [incompatible]
        so as to reflect the existence in row [i] of the cell [cell].
-       This row has been included in the current group already. *)
-    let update i cell =
+       When [is_root] is true, [i] is the increasing outer-loop root, so no
+       future query will ever inspect chunks below [i - (i mod A.bound)]; we
+       prune dead whole-word prefixes in place without creating minor->major
+       pointers. *)
+    let update is_root i cell =
       let (j, _) = cell in
+      let compat_ref = compatible_ref cell in
+      let compat = !compat_ref in
+      let def_j = defined.(j) in
+      let compat, def_j =
+        if is_root then begin
+          let base = i - (i mod A.bound) in
+          let compat' = drop_before base compat in
+          if compat' != compat then compat_ref := compat';
+          let def_j' = drop_before base def_j in
+          if def_j' != def_j then defined.(j) <- def_j';
+          compat', def_j'
+        end else
+          compat, def_j
+      in
       (* Restricting our attention to rows whose index is above [i], compute
          which rows are compatible / incompatible with this cell. *)
-      let compatible_at_j   = S.above i (compatible cell)
-      and defined_at_j      = S.above i defined.(j) in
+      let compatible_at_j = S.above i compat
+      and defined_at_j = S.above i def_j in
       let incompatible_at_j = S.diff defined_at_j compatible_at_j in
       (* The compatible cells become new candidates for inclusion in this
          group. The incompatible cells are recorded. *)
@@ -210,21 +263,21 @@ let merge_rows (type a) (rows : a sparse_row array) (cols : int) : group list =
       incompatible := S.union incompatible_at_j !incompatible
     in
 
-    (* [add_row group i] adds the row [i] to the group [group], then
+    (* [add_row is_root group i] adds the row [i] to the group [group], then
        continues extending this group with rows whose indices lie above [i]. *)
-    let rec add_row group i : group =
+    let rec add_row is_root group i : group =
       (* Mark the row [i] as unavailable. *)
       assert available.(i);
-      available.(i) <- false;
+      mark_unavailable i;
       (* Fetch the row whose index is [i]. Extend the group with its index.
          (A group is a list of *original* indices.) *)
       let row = rows.(i) in
       let group = row.index :: group in
       (* Update the sets [incompatible] and [candidates]. *)
-      List.iter (update i) row.cells;
+      List.iter (update is_root i) row.cells;
       candidates := S.diff !candidates !incompatible;
       (* Find the first (available) candidate, if there are any. *)
-      match S.find_first_opt (Array.get available) !candidates with
+      match find_first_available !candidates with
       | None ->
           (* Done. *)
           group
@@ -234,11 +287,11 @@ let merge_rows (type a) (rows : a sparse_row array) (cols : int) : group list =
              the group and continue. *)
           incompatible := S.above i !incompatible;
           candidates := S.above i !candidates;
-          add_row group i
+          add_row false group i
     in
 
     (* Start with the row [i] and build a group for it. *)
-    add_row [] i
+    add_row true [] i
 
   (* A merge plan is a partition of the rows; it is represented as a list of
      groups. The rows within a group are compatible with each other. We are
@@ -308,9 +361,15 @@ end = struct
   type table = {
     occupancy: V.vector;
     last_offset: (S.t, int) Hashtbl.t;
+    mutable first_free_word: int;
   }
 
-  let create () = { occupancy = V.create (); last_offset = Hashtbl.create 16 }
+  let create () = {
+    occupancy = V.create ();
+    last_offset = Hashtbl.create 16;
+    first_free_word = 0;
+  }
+
   let width table = V.width table.occupancy
 
   (* [valid v a] determines whether the address [a] is valid with respect
@@ -367,102 +426,107 @@ end = struct
     A.disjoint cells0 mask0 &&
     A.disjoint cells1 mask1
 
-  (* [fit table oaddr shift cells] determines whether the cells [cells]
-     fit in the table [table] at address [oaddr] and offset [shift].
+  let rec skip_chunk cells0 cells1 mask free =
+    if free = 0 then
+      A.bound
+    else
+      let lsb = free land (-free) in
+      let cand' = A.minimum (Obj.magic lsb : A.t) in
+      if compatible cells0 cells1 mask cand' then
+        cand'
+      else
+        skip_chunk cells0 cells1 mask (free lxor lsb)
 
-     Three outcomes are possible:
-     - If [shift] itself is returned, fitting was successful.
-     - If a value comprised between [shift] and [A.bound] (both excluded)
-       is returned, then fitting should be retried with this new offset.
-     - If [A.bound] is returned then fitting should be retried with
-       an incremented address.
-
-     The reason why [fit] can return "please retry", as opposed to
-     retrying by itself, is that retrying requires starting over
-     with a full row, of which [cells] is just a subrow.  *)
-
-  let rec fit table oaddr shift cells : int =
-    match S.view cells with
+  let rec fit_rest occ len oaddr free cand rest : int =
+    match S.view rest with
     | S.N ->
-        shift (* success *)
-    | S.C (base, mask, cells) ->
+        cand
+    | S.C (base, mask, rest) ->
         let addr = oaddr + base / A.bound in
-        (* Shortcut: if [addr] is out of bounds then the table is logically
-           empty at [addr] and beyond. Therefore fitting this entire row
-           must succeed. *)
-        if not (valid table addr) then shift (* success *) else
-        (* Read two words in the table and test whether they are compatible
-           with the bit set [mask], shifted up by [shift]. *)
-        let cells0 = V.get table addr in
-        let cells1 = get' table (addr + 1) in
-        if compatible cells0 cells1 mask shift then
-          (* This cell fits: continue with the rest. *)
-          fit table oaddr shift cells
+        if addr >= len then
+          cand
         else
-          (* This cell does not fit: increment [shift] until either this
-             cell fits or [shift] reaches [A.bound]. In either case, return
-             a request for a retry. *)
-          let shift = ref (shift + 1) in
-          while !shift < A.bound &&
-                not (compatible cells0 cells1 mask !shift)
-          do incr shift; done;
-          !shift
+          let cells0 = V.get occ addr in
+          let cells1 = if addr + 1 < len then V.get occ (addr + 1) else A.empty in
+          if compatible cells0 cells1 mask cand then
+            fit_rest occ len oaddr free cand rest
+          else
+            skip_chunk cells0 cells1 mask (free lxor (1 lsl cand))
 
-  (* [fit table oaddr shift cells] writes the cells [cells] in the table
-     [table] at address [oaddr] and offset [shift]. These cells must fit. *)
-
-  let rec write table oaddr shift cells =
+  let rec write occ oaddr shift cells =
     match S.view cells with
     | S.N ->
         ()
     | S.C (base, mask, cells) ->
         let addr = oaddr + base / A.bound in
-        V.grow table (addr + 1);
+        V.grow occ (addr + 1);
         let mask0, mask1 = A.shift mask shift in
-        set_mask table (addr + 0) mask0;
-        set_mask table (addr + 1) mask1;
-        write table oaddr shift cells
+        set_mask occ (addr + 0) mask0;
+        set_mask occ (addr + 1) mask1;
+        write occ oaddr shift cells
 
-  (* [add table oaddr shift cells] fits the row [cells] in the table [table]
-     at address [oaddr] and offset [shift] or above. The position at which
-     this row was inserted is returned. *)
-
-  let rec add table oaddr shift cells =
-    (* Determine whether this row fits at this address and offset. *)
-    let shift' = fit table oaddr shift cells in
-    if shift' = shift then
-      (* It does fit. Commit and return this address and offset,
-         converted to an offset expressed in bits. *)
-      let () = write table oaddr shift cells in
-      oaddr * A.bound + shift
-    else if shift' < A.bound then
-      (* It does not fit. Retry. *)
-      add table oaddr shift' cells
+  let rec try_shifts occ len oaddr cells0 cells1 mask0 rest free =
+    if free = 0 then
+      find_fit occ len (oaddr + 1) 0 mask0 rest
     else
-      (* It does not fit. Retry. *)
-      add table (oaddr + 1) 0 cells
+      let lsb = free land (-free) in
+      let cand = A.minimum (Obj.magic lsb : A.t) in
+      if not (compatible cells0 cells1 mask0 cand) then
+        try_shifts occ len oaddr cells0 cells1 mask0 rest (free lxor lsb)
+      else
+        let cand' = fit_rest occ len oaddr free cand rest in
+        if cand' = cand then
+          (oaddr, cand)
+        else if cand' < A.bound then
+          try_shifts occ len oaddr cells0 cells1 mask0 rest
+            (free land (lnot ((1 lsl cand') - 1)))
+        else
+          find_fit occ len (oaddr + 1) 0 mask0 rest
 
-  (* [add table cells] fits the row [cells] in the table [table].
+  and find_fit occ len oaddr shift mask0 rest =
+    if oaddr >= len then
+      (oaddr, shift)
+    else
+      let cells0 = V.get occ oaddr in
+      let cells0_int = (cells0 :> int) in
+      let free = (lnot cells0_int) land (lnot ((1 lsl shift) - 1)) in
+      if free = 0 then
+        find_fit occ len (oaddr + 1) 0 mask0 rest
+      else
+        let cells1 = if oaddr + 1 < len then V.get occ (oaddr + 1) else A.empty in
+        try_shifts occ len oaddr cells0 cells1 mask0 rest free
+
+  (* [add table row] fits the row [row] in the table [table].
      The position at which this row was inserted is returned. *)
 
   let add table row =
     let index, cells = import row in
-    if S.is_empty cells then
-      0
-    else (
-      (* For rows with the same normalized shape, only the occupancy changes
-         between searches. It only grows, so previously rejected positions
-         are still unavailable, as is the position where we placed the last
-         row. Resume immediately after it to preserve first-fit packing. *)
-      let start =
-        match Hashtbl.find_opt table.last_offset cells with
-        | None -> 0
-        | Some offset -> offset + 1
-      in
-      let offset = add table.occupancy (start / A.bound) (start mod A.bound) cells in
-      Hashtbl.replace table.last_offset cells offset;
-      offset - index
-    )
+    match S.view cells with
+    | S.N ->
+        0
+    | S.C (base0, mask0, rest) ->
+        assert (base0 = 0 && A.mem 0 mask0);
+        let cached_start =
+          match Hashtbl.find_opt table.last_offset cells with
+          | None -> 0
+          | Some offset -> offset + 1
+        in
+        let start = max cached_start (table.first_free_word * A.bound) in
+        let occ = table.occupancy in
+        let len = V.length occ in
+        let oaddr, shift =
+          find_fit occ len (start / A.bound) (start mod A.bound) mask0 rest
+        in
+        write occ oaddr shift cells;
+        let len' = V.length occ in
+        while table.first_free_word < len' &&
+              A.equal (V.get occ table.first_free_word) all_ones
+        do
+          table.first_free_word <- table.first_free_word + 1
+        done;
+        let offset = oaddr * A.bound + shift in
+        Hashtbl.replace table.last_offset cells offset;
+        offset - index
 
 end (* Pack *)
 

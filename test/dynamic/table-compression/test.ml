@@ -44,6 +44,18 @@ let () =
   ) displacement in
   Array.sort Int.compare offsets;
   Array.iteri (fun i offset -> assert (offset = 2 * i)) offsets;
+  (* Verify branchless displacement decoding on edge values and full-word
+     skipping across word boundaries. *)
+  let encode_disp d = if d >= 0 then d lsl 1 else (-d) lsl 1 + 1 in
+  List.iter (fun offset ->
+    assert (MenhirLib.RowDisplacementDecode.decode (encode_disp offset) = offset)
+  ) [ 0; 1; 2; 3; -1; -64; -128 ];
+  let dense_block = [|
+    List.init 64 (fun j -> (j, j + 1));
+    [(5, 100)];
+    [(10, 200)];
+  |] in
+  check 64 dense_block;
   let rng = Random.State.make [| 2026 |] in
   for trial = 0 to 199 do
     let cols = Random.State.int rng 151 in

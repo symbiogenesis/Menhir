@@ -70,18 +70,24 @@ let tib32 accu s =
   else
     tib16 accu s
 
-let ffffffff =
-  (0xffff lsl 16) lor 0xffff
-  (* We cannot use the literal 0xffffffff because the OCaml compiler will
-     reject it when compiling for a 32-bit machine. *)
+let debruijn63 =
+  (* 0x0245434cb63ae7bf, constructed in 16-bit chunks for 32-bit compatibility. *)
+  (((((0x245 lsl 16) lor 0x434c) lsl 16) lor 0xb63a) lsl 16) lor 0xe7bf
 
-let tib64 s =
-  if s land ffffffff = 0 then
-    tib32 32 (s lsr 32)
-  else
-    tib32 0 s
+let tib64_table =
+  "\x00\x00\x01\x11\x02\x09\x12\x26\
+   \x06\x03\x0a\x1d\x19\x13\x27\x32\
+   \x0f\x07\x04\x17\x0d\x0b\x1e\x2c\
+   \x23\x1a\x14\x20\x2e\x28\x33\x38\
+   \x3e\x10\x08\x25\x05\x1c\x18\x31\
+   \x0e\x16\x0c\x2b\x22\x1f\x2d\x37\
+   \x3d\x24\x1b\x30\x15\x2a\x21\x36\
+   \x3c\x2f\x29\x35\x3b\x34\x3a\x39"
 
-let tib s =
+let[@inline] tib64 s =
+  Char.code (String.unsafe_get tib64_table ((s * debruijn63) lsr 57))
+
+let[@inline] tib s =
   match Sys.word_size with
   | 32 -> tib32 0 s
   | 64 -> tib64 s
@@ -231,7 +237,7 @@ let[@inline] quick_subset s1 s2 =
 let[@inline] lsb s =
   s land (-s)
 
-let minimum s =
+let[@inline] minimum s =
   if is_empty s then
     raise Not_found
   else
