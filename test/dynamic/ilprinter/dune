@@ -1,0 +1,12 @@
+(executable
+  (name test)
+  (libraries base))
+
+(rule
+  (with-stdout-to test.out
+    (run ./test.exe)))
+
+(rule
+  (alias runtest)
+  (action
+    (diff test.expected test.out)))

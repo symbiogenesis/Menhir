@@ -16,7 +16,6 @@ module Printer (X : sig
      allows us to work both with buffers of type [Buffer.t] and with
      output channels of type [out_channel]. *)
   type channel
-  val fprintf: channel -> ('a, channel, unit) format -> 'a
   val output_char: channel -> char -> unit
   val output_substring: channel -> string -> int -> int -> unit
 
@@ -45,11 +44,13 @@ open X
 
 (* Basic output functions. *)
 
-(* These complement [fprintf], [output_char], and [output_substring],
-   declared above. *)
+(* These complement [output_char] and [output_substring], declared above. *)
 
 let[@inline] output_string f s =
   output_substring f s 0 (String.length s)
+
+let[@inline] output_int f (k : int) =
+  output_string f (string_of_int k)
 
 let escape_buf =
   Bytes.create 4096
@@ -144,14 +145,14 @@ let indent ofs producer f x =
   producer f x;
   indentation := old_indentation
 
-(* [block format] prints material between an opening keyword and a closing
-   keyword, with indentation. [format] should contain just one [%a]. *)
+(* [block opening closing] prints material between an opening keyword and a
+   closing keyword, with indentation. *)
 
-let block format body f b =
-  fprintf f format (fun f b ->
-    indent 2 body f b;
-    nl f
-  ) b
+let block opening closing body f b =
+  output_string f opening;
+  indent 2 body f b;
+  nl f;
+  output_string f closing
 
 (* -------------------------------------------------------------------------- *)
 
@@ -211,7 +212,9 @@ let rec list elem sep f = function
   | [] ->
       ()
   | e :: es ->
-      fprintf f "%t%a%a" sep elem e (list elem sep) es
+      sep f;
+      elem f e;
+      list elem sep f es
 
 (* A list with a separator between elements. *)
 
@@ -219,7 +222,8 @@ let seplist elem sep f = function
   | [] ->
       ()
   | e :: es ->
-      fprintf f "%a%a" elem e (list elem sep) es
+      elem f e;
+      list elem sep f es
 
 (* OCaml type parameters. *)
 
@@ -227,9 +231,12 @@ let typeparams p0 p1 f = function
   | [] ->
       ()
   | [ param ] ->
-      fprintf f "%a " p0 param
+      p0 f param;
+      output_char f ' '
   | _ :: _ as params ->
-      fprintf f "(%a) " (seplist p1 comma) params
+      output_char f '(';
+      seplist p1 comma f params;
+      output_string f ") "
 
 (* OCaml type parameters, for a class. *)
 
@@ -237,7 +244,9 @@ let classtypeparams p f = function
   | [] ->
       ()
   | _ :: _ as params ->
-      fprintf f "[%a] " (seplist p comma) params
+      output_char f '[';
+      seplist p comma f params;
+      output_string f "] "
 
 (* A list of definitions, with [sep1] in front of the first definition and
    [sep2] in front of the next definitions. *)
@@ -246,20 +255,28 @@ let rec pdefs pdef sep1 sep2 f = function
   | [] ->
       ()
   | [ def ] ->
-      fprintf f "%t%a" sep1 pdef def
+      sep1 f;
+      pdef f def
   | def :: defs ->
-      fprintf f "%t%a%t%t%a"
-        sep1 pdef def
-        (* Separate two successive items with two newlines. *)
-        nl nl
-        (pdefs pdef sep2 sep2) defs
+      sep1 f;
+      pdef f def;
+      (* Separate two successive items with two newlines. *)
+      nl f;
+      nl f;
+      pdefs pdef sep2 sep2 f defs
 
 (* -------------------------------------------------------------------------- *)
 
 (* [sharp] produces a line directive. *)
 
 let sharp f line file =
-  fprintf f "%t# %d \"%s\"%t" rawnl line file rawnl
+  rawnl f;
+  output_string f "# ";
+  output_int f line;
+  output_string f " \"";
+  output_string f file;
+  output_char f '"';
+  rawnl f
 
 (* [fragment f frag] prints the text fragment [frag] and optionally surrounds
    it with line number directives and with horizontal padding. Horizontal
@@ -432,26 +449,46 @@ let rec exprlet k pes f e2 =
   | [] ->
       exprk k f e2
   | (PUnit, e1) :: pes ->
-      fprintf f "%a%t%a"
-        (exprk AllButLetFunTryMatch) e1
-        seminl
-        (exprlet k pes) e2
+      exprk AllButLetFunTryMatch f e1;
+      seminl f;
+      exprlet k pes f e2
   | (PVar id1, EAnnot (e1, ts1)) :: pes ->
-      fprintf f "let %s : %a = %a in%t%a"
-        id1 scheme ts1
-        expr e1 nl (exprlet k pes) e2
+      output_string f "let ";
+      output_string f id1;
+      output_string f " : ";
+      scheme f ts1;
+      output_string f " = ";
+      expr f e1;
+      output_string f " in";
+      nl f;
+      exprlet k pes f e2
   | (PVar id1, EFun (ps1, e1)) :: pes ->
-      fprintf f "let %s%a = %a in%t%t%a"
-        id1 (list pat0 space) ps1
-        (indent 2 expr) e1 nl nl (exprlet k pes) e2
+      output_string f "let ";
+      output_string f id1;
+      list pat0 space f ps1;
+      output_string f " = ";
+      indent 2 expr f e1;
+      output_string f " in";
+      nl f;
+      nl f;
+      exprlet k pes f e2
   | (p1, (ELet _ as e1)) :: pes ->
-      fprintf f "let %a =%a%tin%t%a"
-        pat p1 (indent 2 expr) e1 nl nl
-        (exprlet k pes) e2
+      output_string f "let ";
+      pat f p1;
+      output_string f " =";
+      indent 2 expr f e1;
+      nl f;
+      output_string f "in";
+      nl f;
+      exprlet k pes f e2
   | (p1, e1) :: pes ->
-      fprintf f "let %a = %a in%t%a"
-        pat p1 expr e1 nl
-        (exprlet k pes) e2
+      output_string f "let ";
+      pat f p1;
+      output_string f " = ";
+      expr f e1;
+      output_string f " in";
+      nl f;
+      exprlet k pes f e2
 
 and atom f e =
   exprk OnlyAtom f e
@@ -468,81 +505,126 @@ and exprk k f e =
     | EComment (c, e) ->
         if comment then begin
           line := !line + LineCount.count 0 (Lexing.from_string c);
-          fprintf f "(* %s *)%t%a" c nl (exprk k) e
+          output_string f "(* ";
+          output_string f c;
+          output_string f " *)";
+          nl f;
+          exprk k f e
         end
         else
           exprk k f e
     | ELet (pes, body) ->
         exprlet k pes f body
     | ERecordWrite (e1, field, e2) ->
-        fprintf f "%a.%s <- %a" atom e1 field (exprk (andNotSeq k)) e2
+        atom f e1;
+        output_char f '.';
+        output_string f field;
+        output_string f " <- ";
+        exprk (andNotSeq k) f e2
     | EMatch (_, []) ->
         assert false
     | EMatch (e, brs) ->
-        fprintf f "match %a with%a" expr e (branches k) brs
+        output_string f "match ";
+        expr f e;
+        output_string f " with";
+        branches k f brs
     | EDead ->
-        fprintf f ". (* a dead branch *)"
+        output_string f ". (* a dead branch *)"
     | EBottom ->
-        fprintf f "(let rec diverge() = diverge() in diverge())"
+        output_string f "(let rec diverge() = diverge() in diverge())"
     | ETry (_, []) ->
         assert false
     | ETry (e, brs) ->
-        fprintf f "try%a%twith%a" (indent 2 expr) e nl (branches k) brs
+        output_string f "try";
+        indent 2 expr f e;
+        nl f;
+        output_string f "with";
+        branches k f brs
     | EIfThen (e1, e2) ->
-        fprintf f "if %a then%a" expr e1 (indent 2 (exprk (andNotSeq k))) e2
+        output_string f "if ";
+        expr f e1;
+        output_string f " then";
+        indent 2 (exprk (andNotSeq k)) f e2
     | EIfThenElse (e0, e1, e2) ->
-        fprintf f "if %a then%a%telse%a" expr e0
-          (indent 2 (exprk AllButIfThenSeq))
-          e1 nl
-          (indent 2 (exprk (andNotSeq k)))
-          e2
+        output_string f "if ";
+        expr f e0;
+        output_string f " then";
+        indent 2 (exprk AllButIfThenSeq) f e1;
+        nl f;
+        output_string f "else";
+        indent 2 (exprk (andNotSeq k)) f e2
     | EFun (ps, EAnnot (e, ts)) ->
         (* A special case for functions whose body carries a type annotation.
            In this case, the result type can be indicated before the function
            arrow [->]. This syntax was introduced in OCaml 4.03. The type
            must not be a function type, though; we introduce parentheses to
            avoid any problem. *)
-        fprintf f "fun%a : (%a) ->%a"
-          (list pat0 space) ps
-          monomorphic_scheme ts
-          (indent 2 (exprk k)) e
+        output_string f "fun";
+        list pat0 space f ps;
+        output_string f " : (";
+        monomorphic_scheme f ts;
+        output_string f ") ->";
+        indent 2 (exprk k) f e
     | EFun (ps, e) ->
-        fprintf f "fun%a ->%a" (list pat0 space) ps (indent 2 (exprk k)) e
+        output_string f "fun";
+        list pat0 space f ps;
+        output_string f " ->";
+        indent 2 (exprk k) f e
     | EApp (EVar op, [ e1; e2 ])
       when op.[0] = '(' && op.[String.length op - 1] = ')' ->
         let op = String.sub op 1 (String.length op - 2) in
-        fprintf f "%a %s %a" app e1 op app e2
+        app f e1;
+        output_char f ' ';
+        output_string f op;
+        output_char f ' ';
+        app f e2
     | EApp (e, args) ->
-        fprintf f "%a%a" app e (list atom space) args
+        app f e;
+        list atom space f args
     | EMethodCall (e, m) ->
-        fprintf f "%a#%s" atom e m
+        atom f e;
+        output_char f '#';
+        output_string f m
     | ERaise e ->
-        fprintf f "raise %a" atom e
+        output_string f "raise ";
+        atom f e
     | EMagic e ->
-        fprintf f "Obj.magic %a" atom e
+        output_string f "Obj.magic ";
+        atom f e
     | ERepr e ->
-        fprintf f "Obj.repr %a" atom e
+        output_string f "Obj.repr ";
+        atom f e
     | EData (d, []) ->
         var f d
     | EData (d, [ arg ]) ->
-        fprintf f "%s %a" d atom arg
+        output_string f d;
+        output_char f ' ';
+        atom f arg
     | EData ("::", [ arg1; arg2 ]) ->
         (* Special case for infix cons. *)
-        fprintf f "%a :: %a" atom arg1 atom arg2
+        atom f arg1;
+        output_string f " :: ";
+        atom f arg2
     | EData (d, (_ :: _ :: _ as args)) ->
-        fprintf f "%s (%a)" d (seplist app comma) args
+        output_string f d;
+        output_string f " (";
+        seplist app comma f args;
+        output_char f ')'
     | EVar v ->
         var f v
     | ETextual frag ->
         fragment f frag
           (* semantic actions are parenthesized by the lexer *)
     | EUnit ->
-        fprintf f "()"
+        output_string f "()"
     | EIntConst k ->
         if k >= 0 then
-          fprintf f "%d" k
-        else
-          fprintf f "(%d)" k
+          output_int f k
+        else begin
+          output_char f '(';
+          output_int f k;
+          output_char f ')'
+        end
     | EStringConst s ->
         output_escaped_string f s
     | ETuple [] ->
@@ -550,50 +632,87 @@ and exprk k f e =
     | ETuple [ e ] ->
         atom f e
     | ETuple (_ :: _ :: _ as es) ->
-        fprintf f "(%a)" (seplist app comma) es
+        output_char f '(';
+        seplist app comma f es;
+        output_char f ')'
     | EAnnot (e, s) ->
-        fprintf f "(%a : %a)" app e monomorphic_scheme s
+        output_char f '(';
+        app f e;
+        output_string f " : ";
+        monomorphic_scheme f s;
+        output_char f ')'
     | ERecordAccess (e, field) ->
-        fprintf f "%a.%s" atom e field
+        atom f e;
+        output_char f '.';
+        output_string f field
     | ERecord fs ->
-        fprintf f "{%a%t}" (indent 2 (seplist field nl)) fs nl
+        output_char f '{';
+        indent 2 (seplist field nl) f fs;
+        nl f;
+        output_char f '}'
     | EArray fs ->
-        fprintf f "[|%a%t|]" (indent 2 (seplist array_field nl)) fs nl
+        output_string f "[|";
+        indent 2 (seplist array_field nl) f fs;
+        nl f;
+        output_string f "|]"
     | EArrayAccess (e, i) ->
-        fprintf f "%a.(%a)" atom e expr i
-  else
-    fprintf f "(%a)" expr e
+        atom f e;
+        output_string f ".(";
+        expr f i;
+        output_char f ')'
+  else begin
+    output_char f '(';
+    expr f e;
+    output_char f ')'
+  end
 
 and branches k f = function
   | [] ->
       ()
   | [ br ] ->
-      fprintf f "%t| %a" nl (branch k) br
+      nl f;
+      output_string f "| ";
+      branch k f br
   | br :: brs ->
-      fprintf f "%t| %a%a" nl (branch AllButFunTryMatch) br (branches k) brs
+      nl f;
+      output_string f "| ";
+      branch AllButFunTryMatch f br;
+      branches k f brs
 
 and branch k f br =
-  fprintf f "%a ->%a" pat br.branchpat (indent 4 (exprk k)) br.branchbody
+  pat f br.branchpat;
+  output_string f " ->";
+  indent 4 (exprk k) f br.branchbody
 
 and field f (label, e) =
-  fprintf f "%s = %a%t" label app e semi
+  output_string f label;
+  output_string f " = ";
+  app f e;
+  semi f
 
 and fpat f (label, p) =
-  fprintf f "%s = %a%t" label pat p semi
+  output_string f label;
+  output_string f " = ";
+  pat f p;
+  semi f
 
 and array_field f e =
-  fprintf f "%a%t" app e semi
+  app f e;
+  semi f
 
 and pat0 f = function
   | PUnit ->
-      fprintf f "()"
+      output_string f "()"
   | PIntConst k ->
       if k >= 0 then
-        fprintf f "%d" k
-      else
-        fprintf f "(%d)" k
+        output_int f k
+      else begin
+        output_char f '(';
+        output_int f k;
+        output_char f ')'
+      end
   | PWildcard ->
-      fprintf f "_"
+      output_char f '_'
   | PVar x ->
       var f x
   | PVarLocated x ->
@@ -605,25 +724,43 @@ and pat0 f = function
   | PTuple [ p ] ->
       pat0 f p
   | PTuple (_ :: _ :: _ as ps) ->
-      fprintf f "(%a)" (seplist pat1 comma) ps
+      output_char f '(';
+      seplist pat1 comma f ps;
+      output_char f ')'
   | PAnnot (p, t) ->
-      fprintf f "(%a : %a)" pat p typ t
+      output_char f '(';
+      pat f p;
+      output_string f " : ";
+      typ f t;
+      output_char f ')'
   | PRecord fps ->
       (* 2018/10/19. In a record pattern, we used to omit bindings of the form
          [field = _]. However, this triggers OCaml's warning 9. We now print all
          bindings. *)
-      fprintf f "{%a%t}" (indent 2 (seplist fpat nl)) fps nl
+      output_char f '{';
+      indent 2 (seplist fpat nl) f fps;
+      nl f;
+      output_char f '}'
   | p ->
-      fprintf f "(%a)" pat p
+      output_char f '(';
+      pat f p;
+      output_char f ')'
 
 and pat1 f = function
   | PData (d, [ arg ]) ->
-      fprintf f "%s %a" d pat0 arg
+      output_string f d;
+      output_char f ' ';
+      pat0 f arg
   | PData ("::", [ arg1; arg2 ]) ->
       (* Special case for infix cons. *)
-      fprintf f "%a :: %a" pat0 arg1 pat0 arg2
+      pat0 f arg1;
+      output_string f " :: ";
+      pat0 f arg2
   | PData (d, (_ :: _ :: _ as args)) ->
-      fprintf f "%s (%a)" d (seplist pat1 comma) args
+      output_string f d;
+      output_string f " (";
+      seplist pat1 comma f args;
+      output_char f ')'
   | PTuple [ p ] ->
       pat1 f p
   | p ->
@@ -644,28 +781,34 @@ and pat f p =
 
 and typevar f = function
   | "_" ->
-      fprintf f "_"
+      output_char f '_'
   | v ->
-      fprintf f "'%s" v
+      output_char f '\'';
+      output_string f v
 
 and quote_less_typevar f = function
   | "_" ->
-      fprintf f "_"
+      output_char f '_'
   | v ->
-      fprintf f "%s" v
+      output_string f v
 
 and typ0 f = function
   | TypTextual (Declared ocamltype) ->
       parenthesized_fragment f ocamltype
   | TypTextual (Inferred t) ->
       line := !line + LineCount.count 0 (Lexing.from_string t);
-      fprintf f "(%s)" t
+      output_char f '(';
+      output_string f t;
+      output_char f ')'
   | TypVar v ->
       typevar f v
   | TypApp (t, params) ->
-      fprintf f "%a%s" (typeparams typ0 typ) params t
+      typeparams typ0 typ f params;
+      output_string f t
   | t ->
-      fprintf f "(%a)" typ t
+      output_char f '(';
+      typ f t;
+      output_char f ')'
 
 and typ1 f = function
   | TypTuple [] ->
@@ -677,13 +820,17 @@ and typ1 f = function
 
 and typ2 f = function
   | TypArrow (t1, t2) ->
-      fprintf f "%a -> %a" typ1 t1 typ2 t2
+      typ1 f t1;
+      output_string f " -> ";
+      typ2 f t2
   | t ->
       typ1 f t
 
 and typ3 f = function
   | TypAs (t, v) ->
-      fprintf f "%a as %a" typ0 t typevar v
+      typ0 f t;
+      output_string f " as ";
+      typevar f v
   | t ->
       typ2 f t
 
@@ -695,16 +842,17 @@ and scheme f scheme =
   | [] ->
       typ f scheme.body
   | qs ->
-      if scheme.locally_abstract then
-        fprintf f "type %a. %a"
-          (list quote_less_typevar space)
-          qs typ scheme.body
+      if scheme.locally_abstract then begin
+        output_string f "type ";
+        list quote_less_typevar space f qs;
+        output_string f ". ";
+        typ f scheme.body
+      end
       else
         (* A bug in OCaml 4.07-4.10 creates trouble with type schemes
            whose quantifiers are type variables. For now, let us not
            print the quantifiers. Things seem to work this way. *)
-        (* fprintf f "%a. %a" (list typevar space) qs typ scheme.body *)
-        fprintf f "%a" typ scheme.body
+        typ f scheme.body
 
 (* [scheme_without_quantifiers] is used in places where the IL AST allows
    a type scheme, but the OCaml syntax requires a monotype. *)
@@ -731,41 +879,50 @@ let datavalparams f params =
 
 let datadefcomment f ocomment =
   Option.iter (fun comment ->
-      line := !line + LineCount.count 0 (Lexing.from_string comment);
-    fprintf f "%t    (** %s *)%t" nl comment rawnl
+    line := !line + LineCount.count 0 (Lexing.from_string comment);
+    nl f;
+    output_string f "    (** ";
+    output_string f comment;
+    output_string f " *)";
+    rawnl f
       (* The trailing [rawnl] creates an empty line after the comment. *)
   ) ocomment
 
 let datadef typename f def =
-  fprintf f "  | %s" def.dataname;
+  output_string f "  | ";
+  output_string f def.dataname;
   begin match def.datavalparams, def.datatypeparams with
   | [], None ->
       (* | A *)
       ()
   | _ :: _, None ->
       (* | A of t * u *)
-      fprintf f " of %a"
-        datavalparams def.datavalparams
+      output_string f " of ";
+      datavalparams f def.datavalparams
   | [], Some indices ->
       (* | A : (v, w) ty *)
-      fprintf f " : %a%s"
-        (typeparams typ0 typ) indices typename
+      output_string f " : ";
+      typeparams typ0 typ f indices;
+      output_string f typename
   | _ :: _, Some indices ->
       (* | A : t * u -> (v, w) ty *)
-      fprintf f " : %a -> %a%s"
-        datavalparams def.datavalparams
-        (typeparams typ0 typ) indices typename
+      output_string f " : ";
+      datavalparams f def.datavalparams;
+      output_string f " -> ";
+      typeparams typ0 typ f indices;
+      output_string f typename
   end;
-  if def.unboxed then fprintf f " [@@unboxed]";
+  if def.unboxed then output_string f " [@@unboxed]";
   datadefcomment f def.comment
 
 (* A record field definition. *)
 
 let fielddef f def =
-  fprintf f "  %s%s: %a"
-    (if def.modifiable then "mutable " else "")
-    def.fieldname
-    scheme def.fieldtype
+  output_string f "  ";
+  if def.modifiable then output_string f "mutable ";
+  output_string f def.fieldname;
+  output_string f ": ";
+  scheme f def.fieldtype
 
 (* The right-hand side of a type definition. *)
 
@@ -773,13 +930,19 @@ let typerhs typename f = function
   | TDefRecord [] ->
       assert false
   | TDefRecord (_ :: _ as fields) ->
-      fprintf f " = {%t%a%t}" nl (seplist fielddef seminl) fields nl
+      output_string f " = {";
+      nl f;
+      seplist fielddef seminl f fields;
+      nl f;
+      output_char f '}'
   | TDefSum [] ->
       ()
   | TDefSum defs ->
-      fprintf f " = %a" (list (datadef typename) nl) defs
+      output_string f " = ";
+      list (datadef typename) nl f defs
   | TAbbrev t ->
-      fprintf f " = %a" typ t
+      output_string f " = ";
+      typ f t
   | TAbstract ->
       ()
 
@@ -789,14 +952,18 @@ let typeconstraint f = function
   | None ->
       ()
   | Some (t1, t2) ->
-      fprintf f "%tconstraint %a = %a" nl typ t1 typ t2
+      nl f;
+      output_string f "constraint ";
+      typ f t1;
+      output_string f " = ";
+      typ f t2
 
 let typedef f def =
-  fprintf f " %a%s%a%a"
-    (typeparams typevar typevar) def.typeparams
-    def.typename
-    (typerhs def.typename) def.typerhs
-    typeconstraint def.typeconstraint
+  output_char f ' ';
+  typeparams typevar typevar f def.typeparams;
+  output_string f def.typename;
+  typerhs def.typename f def.typerhs;
+  typeconstraint f def.typeconstraint
 
 let typedefs f flag typedefs =
   pdefs typedef (keytyp flag) et f typedefs
@@ -808,9 +975,19 @@ let valdef f vd =
   | { valpat = PVar id; valval = EAnnot (e, ts); attribute } ->
       (* A special case where the left-hand side is a variable
          and the right-hand side carries a type annotation. *)
-      fprintf f "%s %s : %a =%a" attribute id scheme ts (indent 2 expr) e
+      output_string f attribute;
+      output_char f ' ';
+      output_string f id;
+      output_string f " : ";
+      scheme f ts;
+      output_string f " =";
+      indent 2 expr f e
   | { valpat = p; valval = e; attribute } ->
-      fprintf f "%s %a =%a" attribute pat p (indent 2 expr) e
+      output_string f attribute;
+      output_char f ' ';
+      pat f p;
+      output_string f " =";
+      indent 2 expr f e
 
 let valdefs recursive =
   pdefs valdef (if recursive then letrec else letnonrec) et
@@ -820,19 +997,28 @@ let valdefs recursive =
 let excdef in_intf f def =
   (* If we are in an interface, then the equality must not be printed. *)
   let def = if in_intf then { def with exceq = None } else def in
+  output_char f ' ';
+  output_string f def.excname;
   match def.exceq, def.excparams with
   | Some s, _ ->
       (* If there is an equality, then the parameters are not printed. *)
-      fprintf f " %s = %s" def.excname s
+      output_string f " = ";
+      output_string f s
   | None, [] ->
       (* No equality and no parameters. *)
-      fprintf f " %s" def.excname
+      ()
   | None, typs ->
       (* No equality and some parameters. *)
-      fprintf f " %s of %a" def.excname datavalparams typs
+      output_string f " of ";
+      datavalparams f typs
 
 let excdefs in_intf =
   pdefs (excdef in_intf) exc exc
+
+let comment_item f comment =
+  output_string f "(* ";
+  output_string f comment;
+  output_string f " *)"
 
 (* Convention: each structure (or interface) item prints a newline before and
    after itself. *)
@@ -847,10 +1033,11 @@ let rec structure_item f item =
     nl f;
     begin match item with
     | SIFunctor (params, s) ->
-        fprintf f "module Make%a%t= %a"
-          (list parenthesized_fragment nl) params
-          nl
-          structend s
+        output_string f "module Make";
+        list parenthesized_fragment nl f params;
+        nl f;
+        output_string f "= ";
+        structend f s
     | SIExcDefs defs ->
         excdefs false f defs
     | SITypeDefs (flag, defs) ->
@@ -860,60 +1047,74 @@ let rec structure_item f item =
     | SIFragment _ ->
         assert false (* already handled above *)
     | SIModuleDef (name, rhs) ->
-        fprintf f "module %s = %a" name modexpr rhs
+        output_string f "module ";
+        output_string f name;
+        output_string f " = ";
+        modexpr f rhs
     | SIInclude e ->
-        fprintf f "include %a" modexpr e
+        output_string f "include ";
+        modexpr f e
     | SIComment comment ->
-        fprintf f "(* %s *)" comment
+        comment_item f comment
     | SIAttribute (attribute, payload) ->
         (* We assume that the payload does not contain newlines. *)
-        fprintf f "[@@@%s \"%s\"]" attribute payload
+        output_string f "[@@@";
+        output_string f attribute;
+        output_string f " \"";
+        output_string f payload;
+        output_string f "\"]"
     | SIClass (v, params, name, oselftyp, cfs) ->
-        fprintf f "class %a%a%s = %a"
-          virtuality v
-          (classtypeparams typevar) params
-          name
-          (objectend oselftyp) cfs
+        output_string f "class ";
+        virtuality f v;
+        classtypeparams typevar f params;
+        output_string f name;
+        output_string f " = ";
+        objectend oselftyp f cfs
     end;
     nl f
 
 and structend f s =
-  block "struct%aend" structure f s
+  block "struct" "end" structure f s
 
 and structure f s =
   list structure_item nothing f s
 
 and modexpr f = function
   | MVar x ->
-      fprintf f "%s" x
+      output_string f x
   | MStruct s ->
       structend f s
   | MApp (e1, e2) ->
-      fprintf f "%a (%a)" modexpr e1 modexpr e2
+      modexpr f e1;
+      output_string f " (";
+      modexpr f e2;
+      output_char f ')'
 
 and virtuality f = function
   | NonVirtual ->
       ()
   | Virtual ->
-      fprintf f "virtual "
+      output_string f "virtual "
 
 and privacy f = function
   | Public ->
       ()
   | Private ->
-      fprintf f "private "
+      output_string f "private "
 
 and objectend oselftyp f cfs =
   objectself f oselftyp;
   indent 2 class_fields f cfs;
   nl f;
-  fprintf f "end"
+  output_string f "end"
 
 and objectself f = function
   | None ->
-      fprintf f "object (self)"
+      output_string f "object (self)"
   | Some ty ->
-      fprintf f "object (self : %a)" typ ty
+      output_string f "object (self : ";
+      typ f ty;
+      output_char f ')'
 
 and class_fields f cfs =
   list class_field nothing f cfs
@@ -922,16 +1123,18 @@ and class_field f cf =
   nl f;
   begin match cf with
   | CFMethod (p, name, e) ->
-      fprintf f "method %a%s = %a"
-        privacy p
-        name
-        expr e
+      output_string f "method ";
+      privacy f p;
+      output_string f name;
+      output_string f " = ";
+      expr f e
   | CFMethodVirtual (name, ts) ->
-      fprintf f "method virtual %s : %a"
-        name
-        scheme ts
+      output_string f "method virtual ";
+      output_string f name;
+      output_string f " : ";
+      scheme f ts
   | CFComment comment ->
-      fprintf f "(* %s *)" comment
+      comment_item f comment
   end;
   nl f
 
@@ -939,13 +1142,15 @@ and objectendspec oselftyp f cfss =
   objectselfspec f oselftyp;
   indent 2 class_field_specs f cfss;
   nl f;
-  fprintf f "end"
+  output_string f "end"
 
 and objectselfspec f = function
   | None ->
-      fprintf f "object"
+      output_string f "object"
   | Some ty ->
-      fprintf f "object (%a)" typ ty
+      output_string f "object (";
+      typ f ty;
+      output_char f ')'
 
 and class_field_specs f cfss =
   list class_field_spec nothing f cfss
@@ -954,17 +1159,21 @@ and class_field_spec f cfs =
   nl f;
   begin match cfs with
   | CFSMethod (v, name, ts) ->
-      fprintf f "method %a%s : %a"
-        virtuality v
-        name
-        scheme ts
+      output_string f "method ";
+      virtuality f v;
+      output_string f name;
+      output_string f " : ";
+      scheme f ts
   | CFSComment comment ->
-      fprintf f "(* %s *)" comment
+      comment_item f comment
   end;
   nl f
 
 let valdecl f (x, ts) =
-  fprintf f "val %s: %a" x typ ts.body
+  output_string f "val ";
+  output_string f x;
+  output_string f ": ";
+  typ f ts.body
 
 let with_kind f = function
   | WKNonDestructive ->
@@ -976,17 +1185,18 @@ let rec module_type f = function
   | MTNamedModuleType s ->
       output_string f s
   | MTWithType (mt, params, name, wk, t) ->
-      fprintf f "%a%a"
-        module_type mt
-        (indent 2 with_type) (params, name, wk, t)
+      module_type f mt;
+      indent 2 with_type f (params, name, wk, t)
   | MTSigEnd i ->
       sigend f i
 
 and with_type f (params, name, wk, t) =
-  fprintf f "with type %a %a %a"
-    typ (TypApp (name, List.map (fun v -> TypVar v) params))
-    with_kind wk
-    typ t
+  output_string f "with type ";
+  typ f (TypApp (name, List.map (fun v -> TypVar v) params));
+  output_char f ' ';
+  with_kind f wk;
+  output_char f ' ';
+  typ f t
 
 and interface_item f item =
   match item with
@@ -996,9 +1206,11 @@ and interface_item f item =
     nl f;
     begin match item with
     | IIFunctor (params, i) ->
-        fprintf f "module Make%a%t: %a"
-          (list parenthesized_fragment nl) params nl
-          sigend i
+        output_string f "module Make";
+        list parenthesized_fragment nl f params;
+        nl f;
+        output_string f ": ";
+        sigend f i
     | IIExcDecls defs ->
         excdefs true f defs
     | IITypeDecls (flag, defs) ->
@@ -1006,22 +1218,27 @@ and interface_item f item =
     | IIValDecls decls ->
         pdefs valdecl nothing nothing f decls
     | IIInclude mt ->
-        fprintf f "include %a" module_type mt
+        output_string f "include ";
+        module_type f mt
     | IIModule (name, mt) ->
-        fprintf f "module %s : %a" name module_type mt
+        output_string f "module ";
+        output_string f name;
+        output_string f " : ";
+        module_type f mt
     | IIComment comment ->
-        fprintf f "(* %s *)" comment
+        comment_item f comment
     | IIClass (v, params, name, oselftyp, cfss) ->
-        fprintf f "class %a%a%s : %a"
-          virtuality v
-          (classtypeparams typevar) params
-          name
-          (objectendspec oselftyp) cfss
+        output_string f "class ";
+        virtuality f v;
+        classtypeparams typevar f params;
+        output_string f name;
+        output_string f " : ";
+        objectendspec oselftyp f cfss
     end;
     nl f
 
 and sigend f i =
-  block "sig%aend" interface f i
+  block "sig" "end" interface f i
 
 and interface f i =
   list interface_item nothing f i
@@ -1080,7 +1297,6 @@ end) = struct
     let f = buffer
     let print_line_directives = X.print_line_directives
     let comment = X.comment
-    let fprintf = Printf.bprintf
     let output_char = Buffer.add_char
     let output_substring = Buffer.add_substring
     let checkpoint buffer =
@@ -1104,7 +1320,6 @@ end) = struct
   include Printer(struct
     type channel = Buffer.t
     include X
-    let fprintf = Printf.bprintf
     let output_char = Buffer.add_char
     let output_substring = Buffer.add_substring
     let checkpoint _buffer = ()
