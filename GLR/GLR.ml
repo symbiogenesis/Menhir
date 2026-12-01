@@ -314,9 +314,9 @@ module Task = struct
 
   (* A reduction task is a triple of 1- a production A → α, 2- a path whose
      rightmost node can reduce this production and whose length is the length
-     of α, and 3- the start date of this path. The last component is redundant,
-     as the start date of a path is just [(Path.leftmost path).date]. We
-     include it so as to speed up [compare]. *)
+     of α, and 3- the extent of this path, measured in tokens. We compute
+     the extent when the task is inserted so that heap comparisons need not
+     inspect the path. *)
   type t = production * path * int
 
   (* Following McPeak, we use a lexicographic order on reduction tasks. Tasks
@@ -326,12 +326,10 @@ module Task = struct
      holds, we say that A lies deeper than B.) We assume that the numbering of
      productions reflect this partial order; so productions whose index is
      greater are treated first. *)
-  let compare (prod1, path1, start1 : t) (prod2, path2, start2 : t) =
-    assert ((Path.rightmost path1).date = (Path.rightmost path2).date);
-    (* First, give stronger priority to smaller extents. Because all paths
-       in the queue have the same end date, this amounts to giving stronger
-       priority to later start dates. *)
-    let c = start2 - start1 in
+  let compare (prod1, _, extent1 : t) (prod2, _, extent2 : t) =
+    (* Give stronger priority to smaller extents. All tasks in the queue
+       share an end date, so this also favors later start dates. *)
+    let c = extent1 - extent2 in
     if c <> 0 then c else
     (* If the extents are the same, give stronger priority to productions
        whose index is greater. *)
@@ -343,7 +341,7 @@ type task = Task.t
 module Q : sig
   type t
   val create  : unit -> t
-  val insert  : t -> production -> path -> unit
+  val insert  : t -> node -> production -> path -> unit
   val extract : t -> task option
   val is_empty: t -> bool (* for debugging only *)
 end = struct
@@ -353,8 +351,11 @@ end = struct
     let set = unsafe_set
   end
   include PriorityQueue.Make(Task)(V)
-  let[@inline] insert q prod path =
-    add q (prod, path, (Path.leftmost path).date)
+  let[@inline] insert q top prod path =
+    if debug then assert (Path.rightmost path == top);
+    (* Both endpoints are known when the path is discovered. *)
+    let extent = top.date - (Path.leftmost path).date in
+    add q (prod, path, extent)
 end
 
 (* -------------------------------------------------------------------------- *)
@@ -386,7 +387,7 @@ let accumulate_reduction_paths'' input queue top edge =
     let path = Path.grow edge (Path.empty top) in
     foreach_path edge.node (n-1) path @@ fun path ->
     if verbose then discovered_reduction top prod path;
-    Q.insert queue prod path
+    Q.insert queue top prod path
 
 (* [accumulate_reduction_paths' input queue top] searches for all reduction
    paths that start at the node [top] and are permitted by the current
@@ -398,7 +399,7 @@ let accumulate_reduction_paths' input queue top =
   let path = Path.empty top in
   foreach_path top n path @@ fun path ->
   if verbose then discovered_reduction top prod path;
-  Q.insert queue prod path
+  Q.insert queue top prod path
 
 (* [accumulate_reduction_paths input queue tops] searches for all reduction
    paths that start at a top node in the set [tops] and are permitted by the
@@ -554,8 +555,7 @@ let reduce input queue tops prod path =
 (* This said, perhaps it would be possible to continue parsing and succeed
    at a greater input offset. *)
 
-let accept queue prod path =
-  assert (Q.is_empty queue);
+let accept prod path =
   assert (is_start prod);
   assert (Production.length prod = 1);
   assert (Path.length path = 1);
@@ -567,31 +567,38 @@ let accept queue prod path =
 (* The following two mutually recursive functions form the main loop of the
    GLR algorithm. The algorithm alternates between reductions and shifts. *)
 
+type work = {
+  queue: Q.t;
+  tops: Tops.t;
+}
+
 (* [exhaust_reductions ...] repeatedly performs reductions until the reduction
    queue [queue] becomes empty. A call [reduce ... path] can insert new
    reduction tasks into the queue. Once the queue becomes empty, control is
    transmitted to [perform_shifts]. *)
 
-let rec exhaust_reductions input queue tops =
+let rec exhaust_reductions input ({ queue; tops } as work) =
   match Q.extract queue with
   | Some (prod, path, _extent) ->
-      if is_start prod then
-        accept queue prod path
+      if is_start prod then begin
+        assert (Q.is_empty queue);
+        accept prod path
+      end
       else begin
         if verbose then reducing prod path;
         reduce input queue tops prod path;
-        exhaust_reductions input queue tops
+        exhaust_reductions input work
       end
   | None ->
       compute_ddepths tops;
-      perform_shifts input queue tops
+      perform_shifts input work
 
 (* [perform_shifts ...] consumes one input symbol and performs all shifts,
    creating a new generation of top nodes. Then, it populates the reduction
    queue with the reductions that are enabled in these new nodes, and
    transfers control back to [exhaust_reductions]. *)
 
-and perform_shifts input queue tops =
+and perform_shifts input ({ queue; tops } as work) =
   if debug then check_GSS tops;
   if verbose then show_tops tops;
   let date = Tops.date tops in
@@ -633,21 +640,21 @@ and perform_shifts input queue tops =
   if Tops.cardinal tops = 0 then
     raise (Error (Tops.elements_prev tops));
   (* Populate the reduction queue and go back to performing reductions. *)
-  if debug then assert (Q.is_empty queue);
+  assert (Q.is_empty queue);
   (* At this point, if there is only one node in the new generation,
      then we can switch to deterministic mode. *)
   if deterministic_mode_enabled && Tops.cardinal tops = 1 then
     let () = compute_ddepths tops in
     let top = Tops.extract_singleton tops in
     if verbose then eprintf "Entering deterministic mode.\n%!";
-    deterministic_mode queue tops input top
+    deterministic_mode (Lazy.from_val work) input top
   else
-    normal_mode input queue tops
+    normal_mode input work
 
-and normal_mode input queue tops =
+and normal_mode input ({ queue; tops } as work) =
   if verbose then eprintf "Discovering reduction paths...\n";
   accumulate_reduction_paths input queue tops;
-  exhaust_reductions input queue tops
+  exhaust_reductions input work
 
 (* -------------------------------------------------------------------------- *)
 
@@ -716,13 +723,11 @@ and normal_mode input queue tops =
    linear scan versus depth-first search. If the grammar has no ε productions
    then the two approaches are the same. *)
 
-(* When running in deterministic mode, the reduction queue [queue] and the
-   top set [tops] are empty. The parameter [input] is the remaining input;
-   the parameter [top] is the top node of the stack. *)
+(* When running in deterministic mode, the reduction queue and top set are
+   either still unallocated or empty. The parameter [input] is the remaining
+   input; the parameter [top] is the top node of the stack. *)
 
-and deterministic_mode queue tops input top =
-  assert (Q.is_empty queue);
-  assert (Tops.cardinal tops = 0);
+and deterministic_mode work input top =
   assert (top.ddepth <> no_ddepth);
   match State.unique_action top.state input with
   | `Fail ->
@@ -730,7 +735,7 @@ and deterministic_mode queue tops input top =
   | `Fork ->
       if verbose then eprintf
         "Unable to remain in deterministic mode due to multiple actions.\n";
-      leave_deterministic_mode queue tops input top
+      leave_deterministic_mode work input top
   | `Shift state ->
       let node = top in
       (* Construct an edge and a new node. *)
@@ -744,7 +749,7 @@ and deterministic_mode queue tops input top =
       (* Consume the current input symbol. *)
       Input.consume input;
       (* Continue. *)
-      deterministic_mode queue tops input top
+      deterministic_mode work input top
   | `Reduce prod ->
       (* Test whether we can remain in deterministic mode. This is the case if
          the deterministic depth of the current node is large enough. *)
@@ -752,13 +757,13 @@ and deterministic_mode queue tops input top =
       if top.ddepth < n then begin
         if verbose then eprintf
             "Unable to reduce down to depth %d in deterministic mode.\n" n;
-        leave_deterministic_mode queue tops input top
+        leave_deterministic_mode work input top
       end
       else
         (* Construct the reduction path. *)
         let path = unique_path top n in
         if is_start prod then
-          accept queue prod path
+          accept prod path
         else
           let () = if verbose then reducing prod path in
           (* Lock the edges of this path. *)
@@ -780,12 +785,13 @@ and deterministic_mode queue tops input top =
           let top = { state; date; edges; ddepth } in
           if verbose then creating_new_node_and_edge top edge;
           (* Continue. *)
-          deterministic_mode queue tops input top
+          deterministic_mode work input top
 
 (* Leaving the deterministic mode requires restoring the invariant of the
    normal mode.  *)
 
-and leave_deterministic_mode queue tops input top =
+and leave_deterministic_mode work input top =
+  let ({ queue; tops } as work) = Lazy.force work in
   assert (Q.is_empty queue);
   assert (Tops.cardinal tops = 0);
   if verbose then eprintf "Leaving deterministic mode.\n%!";
@@ -800,7 +806,7 @@ and leave_deterministic_mode queue tops input top =
   (* We should be good. *)
   if debug then Tops.check tops;
   (* Start parsing in GLR mode again. *)
-  normal_mode input queue tops
+  normal_mode input work
 
 (* [reset] follows the unique path out of [top], as described above, and
    resets the ddepth of every node along the path to [no_ddepth]. *)
@@ -879,20 +885,25 @@ let start state input =
   and edges = MiniBabySet.empty
   and ddepth = no_ddepth in
   let top = { state; date; edges; ddepth } in
-  let tops = Tops.create State.n in
-  if debug then Tops.check tops;
-  (* Create the reduction queue. *)
-  let queue = Q.create() in
+  (* Allocate the top set and reduction queue when first entering GLR mode.
+     The top set's arrays are proportional to the size of the automaton. *)
+  let work = lazy (
+    let tops = Tops.create State.n in
+    if debug then Tops.check tops;
+    { queue = Q.create(); tops }
+  ) in
   (* Start parsing in deterministic mode (if enabled). *)
   if deterministic_mode_enabled then begin
     if verbose then eprintf "Starting in deterministic mode.\n%!";
     top.ddepth <- 0;
-    deterministic_mode queue tops input top
+    deterministic_mode work input top
   end
   else begin
+    let work = Lazy.force work in
+    let tops = work.tops in
     Tops.register tops top;
     if debug then Tops.check tops;
-    normal_mode input queue tops
+    normal_mode input work
   end
 
 (* -------------------------------------------------------------------------- *)
