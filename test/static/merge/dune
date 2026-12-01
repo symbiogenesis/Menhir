@@ -17,3 +17,12 @@
   (alias depend)
   (action (diff dune.auto dune.auto.gen))
 )
+
+;; The alias @test depends on the alias @depend. Thus, [make test] fails
+;; if the file dune.auto is out of date, that is, if it differs from
+;; dune.auto.gen. This guarantees that the tests that are run are those
+;; that the script describes.
+(alias
+  (name test)
+  (deps (alias depend))
+)
