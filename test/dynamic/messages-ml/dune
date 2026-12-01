@@ -2,51 +2,57 @@
   (modules parser)
   (flags --table))
 
+;; The grammar and the .messages_ml files are passed to Menhir under their
+;; plain names, as opposed to %{dep:...}, whose expansion is spelled ./foo by
+;; Dune 3.24 and newer. Menhir repeats the name of a .messages_ml file in the
+;; code that it generates, where the test looks for it. These files are
+;; declared in the deps field of each rule.
+
 (rule
   (target errors.ml)
   (deps parser.mly errors.messages_ml)
   (action
     (with-stdout-to %{target}
-      (run menhir %{dep:parser.mly} --compile-errors %{dep:errors.messages_ml}))))
+      (run menhir parser.mly --compile-errors errors.messages_ml))))
 
 (rule
   (target updated.messages_ml)
   (deps parser.mly errors.messages_ml)
   (action
     (with-stdout-to %{target}
-      (run menhir %{dep:parser.mly} --update-errors %{dep:errors.messages_ml}))))
+      (run menhir parser.mly --update-errors errors.messages_ml))))
 
 (rule
   (target updated_errors.ml)
   (deps parser.mly updated.messages_ml)
   (action
     (with-stdout-to %{target}
-      (run menhir %{dep:parser.mly} --compile-errors %{dep:updated.messages_ml}))))
+      (run menhir parser.mly --compile-errors updated.messages_ml))))
 
 (rule
   (target merged.messages_ml)
   (deps parser.mly errors.messages_ml errors_rhs.messages_ml)
   (action
     (with-stdout-to %{target}
-      (run menhir %{dep:parser.mly}
-        --merge-errors %{dep:errors.messages_ml}
-        --merge-errors %{dep:errors_rhs.messages_ml}))))
+      (run menhir parser.mly
+        --merge-errors errors.messages_ml
+        --merge-errors errors_rhs.messages_ml))))
 
 (rule
   (target merged_errors.ml)
   (deps parser.mly merged.messages_ml)
   (action
     (with-stdout-to %{target}
-      (run menhir %{dep:parser.mly} --compile-errors %{dep:merged.messages_ml}))))
+      (run menhir parser.mly --compile-errors merged.messages_ml))))
 
 (rule
   (target compare.out)
   (deps parser.mly errors.messages_ml errors_rhs.messages_ml)
   (action
     (with-stdout-to %{target}
-      (run menhir %{dep:parser.mly}
-        --compare-errors %{dep:errors.messages_ml}
-        --compare-errors %{dep:errors_rhs.messages_ml}))))
+      (run menhir parser.mly
+        --compare-errors errors.messages_ml
+        --compare-errors errors_rhs.messages_ml))))
 
 (test
   (name test)

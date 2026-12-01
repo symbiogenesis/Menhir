@@ -1,10 +1,15 @@
+;; The grammar is passed to Menhir under its plain name, as opposed to
+;; %{deps}, whose expansion is spelled ./foo.mly by Dune 3.24 and newer.
+;; Menhir repeats this name in its warnings and error messages, which the
+;; test inspects.
+
 (rule
   (target unsafe_symbolstartpos_default.err)
   (deps unsafe_symbolstartpos.mly)
   (action
     (with-stderr-to %{target}
       (with-accepted-exit-codes 0
-        (run menhir --no-code-generation --strict %{deps})))))
+        (run menhir --no-code-generation --strict unsafe_symbolstartpos.mly)))))
 
 (rule
   (target unsafe_symbolstartpos.err)
@@ -12,7 +17,7 @@
   (action
     (with-stderr-to %{target}
       (with-accepted-exit-codes 0
-        (run menhir --no-code-generation --warn-nullable-positions %{deps})))))
+        (run menhir --no-code-generation --warn-nullable-positions unsafe_symbolstartpos.mly)))))
 
 (rule
   (target unsafe_symbolstartpos_strict.err)
@@ -20,7 +25,7 @@
   (action
     (with-stderr-to %{target}
       (with-accepted-exit-codes 1
-        (run menhir --no-code-generation --strict --warn-nullable-positions %{deps})))))
+        (run menhir --no-code-generation --strict --warn-nullable-positions unsafe_symbolstartpos.mly)))))
 
 (rule
   (target safe_symbolstartpos.err)
@@ -28,7 +33,7 @@
   (action
     (with-stderr-to %{target}
       (with-accepted-exit-codes 0
-        (run menhir --no-code-generation --strict --warn-nullable-positions %{deps})))))
+        (run menhir --no-code-generation --strict --warn-nullable-positions safe_symbolstartpos.mly)))))
 
 (rule
   (target nullable_startpos_default.err)
@@ -36,7 +41,7 @@
   (action
     (with-stderr-to %{target}
       (with-accepted-exit-codes 0
-        (run menhir --no-code-generation --strict %{deps})))))
+        (run menhir --no-code-generation --strict nullable_startpos.mly)))))
 
 (rule
   (target nullable_startpos_warn.err)
@@ -44,7 +49,7 @@
   (action
     (with-stderr-to %{target}
       (with-accepted-exit-codes 0
-        (run menhir --no-code-generation --warn-nullable-positions %{deps})))))
+        (run menhir --no-code-generation --warn-nullable-positions nullable_startpos.mly)))))
 
 (rule
   (target nullable_startpos_strict.err)
@@ -52,7 +57,7 @@
   (action
     (with-stderr-to %{target}
       (with-accepted-exit-codes 1
-        (run menhir --no-code-generation --strict --warn-nullable-positions %{deps})))))
+        (run menhir --no-code-generation --strict --warn-nullable-positions nullable_startpos.mly)))))
 
 (test
   (name test)
