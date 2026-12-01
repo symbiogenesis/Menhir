@@ -52,52 +52,68 @@ end) : sig
      transitions. *)
   val closure: state -> state
 
-  (**[closure_explore state] computes the symbolic closure of [state]
-     directly into its reverse reduction map and transition map without
-     allocating intermediate [Item.Map.t] trees. *)
+  (**[closure_explore items var] computes the closure of the state whose
+     items are the elements of the array [items] and where the lookahead
+     set of the item [items.(i)] is [var i]. The array [items] must be the
+     kernel of an LR(0) state. The result is presented as a reverse
+     reduction map and a transition map. *)
   val closure_explore:
-    Item.Set.t ->
+    Item.t array ->
     (int -> L.t) ->
     L.t ProductionMap.t * L.t Item.Map.t SymbolMap.t
 
 end = struct
 
-  (* The precomputation builds the LR(0) nondeterministic automaton. This is
-     a graph whose nodes are items and whose edges are epsilon transitions.
-     (We do not care about shift transitions here.) Lookahead information
-     can be attached to nodes and is propagated through the graph during
-     closure computations. *)
-
-  (* All of the epsilon transitions that leave a node have the same behavior
-     with respect to lookahead information. *)
-
-  (* The lookahead set that is transmitted along an epsilon transition is
-     either a constant, or the union of a constant and the lookahead set at
-     the source node. The former case corresponds to a source item whose
-     trailer is not nullable; the latter case corresponds to a source item
-     whose trailer is nullable. *)
-
   type state =
     L.t Item.Map.t
 
+  (* In principle, the closure of a state is computed by traversing the LR(0)
+     nondeterministic automaton. This is a graph whose nodes are items and
+     whose edges are epsilon transitions: there is an edge of the item
+     [A -> alpha . C beta] to every item of the form [C -> . gamma]. (We do
+     not care about shift transitions here.) The lookahead set that is
+     transmitted along such an edge is the FIRST set of [beta], plus, if
+     [beta] is nullable, the lookahead set of the source item. *)
+
+  (* In this graph, all of the items of the form [C -> . gamma], which we
+     refer to as the initial items of the nonterminal symbol [C], have the
+     same predecessors, namely, all items where [C] appears after the bullet.
+     Thus, they receive the same lookahead set. For this reason, we do not
+     build this graph, whose number of edges can be quadratic in the size of
+     the grammar. Instead, we build a quotient graph, whose nodes are the
+     nonterminal symbols. The node [C] stands for all of the initial items of
+     [C] at once. There is an edge of [D] to [C] if and only if [D] has at
+     least one production of the form [D -> C beta]. This edge stands for
+     the edges of every item [D -> . C beta] to every initial item of [C]. *)
+
+  (* The lookahead set that is transmitted along an edge of [D] to [C] is
+     either a constant, or the union of a constant and the lookahead set at
+     [D]. The constant is the union of the sets FIRST(beta), where
+     [D -> C beta] ranges over the productions of [D] that begin with [C].
+     The lookahead set at [D] is transmitted if at least one of these
+     suffixes [beta] is nullable. Because set union is associative,
+     commutative and idempotent, the least solution of the data flow
+     equations in the quotient graph assigns to the node [C] the lookahead
+     set that the least solution of the equations in the original graph
+     assigns to every initial item of [C]. *)
+
   type node = {
 
-      item: Item.t;
-        (**Each node represents an item. *)
+      initial: Item.t array;
+        (**The initial items of this nonterminal symbol. *)
 
-      kind: Item.kind;
-        (**Precomputed classification of [item]. *)
+      reduces: Production.t array;
+        (**The epsilon productions of this nonterminal symbol. Each of them
+           gives rise to a reduce item among the initial items. *)
 
-      constant: L.t;
-        (**A constant lookahead set that is transmitted along every outgoing
-           epsilon transition. *)
+      shifts: (Symbol.t * Item.t array) array;
+        (**The shift items among the initial items, grouped by symbol. If
+           this nonterminal symbol is [C], then the symbol [s] is associated
+           with the array of all items of the form [C -> s . beta]. Each
+           symbol appears at most once. *)
 
-      transmits: bool;
-        (**This Boolean flag indicates whether the lookahead set at this
-           node is or is not transmitted along every outgoing transition. *)
-
-      mutable transitions: node list;
-        (**This node's successors through epsilon transitions.
+      mutable edges: edge list;
+        (**The outgoing edges of this node.
            This field is never modified once initialization is over. *)
 
       (* The following fields are transient: that is, they are used only
@@ -115,68 +131,161 @@ end = struct
 
     }
 
-  (* Allocate one graph node per item. Build a mapping of items to nodes. *)
+  and edge = {
 
-  let init prod pos : node =
+      target: node;
+        (**The target node of this edge. *)
+
+      constant: L.t;
+        (**A constant lookahead set that is transmitted along this edge. *)
+
+      transmits: bool;
+        (**This Boolean flag indicates whether the lookahead set at the
+           source node is or is not transmitted along this edge. *)
+
+    }
+
+  (* [group xs] groups the elements of the association list [xs] by key. The
+     keys appear in the result in the order of their first occurrence in the
+     list [xs]; the values associated with a key appear in the order of their
+     occurrence in the list [xs]. *)
+
+  let rec group (xs : (Symbol.t * 'a) list) : (Symbol.t * 'a array) list =
+    match xs with
+    | [] ->
+        []
+    | (symbol, _) :: _ ->
+        let same, others =
+          List.partition (fun (symbol', _) -> Symbol.equal symbol symbol') xs
+        in
+        (symbol, Array.of_list (List.map snd same)) :: group others
+
+  (* Allocate one graph node per nonterminal symbol. *)
+
+  let init nt : node =
+    let prods = Production.mapnt nt (fun prod -> prod) in
+    let initial = List.map (fun prod -> Item.import (prod, 0)) prods in
+    let reduces, shifts =
+      List.fold_right (fun item (reduces, shifts) ->
+        match Item.classify item with
+        | Item.Reduce prod ->
+            prod :: reduces, shifts
+        | Item.Shift (symbol, item') ->
+            reduces, (symbol, item') :: shifts
+      ) initial ([], [])
+    in
+    {
+      initial = Array.of_list initial;
+      reduces = Array.of_list reduces;
+      shifts = Array.of_list (group shifts);
+      edges = [] (* temporary placeholder *);
+      mark = Mark.none;
+      predecessors = [];
+      lookahead = L.empty;
+    }
+
+  let node : Nonterminal.t -> node =
+    Nonterminal.tabulate init
+
+  (* The following information about an item [A -> alpha . s beta] is
+     precomputed. If the symbol [s] is a nonterminal symbol [C], then there
+     are epsilon transitions out of this item towards the initial items of
+     [C], which are represented by the node [C]. *)
+
+  type info = {
+
+      kind: Item.kind;
+        (**Precomputed classification of this item. *)
+
+      successor: node option;
+        (**The node that represents the targets of the epsilon transitions
+           out of this item, if there are such transitions. *)
+
+      first: L.t;
+        (**A constant lookahead set that is transmitted along every outgoing
+           epsilon transition. *)
+
+      nullable: bool;
+        (**This Boolean flag indicates whether the lookahead set at this
+           item is or is not transmitted along every outgoing transition. *)
+
+    }
+
+  let info : Production.t -> info array =
+    Production.tabulate @@ fun prod ->
+    let rhs = Production.rhs prod in
+    Array.init (Array.length rhs + 1) @@ fun pos ->
     let item = Item.import (prod, pos) in
     let kind = Item.classify item in
-    (* The lookahead set that is transmitted through an epsilon transition
-       is the FIRST set of the remainder of the source item, plus, if that
-       is nullable, the lookahead set of the source item. *)
-    let constant, transmits =
-      if pos < Production.length prod then
-        let nullable, first = Analysis.nullable_first prod (pos + 1) in
-        L.constant first, nullable
-      else
-        (* No epsilon transitions leave this item. *)
-        L.empty, false
-    and transitions = [] (* temporary placeholder *)
-    and mark = Mark.none
-    and predecessors = []
-    and lookahead = L.empty
-    in
-    { item; kind; constant; transmits; transitions; mark; predecessors; lookahead }
+    if pos < Array.length rhs then
+      (* The lookahead set that is transmitted through an epsilon transition
+         is the FIRST set of the remainder of the source item, plus, if that
+         is nullable, the lookahead set of the source item. *)
+      let nullable, first = Analysis.nullable_first prod (pos + 1) in
+      let successor =
+        match rhs.(pos) with
+        | Symbol.N nt -> Some (node nt)
+        | Symbol.T _  -> None
+      in
+      { kind; successor; first = L.constant first; nullable }
+    else
+      (* No epsilon transitions leave this item. *)
+      { kind; successor = None; first = L.empty; nullable = false }
 
-  let mapping : Production.t -> node array =
-    Production.tabulate @@ fun prod ->
-    Array.init (Production.length prod + 1) @@ fun pos ->
-    init prod pos
-
-  let item2node item : node =
+  let[@inline] item2info item : info =
     let prod, pos = Item.export item in
-    (mapping prod).(pos)
+    (info prod).(pos)
 
-  (* At each node, compute outgoing transitions. *)
+  (* At each node, compute outgoing edges. For each initial item of this
+     node that has outgoing epsilon transitions, either a new edge is created
+     or (if an edge towards the same target exists already) the contribution
+     of this item is merged into an existing edge. *)
+
+  let rec insert (target : node) constant transmits edges =
+    match edges with
+    | [] ->
+        [ { target; constant; transmits } ]
+    | edge :: edges ->
+        if edge.target == target then
+          let constant = L.union constant edge.constant
+          and transmits = transmits || edge.transmits in
+          { target; constant; transmits } :: edges
+        else
+          edge :: insert target constant transmits edges
 
   let () =
-    Production.iter @@ fun prod ->
-    let rhs = Production.rhs prod in
-    mapping prod |> Array.iteri @@ fun pos node ->
-    node.transitions <-
-      if pos < Array.length rhs then
-        match rhs.(pos) with
-        | Symbol.N nt ->
-            Production.mapnt nt @@ fun prod ->
-            item2node (Item.import (prod, 0))
-        | Symbol.T _ ->
-            []
-      else
-        []
+    Nonterminal.iter @@ fun nt ->
+    let node = node nt in
+    node.edges <-
+      Array.fold_left (fun edges item ->
+        let info = item2info item in
+        match info.successor with
+        | Some target ->
+            insert target info.first info.nullable edges
+        | None ->
+            edges
+      ) [] node.initial
 
-  (* We can be certain that there are no cycles of transitions that transmit
-     a lookahead set. This guarantees that we can traverse these transitions
-     in a topological order.
+  (* We can be certain that there are no cycles of edges that transmit a
+     lookahead set. This guarantees that we can traverse these edges in a
+     topological order.
 
-     Indeed, if there was such a cycle, then every item in this cycle would
-     have to be of the form A -> . B beta, where beta is nullable. DeRemer
+     Indeed, if there was such a cycle, then there would be a cycle of
+     items of the form A -> . B beta, where beta is nullable. DeRemer
      and Pennello (1982) call this an includes cycle. An includes cycle is a
      special case of a cycle, as defined by Aho and Ullman. The module
      [LoopDetection] detects and rejects cycles, so we can be assured at
      this point that no such cycle exists. *)
 
-  (* Closure computation helpers shared between [closure] and [closure_explore]. *)
+  (* [close roots] computes a closure. The function [roots] is applied to a
+     function [root] and must call [root node toks] to indicate that the set
+     [toks] flows into the node [node]. It can do so several times for the
+     same node. The result is the list of the nodes that have been reached.
+     For each of them, the field [lookahead] holds the lookahead set of its
+     initial items. The caller is expected to read this field, then reset the
+     fields [lookahead] and [predecessors], so that no memory is retained. *)
 
-  let close_nodes seeds : node list =
+  let close roots : node list =
     let this = Mark.fresh() in
     let nodes = ref [] in
 
@@ -189,23 +298,20 @@ end = struct
       else begin
         node.predecessors <- if transmits then [ father ] else [];
         node.lookahead <- toks;
-        follow node
+        node.mark <- this;
+        nodes := node :: !nodes;
+        visit_edges node node.edges
       end
 
-    and visit_list father transmits toks = function
+    and visit_edges father = function
       | [] -> ()
-      | node :: rest ->
-          visit father transmits toks node;
-          visit_list father transmits toks rest
-
-    and follow node =
-      node.mark <- this;
-      nodes := node :: !nodes;
-      visit_list node node.transmits node.constant node.transitions
+      | edge :: edges ->
+          visit father edge.transmits edge.constant edge.target;
+          visit_edges father edges
 
     in
 
-    seeds visit;
+    roots (fun node toks -> visit node (* dummy! *) false toks node);
 
     let nodes = !nodes in
     let this = Mark.fresh() in
@@ -226,55 +332,93 @@ end = struct
     List.iter walk nodes;
     nodes
 
-  let closure (items : state) : state =
-    let nodes =
-      close_nodes (fun visit ->
-        Item.Map.iter (fun item toks ->
-          let node = item2node item in
-          visit node (* dummy! *) false toks node
-        ) items
-      )
-    in
-    List.fold_left (fun closure node ->
-      node.predecessors <- [];
-      let closure = Item.Map.add node.item node.lookahead closure in
-      node.lookahead <- L.empty;
-      closure
-    ) Item.Map.empty nodes
+  (* [seed root item toks] takes care of the epsilon transitions that leave
+     the item [item], whose lookahead set is [toks]. An item whose lookahead
+     set is supplied by the caller is not a node in the graph: its lookahead
+     set is known, so what it transmits can be computed at once. *)
 
-  let closure_explore (items : Item.Set.t) (var_of_index : int -> L.t) =
-    let nodes =
-      close_nodes (fun visit ->
-        let (_ : int) =
-          Item.Set.fold (fun item i ->
-            let node = item2node item in
-            visit node (* dummy! *) false (var_of_index i) node;
-            i + 1
-          ) items 0
-        in
+  let[@inline] seed root item toks =
+    let info = item2info item in
+    match info.successor with
+    | Some node ->
+        root node
+          (if info.nullable then L.union info.first toks else info.first)
+    | None ->
         ()
+
+  let closure (items : state) : state =
+    let nodes = close (fun root -> Item.Map.iter (seed root) items) in
+    (* The initial items of every node that has been reached are part of the
+       closure. *)
+    let closure =
+      List.fold_left (fun closure node ->
+        let ts = node.lookahead in
+        node.predecessors <- [];
+        node.lookahead <- L.empty;
+        Array.fold_left (fun closure item ->
+          Item.Map.add item ts closure
+        ) closure node.initial
+      ) Item.Map.empty nodes
+    in
+    (* So are the items that were supplied by the caller. If one of them is
+       also an initial item of a node that has been reached, then its
+       lookahead set is the union of the set supplied by the caller and of
+       the set found at this node. *)
+    Item.Map.fold (fun item toks closure ->
+      let toks =
+        match Item.Map.find item closure with
+        | ts ->
+            L.union toks ts
+        | exception Not_found ->
+            toks
+      in
+      Item.Map.add item toks closure
+    ) items closure
+
+  (* [closure_explore] must be applied to the kernel of an LR(0) state, that
+     is, either to a single start item or to an array of items where the
+     bullet is not at the beginning. Thus, none of these items is an initial
+     item of a node that is reached. (A start item is an initial item of an
+     internal start symbol, which does not appear in any right-hand side.) *)
+
+  let closure_explore (items : Item.t array) (var_of_index : int -> L.t) =
+    let rev_reds = ref ProductionMap.empty
+    and trans = ref SymbolMap.empty in
+    let reduce prod ts =
+      assert (not (ProductionMap.mem prod !rev_reds));
+      rev_reds := ProductionMap.add prod ts !rev_reds
+    and submap symbol =
+      try SymbolMap.find symbol !trans with Not_found -> Item.Map.empty
+    in
+    let nodes =
+      close (fun root ->
+        items |> Array.iteri @@ fun i item ->
+        let toks = var_of_index i in
+        begin match (item2info item).kind with
+        | Item.Reduce prod ->
+            reduce prod toks
+        | Item.Shift (symbol, item') ->
+            trans :=
+              SymbolMap.add symbol (Item.Map.add item' toks (submap symbol))
+                !trans
+        end;
+        seed root item toks
       )
     in
-    let rec collect rev_reds trans = function
-      | [] ->
-          (rev_reds, trans)
-      | node :: rest ->
-          let ts = node.lookahead in
-          node.predecessors <- [];
-          node.lookahead <- L.empty;
-          match node.kind with
-          | Item.Reduce prod ->
-              assert (not (ProductionMap.mem prod rev_reds));
-              collect (ProductionMap.add prod ts rev_reds) trans rest
-          | Item.Shift (symbol, item') ->
-              let sub =
-                try SymbolMap.find symbol trans
-                with Not_found -> Item.Map.empty
-              in
-              let trans = SymbolMap.add symbol (Item.Map.add item' ts sub) trans in
-              collect rev_reds trans rest
-    in
-    collect ProductionMap.empty SymbolMap.empty nodes
+    nodes |> List.iter begin fun node ->
+      let ts = node.lookahead in
+      node.predecessors <- [];
+      node.lookahead <- L.empty;
+      Array.iter (fun prod -> reduce prod ts) node.reduces;
+      node.shifts |> Array.iter @@ fun (symbol, items') ->
+        let sub =
+          Array.fold_left (fun sub item' ->
+            Item.Map.add item' ts sub
+          ) (submap symbol) items'
+        in
+        trans := SymbolMap.add symbol sub !trans
+    end;
+    !rev_reds, !trans
 
 end (* Closure *)
 
@@ -349,8 +493,15 @@ type t =
    where g is the number of items in the source LR(0) state. Items are
    numbered in the order of presentation by [Item.Set.fold]. *)
 
-type symbolic_transition_target =
-    node * SymbolicLookahead.t array
+(* The field [target] is mutable because, while the automaton is under
+   construction, a transition can be created before its target state has
+   received a number. This field is never modified once the construction of
+   the automaton is over. *)
+
+type symbolic_transition_target = {
+  mutable target: node;
+  lookahead: SymbolicLookahead.t array;
+}
 
 (* The automaton is represented by (growing) arrays of states (sets of items),
    symbolic transition information, and symbolic reduction information,
@@ -369,54 +520,138 @@ let _transitions : symbolic_transition_target SymbolMap.t InfiniteArray.t =
 let _reverse_reductions : SymbolicLookahead.t ProductionMap.t InfiniteArray.t =
   InfiniteArray.make ProductionMap.empty
 
-let map : (Item.Set.t, node) Hashtbl.t =
-  Hashtbl.create 50021
+(* During the construction, a state is represented as a kernel, that is, an
+   array of its items, sorted by increasing order. (This is also the order in
+   which [Item.Set.fold] presents the elements of a set of items.) Compared
+   with a set of items, a kernel occupies less space and is faster to hash
+   and to compare. This matters because one kernel is constructed, and one
+   lookup in the hash table is performed, for every transition of the
+   automaton. *)
+
+type kernel =
+  Item.t array
+
+module KernelTable =
+  Hashtbl.Make(struct
+
+    type t = kernel
+
+    let equal (kernel1 : kernel) (kernel2 : kernel) =
+      let n = Array.length kernel1 in
+      n = Array.length kernel2 &&
+      let rec loop i =
+        i = n || Item.equal kernel1.(i) kernel2.(i) && loop (i + 1)
+      in
+      loop 0
+
+    (* Every item participates in the hash code. The multiplier is odd and
+       is less than [2^30], so it is a valid literal even where integers have
+       31 bits. This hash table is never iterated upon, so the hash function
+       can influence only the speed of the construction, not its outcome. *)
+
+    let hash (kernel : kernel) =
+      let h = ref (Array.length kernel) in
+      for i = 0 to Array.length kernel - 1 do
+        h := (!h lxor Item.marshal kernel.(i)) * 0x2545F491
+      done;
+      let h = !h in
+      (h lxor (h lsr 16)) land max_int
+
+  end)
+
+let map : node KernelTable.t =
+  KernelTable.create 50021
 
 let incoming : Symbol.t option InfiniteArray.t =
   InfiniteArray.make None
 
+(* [split symbolic_state] converts a nonempty map of items to symbolic
+   lookahead sets into a pair of a kernel and an array of symbolic lookahead
+   sets. The two arrays have the same length; the lookahead set of the item
+   found at index [i] in the first array is found at index [i] in the second
+   array. *)
+
+let split (symbolic_state : SymbolicLookahead.t Item.Map.t)
+: kernel * SymbolicLookahead.t array =
+  let n = Item.Map.cardinal symbolic_state in
+  let item, _ = Item.Map.choose symbolic_state in
+  let kernel = Array.make n item
+  and lookahead = Array.make n SymbolicLookahead.empty in
+  let (_ : int) = Item.Map.fold (fun item s i ->
+    kernel.(i) <- item;
+    lookahead.(i) <- s;
+    i+1
+  ) symbolic_state 0 in
+  kernel, lookahead
+
 (* The automaton is built depth-first. *)
 
-let rec explore (symbol : Symbol.t option) (state : Item.Set.t) : node =
+let rec explore (symbol : Symbol.t option) (kernel : kernel) : node =
 
   (* Find out whether this state was already explored. *)
 
   try
-    Hashtbl.find map state
+    KernelTable.find map kernel
   with Not_found ->
 
     (* If not, create a new node. *)
 
     let k = !n in
     n := k + 1;
+    let state =
+      Array.fold_left (fun state item -> Item.Set.add item state)
+        Item.Set.empty kernel
+    in
     InfiniteArray.set states k state;
-    Hashtbl.add map state k;
+    KernelTable.add map kernel k;
 
     (* Record its incoming symbol. *)
 
     InfiniteArray.set incoming k symbol;
 
-    (* Compute the symbolic closure, symbolic reductions, and transitions
-       directly without building intermediate [Item.Map.t] trees. *)
+    (* Compute the symbolic closure, symbolic reductions, and transitions. *)
 
     let rev_reds, trans =
-      SymbolicClosure.closure_explore state SymbolicLookahead.variable
+      SymbolicClosure.closure_explore kernel SymbolicLookahead.variable
     in
 
     InfiniteArray.set _reverse_reductions k rev_reds;
 
-    (* Explore the transitions to further LR(0) states. *)
+    (* For each transition, extract the kernel of the target state and the
+       symbolic lookahead sets of its items, and create the transition. This
+       is done for all transitions before any target state is explored, so
+       that the map [trans], which is bulky, can be reclaimed at once, as
+       opposed to being kept alive throughout the exploration of the states
+       that lie beyond this one. Because the exploration is depth-first, the
+       opposite choice would keep a map alive for every state along the
+       current path, and would force the garbage collector to repeatedly
+       traverse them. *)
 
-    InfiniteArray.set _transitions k (SymbolMap.mapi (fun symbol symbolic_state ->
-      let (k : node) = explore (Some symbol) (Item.Map.domain symbolic_state) in
-      let lookahead : SymbolicLookahead.t array =
-        Array.make (Item.Map.cardinal symbolic_state) SymbolicLookahead.empty in
-      let (_ : int) = Item.Map.fold (fun _ s i ->
-        lookahead.(i) <- s;
-        i+1
-      ) symbolic_state 0 in
-      ((k, lookahead) : symbolic_transition_target)
-    ) trans);
+    (* If the target state exists already, then its number is recorded at
+       once, and its kernel is dropped. Otherwise, the transition is created
+       with a dummy target and is added to a list of pending transitions. *)
+
+    let pending = ref [] in
+    InfiniteArray.set _transitions k (
+      trans |> SymbolMap.mapi @@ fun symbol symbolic_state ->
+      let kernel, lookahead = split symbolic_state in
+      match KernelTable.find map kernel with
+      | target ->
+          { target; lookahead }
+      | exception Not_found ->
+          let transition = { target = -1; lookahead } in
+          pending := (symbol, kernel, transition) :: !pending;
+          transition
+    );
+
+    (* Explore the pending transitions, by increasing order of symbols. This
+       creates the missing target states in the same order as if all of the
+       transitions were explored by increasing order of symbols, since
+       exploring a transition whose target state exists has no effect. *)
+
+    List.rev !pending |> List.iter begin fun (symbol, kernel, transition) ->
+      transition.target <- explore (Some symbol) kernel
+    end;
 
     k
 
@@ -424,8 +659,8 @@ let rec explore (symbol : Symbol.t option) (state : Item.Set.t) : node =
    [prod]. It contains a single item, consisting of the start production, at
    position 0. *)
 
-let start prod : Item.Set.t =
-   Item.Set.singleton (Item.import (prod, 0))
+let start prod : kernel =
+   [| Item.import (prod, 0) |]
 
 (* The construction of the LR(0) automaton is started here. The entry nodes
    are recorded in the array [entry]. *)
@@ -436,7 +671,7 @@ let entry : node ProductionMap.t =
   )
 
 let () =
-  Hashtbl.clear map
+  KernelTable.reset map
 
 let n =
   !n
@@ -471,12 +706,12 @@ let get_start node =
 
 let outgoing_edges node =
   InfiniteArray.get _transitions node
-  |> SymbolMap.map @@ fun (target, _) ->
+  |> SymbolMap.map @@ fun { target; _ } ->
      target
 
 let foreach_outgoing_edge node yield =
   InfiniteArray.get _transitions node
-  |> SymbolMap.iter @@ fun symbol (target, _) ->
+  |> SymbolMap.iter @@ fun symbol { target; _ } ->
      yield symbol target
 
 let outgoing_symbols node f =
@@ -621,24 +856,24 @@ let interpret (s : t) (sls : SymbolicLookahead.t) : TerminalSet.t =
 let transitions (s : t) : t SymbolMap.t =
   let (k, _) = s in
   InfiniteArray.get _transitions k
-  |> SymbolMap.map @@ fun ((k, sr) : symbolic_transition_target) ->
+  |> SymbolMap.map @@ fun { target = k; lookahead = sr } ->
      (k, Array.map (interpret s) sr)
 
 let foreach_successor (s : t) (yield : t -> unit) : unit =
   let (k, _) = s in
   InfiniteArray.get _transitions k
-  |> SymbolMap.iter @@ fun _symbol ((k', sr) : symbolic_transition_target) ->
+  |> SymbolMap.iter @@ fun _symbol { target = k'; lookahead = sr } ->
      yield (k', Array.map (interpret s) sr)
 
 let map_transitions (s : t) (f : t -> 'a) : 'a SymbolMap.t =
   let (k, _) = s in
   InfiniteArray.get _transitions k
-  |> SymbolMap.map @@ fun ((k', sr) : symbolic_transition_target) ->
+  |> SymbolMap.map @@ fun { target = k'; lookahead = sr } ->
      f (k', Array.map (interpret s) sr)
 
 let transition symbol (s : t) : t =
   let (k, _) = s in
-  let ((k, sr) : symbolic_transition_target) =
+  let { target = k; lookahead = sr } =
     try
       SymbolMap.find symbol (InfiniteArray.get _transitions k)
     with Not_found ->
@@ -725,7 +960,7 @@ let subset s1 s2 =
      A and B are compatible, then C is compatible with (A U B) if and only
      if C is compatible with both A and B. *)
 
-let compatible (k1, tsr1) (k2, tsr2) =
+let compatible ((k1, tsr1) : t) ((k2, tsr2) : t) =
   let open TerminalSet in
   assert (k1 = k2);
   let n = Array.length tsr1 in
@@ -787,7 +1022,7 @@ let compatible (k1, tsr1) (k2, tsr2) =
    Thanks to SÃ©bastien Hinderer for reporting the bug caused by the
    absence of this extra criterion. *)
 
-let eos_compatible (k1, tsr1) (k2, tsr2) =
+let eos_compatible ((k1, tsr1) : t) ((k2, tsr2) : t) =
   let open TerminalSet in
   assert (k1 = k2);
   let n = Array.length tsr1 in
@@ -837,9 +1072,20 @@ let eos_compatible (k1, tsr1) (k2, tsr2) =
    Thanks to Didier RÃ©my for reporting a bug caused by the absence
    of this extra criterion. *)
 
-let error_compatible (k1, tsr1) (k2, tsr2) =
+(* If the [error] token does not appear in the grammar, then it does not
+   appear in any FIRST set, therefore does not appear in any lookahead set,
+   since a lookahead set is either the singleton [#] or obtained by taking
+   unions and intersections of FIRST sets and lookahead sets. In that case,
+   two states are always error-compatible, and inspecting their lookahead
+   sets is unnecessary. *)
+
+let uses_error =
+  grammar_uses_error_token()
+
+let error_compatible ((k1, tsr1) : t) ((k2, tsr2) : t) =
   let open TerminalSet in
   assert (k1 = k2);
+  not uses_error ||
   let n = Array.length tsr1 in
   let rec loop i =
     i = n ||
@@ -859,7 +1105,7 @@ let error_compatible (k1, tsr1) (k2, tsr2) =
   in
   loop 0
 
-let union s1 s2 =
+let union (s1 : t) (s2 : t) : t =
   let (k1, tsr1) = s1
   and (k2, tsr2) = s2 in
   assert (k1 = k2);

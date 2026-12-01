@@ -18,6 +18,29 @@ open MrkAPI
 (**This exception is raised by [Run] if a path to the goal node is not found. *)
 exception Oops
 
+(**The functor [Make] is applied to a possibly non-canonical LR(1) automaton,
+   where some transitions and reductions may have been removed due to conflict
+   resolution. It performs a precomputation whose cost is linear in the size
+   of this automaton and returns a functor [Run], which can then be applied
+   once for each conflict that one wishes to explain. [Make(A).Run(X)] has
+   the same specification as [Run(A)(X)] below; when several conflicts must
+   be explained in the same automaton, it is cheaper, because the
+   precomputation is shared. *)
+module Make (A : LR1_AUTOMATON) : sig
+open A.Lr0.G
+
+  module Run (X : sig
+    val goal: A.node
+    val conflicts: TerminalSet.t
+  end) : sig
+    val source: Item.t
+    val path: Symbol.t array
+    val goal: A.Lr0.CLR1.t
+    val t: Terminal.t
+  end
+
+end
+
 (**The functor [Run] is applied to a possibly non-canonical LR(1) automaton,
    where some transitions and reductions may have been removed due to conflict
    resolution. It searches for a path in the canonical LR(1) automaton that

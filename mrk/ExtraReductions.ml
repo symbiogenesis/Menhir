@@ -158,7 +158,17 @@ let add_extra_reductions node =
 (* Just like a default reduction, an extra reduction should be forbidden
    (it seems) if [forbid_default_reduction] is set. *)
 
+(* If the grammar has no [%on_error_reduce] declaration, then no production
+   is eligible, so [add_extra_reductions] has no effect at any node. In that
+   case, the nodes are not inspected at all. *)
+
+let has_declarations =
+  MRef.with_state false @@ fun yes ->
+  OnErrorReduce.iter @@ fun _nt ->
+  yes := true
+
 let () =
+  if has_declarations then
   iter @@ fun node ->
   if not (A.forbid_default_reduction node) then
     add_extra_reductions node

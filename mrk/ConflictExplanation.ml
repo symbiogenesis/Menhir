@@ -23,19 +23,305 @@ include Fix.Numbering.Operations(A)
 
 (* -------------------------------------------------------------------------- *)
 
-(* [materialize table x] turns an implicit list, stored using pointers through
-   the hash table [table], into an explicit list. The head [x] of the implicit
-   list is not included in the explicit list. *)
+(* Symbolic execution of the nondeterministic LR(0) and LR(1) automata. *)
 
-let materialize (table : ('a, 'a option) Hashtbl.t) (x : 'a) : 'a list =
-  let rec loop x =
-    match Hashtbl.find table x with
-    | None ->
-        []
-    | Some x ->
-        x :: loop x
-  in
-  loop x
+(* Explaining a shift action requires executing the nondeterministic LR(0)
+   automaton. Explaining a reduce action requires executing the
+   nondeterministic LR(1) automaton, where lookahead sets are abstracted by
+   Boolean values. The module [Search] serves both purposes. *)
+
+(* A configuration is a triple of an LR(0) item, a Boolean flag, and an
+   offset into the input string, which indicates how much has been read so
+   far. When the LR(1) automaton is executed, the flag indicates whether the
+   terminal symbol of interest [z] appears or does not appear in the
+   lookahead set: thus, an LR(1) item is represented as a pair of an LR(0)
+   item and a flag. When the LR(0) automaton is executed, the flag is
+   irrelevant: it is always [false]. *)
+
+(* Symbolic execution begins with a start item [start] and a string of input
+   symbols [input], which is to be fully consumed. The objective is to find
+   a path through the automaton that leads from the start configuration to a
+   certain goal configuration. The automaton is explored via breadth-first
+   search. For each configuration that has been discovered, we record its
+   ancestor, that is, the configuration out of which it was first reached.
+   This yields a spanning tree of shortest paths. *)
+
+(* A conflict explanation can involve several searches, each of which can
+   discover a large number of configurations, and there can be thousands of
+   conflicts to explain. For this reason, a search does not allocate memory
+   for each configuration. Instead, a configuration is identified with its
+   index in the order of discovery, and its components are stored at this
+   index in a few flat arrays, which are reused by successive searches.
+   Because a breadth-first search processes configurations in the order of
+   their discovery, these arrays also play the role of the queue of the
+   configurations that await processing. *)
+
+(* A flag and an offset are packed in a single integer [key], which is
+   [2 * offset + 1] if the flag is set and [2 * offset] otherwise. *)
+
+module Search : sig
+
+  (**A search. This is a mutable data structure. *)
+  type t
+
+  (**[create()] creates a new search, which can then be used repeatedly. *)
+  val create: unit -> t
+
+  (**[reset s z start input] abandons the search in progress, if there is
+     one, and prepares a new search. If [z] is [None], then the LR(0)
+     automaton is executed. If [z] is [Some z], then the LR(1) automaton is
+     executed, where lookahead sets are restricted to the terminal symbol
+     [z]. In either case, the start configuration is formed by the item
+     [start], at offset 0, with the initial lookahead set [#]. *)
+  val reset: t -> Terminal.t option -> Item.t -> Symbol.t array -> unit
+
+  (**[reach s stop flag] continues the search [s] until the configuration
+     formed by the item [stop], the flag [flag], and the offset [n] is
+     discovered, where [n] is the length of the input. It then returns the
+     list of the proper ancestors of this configuration, beginning with its
+     parent and ending with the start configuration. Each of them is
+     presented as a pair of an item and an offset. The search remains valid
+     and can be continued by further calls to [reach]. The path that is
+     returned for a goal configuration does not depend on the calls to
+     [reach] that have taken place earlier in the same search. If the goal
+     configuration is unreachable, an assertion fails. *)
+  val reach: t -> Item.t -> bool -> (Item.t * int) list
+
+end = struct
+
+  type t = {
+
+    mutable z: Terminal.t option;
+      (**The terminal symbol of interest, if the LR(1) automaton is executed. *)
+
+    mutable input: Symbol.t array;
+      (**The input. *)
+
+    mutable items: Item.t array;
+    mutable keys: int array;
+    mutable ancestors: int array;
+      (**The configuration [i], where [0 <= i < size], is described by its
+         item [items.(i)], its key [keys.(i)], and its ancestor
+         [ancestors.(i)], which is the index of a configuration, or -1 for
+         the start configuration. These three arrays have the same length. *)
+
+    mutable size: int;
+      (**The number of configurations discovered so far. *)
+
+    mutable head: int;
+      (**The number of configurations processed so far. The configurations
+         whose index lies in the semi-open interval [\[head, size)] form the
+         queue. *)
+
+    mutable stamps: int array;
+    mutable slots: int array;
+      (**A hash table, with open addressing and linear probing, maps a pair
+         of an item and a key to the index of the corresponding
+         configuration. The slot [j] is occupied if and only if [stamps.(j)]
+         is [generation]; then, [slots.(j)] is the index of a configuration.
+         These two arrays have the same length, which is a power of two and
+         is at least twice [size], so there is always an empty slot. *)
+
+    mutable generation: int;
+      (**The number of the current search. Incrementing it empties the hash
+         table in constant time. It is always positive, whereas the array
+         [stamps] is initialized with zeros. *)
+
+  }
+
+  (* [initial_items nt] is the array of the items [nt -> . rhs], where [rhs]
+     ranges over the right-hand sides of the productions of the nonterminal
+     symbol [nt], in the order of [Production.iternt]. *)
+
+  let initial_items : Nonterminal.t -> Item.t array =
+    Nonterminal.tabulate @@ fun nt ->
+    let items = ref [] in
+    Production.iternt nt (fun prod ->
+      items := Item.import (prod, 0) :: !items
+    );
+    Array.of_list (List.rev !items)
+
+  let create () = {
+    z = None;
+    input = [||];
+    items = [||];
+    keys = [||];
+    ancestors = [||];
+    size = 0;
+    head = 0;
+    stamps = Array.make 1024 0;
+    slots = Array.make 1024 0;
+    generation = 1;
+  }
+
+  (* The constants used in [hash] are less than [2^30], so they are valid
+     literals even where integers have 31 bits. A poor distribution of the
+     hash codes could affect only the speed of a search, never its result. *)
+
+  let[@inline] hash item key mask =
+    let h = Item.marshal item * 0x2545F491 + key * 0x1B873593 in
+    (h lxor (h lsr 15)) land mask
+
+  (* [lookup s item key j] searches the hash table for the configuration
+     [(item, key)], beginning at slot [j]. If this configuration has been
+     discovered already, then its index is returned. Otherwise, [-1 - j'] is
+     returned, where [j'] is the empty slot where this configuration should
+     be inserted. *)
+
+  let rec lookup s item key j =
+    if s.stamps.(j) <> s.generation then
+      -1 - j
+    else
+      let i = s.slots.(j) in
+      if s.keys.(i) = key && Item.equal s.items.(i) item then
+        i
+      else
+        lookup s item key ((j + 1) land (Array.length s.slots - 1))
+
+  let[@inline] find s item key =
+    lookup s item key (hash item key (Array.length s.slots - 1))
+
+  (* [grow_configurations s item] makes room for more configurations.
+     [item] is an arbitrary item, which is used to fill the new array. *)
+
+  let grow_configurations s item =
+    let n = Array.length s.keys in
+    let n' = max 1024 (2 * n) in
+    let items = Array.make n' item
+    and keys = Array.make n' 0
+    and ancestors = Array.make n' 0 in
+    Array.blit s.items 0 items 0 n;
+    Array.blit s.keys 0 keys 0 n;
+    Array.blit s.ancestors 0 ancestors 0 n;
+    s.items <- items;
+    s.keys <- keys;
+    s.ancestors <- ancestors
+
+  (* [grow_table s] doubles the size of the hash table. *)
+
+  let grow_table s =
+    let capacity = 2 * Array.length s.slots in
+    s.stamps <- Array.make capacity 0;
+    s.slots <- Array.make capacity 0;
+    for i = 0 to s.size - 1 do
+      let j = -1 - find s s.items.(i) s.keys.(i) in
+      assert (j >= 0);
+      s.stamps.(j) <- s.generation;
+      s.slots.(j) <- i
+    done
+
+  (* [enqueue s ancestor item key] tests whether the configuration
+     [(item, key)] has been discovered already. If so, it does nothing.
+     Otherwise, it records that this configuration has been discovered and
+     that its ancestor is [ancestor], and enqueues it. *)
+
+  let enqueue s ancestor item key =
+    let j = find s item key in
+    if j < 0 then begin
+      let j = -1 - j in
+      let i = s.size in
+      if i = Array.length s.keys then grow_configurations s item;
+      s.items.(i) <- item;
+      s.keys.(i) <- key;
+      s.ancestors.(i) <- ancestor;
+      s.size <- i + 1;
+      s.stamps.(j) <- s.generation;
+      s.slots.(j) <- i;
+      if 2 * s.size > Array.length s.slots then grow_table s
+    end
+
+  let reset s z start input =
+    assert (Item.is_start start);
+    s.z <- z;
+    s.input <- input;
+    s.size <- 0;
+    s.head <- 0;
+    s.generation <- s.generation + 1;
+    (* The initial lookahead set is the singleton [#]. Therefore, if the
+       terminal symbol of interest is [#], then it appears in the initial
+       lookahead set; otherwise it doesn't. *)
+    let flag =
+      match z with
+      | Some z when Terminal.equal z Terminal.sharp -> 1
+      | Some _ | None -> 0
+    in
+    enqueue s (-1) start flag
+
+  (* [process s i] explores the transitions out of the configuration [i]. *)
+
+  let process s i =
+    let item = s.items.(i)
+    and key = s.keys.(i) in
+    let prod, pos = Item.export item in
+    let rhs = Production.rhs prod in
+    if pos < Array.length rhs then begin
+      let symbol = rhs.(pos) in
+      let offset = key lsr 1 in
+
+      (* A shift transition is followed only if its symbol
+         matches the symbol found in the input string. *)
+      if offset < Array.length s.input
+      && Symbol.equal symbol s.input.(offset) then
+        enqueue s i (Item.import (prod, pos+1)) (key + 2);
+
+      (* Epsilon transitions. *)
+      match symbol with
+      | Symbol.T _  -> ()
+      | Symbol.N nt ->
+          let flag =
+            match s.z with
+            | None ->
+                0
+            | Some z ->
+                let nullable, first = Analysis.nullable_first prod (pos + 1) in
+                if TerminalSet.mem z first then 1
+                else if nullable then key land 1
+                else 0
+          in
+          let key = 2 * offset + flag in
+          let items = initial_items nt in
+          (* The configurations formed by [key] and by each of the initial
+             items of [nt] are always discovered together, by the following
+             loop. Indeed, an initial item cannot be reached via a shift
+             transition, and [nt] cannot be an internal start symbol, so
+             none of these configurations is the start configuration. Thus,
+             if the first of them has been discovered already, then all of
+             them have, and the loop would have no effect: we skip it. *)
+          let n = Array.length items in
+          if n > 0 && find s items.(0) key < 0 then
+            for k = 0 to n - 1 do
+              enqueue s i items.(k) key
+            done
+
+    end
+
+  let rec ancestors s i =
+    let i = s.ancestors.(i) in
+    if i < 0 then
+      []
+    else
+      (s.items.(i), s.keys.(i) lsr 1) :: ancestors s i
+
+  let rec reach s stop key =
+    let i = find s stop key in
+    if i >= 0 then
+      (* We have found a (shortest) path from the start configuration to
+         the goal configuration. *)
+      ancestors s i
+    else begin
+      (* If the queue is empty, then the goal configuration is unreachable. *)
+      assert (s.head < s.size);
+      let i = s.head in
+      s.head <- i + 1;
+      process s i;
+      reach s stop key
+    end
+
+  let reach s stop flag =
+    let n = Array.length s.input in
+    reach s stop (2 * n + if flag then 1 else 0)
+
+end (* Search *)
 
 (* -------------------------------------------------------------------------- *)
 
@@ -54,21 +340,11 @@ let materialize (table : ('a, 'a option) Hashtbl.t) (x : 'a) : 'a list =
    identical except in their last line (where the desired shift item
    actually appears). *)
 
-(* Symbolic execution of the nondeterministic LR(0) automaton. *)
-
-(* A configuration is a pair of an LR(0) item and an offset into the input
-   string, which indicates how much has been read so far. *)
-
-type config0 =
-    Item.t * int
-
-type ancestor0 =
-  config0 option
-
 (* [follow] builds a derivation out of a (nonempty, reversed) sequence of
-   configurations. The derivation is constructed from bottom to top, that
-   is, beginning at the last configuration and moving back towards to the
-   start configuration. *)
+   configurations of the nondeterministic LR(0) automaton. Each configuration
+   is a pair of an LR(0) item and an offset into the input string. The
+   derivation is constructed from bottom to top, that is, beginning at the
+   last configuration and moving back towards to the start configuration. *)
 
 let rec follow derivation offset' configs =
   match configs with
@@ -94,93 +370,21 @@ let rec follow derivation offset' configs =
    symbols [input], which is to be fully consumed, and a goal item [stop].
    The objective is to find a path through the automaton that leads from the
    start configuration [(start, 0)] to the goal configuration [(stop, n)],
-   where [n] is the length of the input string. The automaton is explored
-   via breadth-first search. A hash table records which configurations have
-   been visited. This table also allows to build a spanning tree of shortest
-   paths. *)
+   where [n] is the length of the input string. *)
 
-exception Done
-
-module ExplainShiftItem (X : sig
-  val start : Item.t
-  val input : Symbol.t array
-  val stop : Item.t
-end) = struct
-open X
-
-  let n =
-    Array.length input
-
-  let table : (config0, ancestor0) Hashtbl.t =
-    Hashtbl.create 1023
-
-  let queue : config0 Queue.t =
-    Queue.create()
-
-  let enqueue ancestor config =
-    if not (Hashtbl.mem table config) then begin
-      Hashtbl.add table config ancestor;
-      Queue.add config queue
-    end
-
-  let process config =
-    let item, offset = config in
-
-    (* If this item is the goal item and if we have read all
-       of the input symbols, stop. *)
-    if Item.equal item stop && offset = n then
-      raise Done;
-
-    (* Otherwise, explore the transitions out of this item. *)
-    let prod, pos = Item.export item in
-    let rhs = Production.rhs prod in
-    let length = Array.length rhs in
-
-    (* A shift transition is followed only if its symbol
-       matches the symbol found in the input string. *)
-    if pos < length
-    && offset < n
-    && Symbol.equal rhs.(pos) input.(offset) then begin
-      let config' = (Item.import (prod, pos+1), offset+1) in
-      enqueue (Some config) config'
-    end;
-
-    (* Epsilon transitions. *)
-    if pos < length then
-      match rhs.(pos) with
-      | Symbol.T _  -> ()
-      | Symbol.N nt ->
-          Production.iternt nt @@ fun prod ->
-          let config' = (Item.import (prod, 0), offset) in
-          enqueue (Some config) config'
-
-  let conclude () : Derivation.t =
-    let configs = materialize table (stop, n) in
-    let prod, pos = Item.export stop in
-    let rhs = Production.rhs prod in
-    let derivation = Derivation.tail pos rhs in
-    let derivation = follow derivation n configs in
-    derivation
-
-  let derivation =
-    enqueue None (start, 0);
-    try
-      MQueue.repeat queue process;
-      assert false
-    with Done ->
-      (* We have found a (shortest) path from the start configuration to
-         the goal configuration. Turn it into an explicit derivation. *)
-      conclude()
-
-end (* ExplainShiftItem *)
+let shift_search =
+  Search.create()
 
 let explain_shift_item start input stop : Derivation.t =
-  let module E = ExplainShiftItem(struct
-    let start = start
-    let input = input
-    let stop = stop
-  end) in
-  E.derivation
+  Search.reset shift_search None start input;
+  let configs = Search.reach shift_search stop false in
+  (* Turn this path into an explicit derivation. *)
+  let n = Array.length input in
+  let prod, pos = Item.export stop in
+  let rhs = Production.rhs prod in
+  let derivation = Derivation.tail pos rhs in
+  let derivation = follow derivation n configs in
+  derivation
 
 (* -------------------------------------------------------------------------- *)
 
@@ -196,23 +400,6 @@ let explain_shift_item start input stop : Derivation.t =
    symbols read along this path form the (previously fixed) symbol string
    that leads to the conflict state in the LR(1) automaton. There may be
    several such paths: a shortest one is chosen. *)
-
-(* Symbolic execution of the nondeterministic LR(1) automaton. *)
-
-(* A configuration is a pair of an LR(1) item and an offset into the input
-   string, which indicates how much has been read so far. An LR(1) item is
-   itself represented as the combination of an LR(0) item and a Boolean
-   flag, which indicates whether the terminal symbol of interest appears or
-   does not appear in the lookahead set. *)
-
-type config1 =
-  Item.t * bool * int
-
-type ancestor1 =
-  config1 option
-
-let config1toconfig0 (item, _, offset) =
-  (item, offset)
 
 (* Textual helpers. *)
 
@@ -242,7 +429,7 @@ let rec follow1 z derivation offset' configs =
          the derivation, though, and there is no support for that at
          the moment, so let's skip it. *)
       derivation
-  | (item, _, offset) :: configs ->
+  | (item, offset) :: configs ->
       let prod, pos = Item.export item in
       let rhs = Production.rhs prod in
       if offset = offset' then
@@ -257,7 +444,7 @@ let rec follow1 z derivation offset' configs =
           let derivation = Derivation.build pos rhs derivation (Some comment) in
           (* Print the rest of the derivation without paying attention to the
              lookahead symbols. *)
-          follow derivation offset (List.map config1toconfig0 configs)
+          follow derivation offset configs
         else
           (* The lookahead symbol is not produced; it is inherited. *)
           let comment =
@@ -274,97 +461,37 @@ let rec follow1 z derivation offset' configs =
         let derivation = Derivation.prepend rhs.(pos) derivation in
         follow1 z derivation offset configs
 
-(* Symbolic execution is performed in the same manner as above. *)
+(* Symbolic execution is performed in the same manner as above. The goal
+   configuration is formed by the goal item [stop], with the terminal symbol
+   of interest [z] in its lookahead set, at offset [n]. *)
 
-(* [z] is the terminal symbol of interest. *)
+(* The search for a path towards a goal configuration depends on the goal
+   only insofar as it stops when the goal is discovered. In particular, the
+   ancestor of each configuration, which is the configuration out of which it
+   is first reached, in breadth-first order, depends only on [z], [start] and
+   [input]. Therefore, when several reduce items must be explained in the same
+   state, on the same terminal symbol [z], a single search is shared between
+   them: for each goal in turn, it is continued until this goal is discovered.
+   The paths that are found in this way are identical to those that would be
+   found by performing a fresh search for each goal. *)
 
-module ExplainReduceItem (X : sig
-  val z : Terminal.t
-  val start : Item.t
-  val input : Symbol.t array
-  val stop : Item.t
-end) = struct
-open X
+let reduce_search =
+  Search.create()
 
-  let n =
-    Array.length input
+(* [begin_explaining_reduce_items z start input] prepares a search. It can
+   be followed with any number of calls to [explain_reduce_item z input stop],
+   with the same terminal symbol [z] and the same input. *)
 
-  let table : (config1, ancestor1) Hashtbl.t =
-    Hashtbl.create 1023
+let begin_explaining_reduce_items z start input =
+  Search.reset reduce_search (Some z) start input
 
-  let queue : config1 Queue.t =
-    Queue.create()
-
-  let enqueue ancestor config =
-    if not (Hashtbl.mem table config) then begin
-      Hashtbl.add table config ancestor;
-      Queue.add config queue
-    end
-
-  let process config =
-    let (item, lookahead, offset) = config in
-
-    (* If this item is the goal item and if we have read all
-       of the input symbols, stop. *)
-    if Item.equal item stop && lookahead && offset = n then
-      raise Done;
-
-    (* Otherwise, explore the transitions out of this item. *)
-    let prod, pos = Item.export item in
-    let rhs = Production.rhs prod in
-    let length = Array.length rhs in
-
-    (* A shift transition is followed only if its symbol
-       matches the symbol found in the input string. *)
-    if pos < length
-    && offset < n
-    && Symbol.equal rhs.(pos) input.(offset) then begin
-      let config' = (Item.import (prod, pos+1), lookahead, offset+1) in
-      enqueue (Some config) config'
-    end;
-
-    (* Epsilon transitions. *)
-    if pos < length then
-      match rhs.(pos) with
-      | Symbol.T _  -> ()
-      | Symbol.N nt ->
-          let nullable, first = Analysis.nullable_first prod (pos + 1) in
-          let first : bool = TerminalSet.mem z first in
-          let lookahead' = if nullable then first || lookahead else first in
-          Production.iternt nt @@ fun prod ->
-          let config' = (Item.import (prod, 0), lookahead', offset) in
-          enqueue (Some config) config'
-
-  let conclude () : Derivation.t =
-    let configs = materialize table (stop, true, n) in
-    let derivation = Derivation.empty in
-    let derivation = follow1 z derivation n configs in
-    derivation
-
-  let derivation =
-    (* The initial lookahead set is the singleton [#]. Therefore, If the
-       terminal symbol of interest is [#], then it appears in the initial
-       lookahead set; otherwise it doesn't. *)
-    let lookahead = Terminal.equal z Terminal.sharp in
-    enqueue None (start, lookahead, 0);
-    try
-      MQueue.repeat queue process;
-      assert false
-    with Done ->
-      (* We have found a (shortest) path from the start configuration to
-         the goal configuration. Turn it into an explicit derivation. *)
-      conclude()
-
-end (* ExplainReduceItem *)
-
-let explain_reduce_item z start input stop =
-  let module E = ExplainReduceItem(struct
-    let z = z
-    let start = start
-    let input = input
-    let stop = stop
-  end) in
-  E.derivation
+let explain_reduce_item z input stop : Derivation.t =
+  let configs = Search.reach reduce_search stop true in
+  (* Turn this path into an explicit derivation. *)
+  let n = Array.length input in
+  let derivation = Derivation.empty in
+  let derivation = follow1 z derivation n configs in
+  derivation
 
 (* -------------------------------------------------------------------------- *)
 
@@ -425,6 +552,7 @@ let count z (state : Lr0.CLR1.t) : int * int =
 
 let derivations z start input (state : Lr0.CLR1.t) : Derivation.t Item.Map.t =
   let still_looking_for_shift_item = ref true in
+  begin_explaining_reduce_items z start input;
   Item.Map.fold (fun item ts derivations ->
     match Item.classify item with
     | Item.Shift (Symbol.T t, _)
@@ -434,7 +562,7 @@ let derivations z start input (state : Lr0.CLR1.t) : Derivation.t Item.Map.t =
         Item.Map.add item derivation derivations
     | Item.Reduce _
       when TerminalSet.mem z ts ->
-        let derivation = explain_reduce_item z start input item in
+        let derivation = explain_reduce_item z input item in
         Item.Map.add item derivation derivations
     | _ ->
         derivations
@@ -479,10 +607,13 @@ let if_plural ts text =
    symbol in the set [ts]. Nevertheless, to avoid drowning the user with
    information, we prefer to focus on a single arbitrary symbol in [ts]. *)
 
+module Partial =
+  LR1Partial.Make(A)
+
 let try_explain out node ts =
 
   (* Construct a partial canonical automaton. *)
-  let module P = LR1Partial.Run(A)(struct
+  let module P = Partial.Run(struct
     let goal = node
     let conflicts = ts
   end) in
