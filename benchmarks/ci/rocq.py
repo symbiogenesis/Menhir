@@ -1,6 +1,7 @@
 """Compare the safety validator on CompCert's C grammar."""
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import re
 import shutil
 import statistics
@@ -19,9 +20,12 @@ def prepare(checkout: Path, fixtures: Path, output: Path) -> list[str]:
     menhir = checkout / "_build/install/default/bin/menhir"
     library = checkout / "coq-menhirlib/src"
     rocq = ["rocq", "c", "-q", "-R", str(library), "MenhirLib"]
-    subprocess.run([menhir, "--rocq", "--strict", "Parser.vy"], cwd=output, check=True)
-    for filename in ("Cabs.v", "Parser.v"):
-        subprocess.run([*rocq, filename], cwd=output, check=True)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        gen_future = pool.submit(subprocess.run, [menhir, "--rocq", "--strict", "Parser.vy"], cwd=output, check=True)
+        cabs_future = pool.submit(subprocess.run, [*rocq, "Cabs.v"], cwd=output, check=True)
+        gen_future.result()
+        cabs_future.result()
+    subprocess.run([*rocq, "Parser.v"], cwd=output, check=True)
 
     (output / "Safety.v").write_text(
         "Require Parser.\n"
@@ -51,10 +55,12 @@ def main() -> None:
 
     with tempfile.TemporaryDirectory(prefix="menhir-rocq-") as temporary:
         paths = {name: Path(temporary) / name for name in ("baseline", "candidate")}
-        commands = {
-            name: prepare(getattr(args, name), args.compcert_cparser, output)
-            for name, output in paths.items()
-        }
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = {
+                name: pool.submit(prepare, getattr(args, name), args.compcert_cparser, output)
+                for name, output in paths.items()
+            }
+            commands = {name: future.result() for name, future in futures.items()}
         samples = {name: [] for name in paths}
         for run in range(args.runs):
             variants = tuple(paths) if run % 2 == 0 else reversed(tuple(paths))

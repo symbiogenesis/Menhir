@@ -2,6 +2,7 @@
 """Compare native runtimes of table parsers using two release builds of Menhir."""
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import shutil
 from statistics import median
@@ -68,10 +69,13 @@ def main() -> None:
         parser.error("--runs must be positive")
 
     with TemporaryDirectory(prefix="menhir-table-runtime-") as directory:
-        executables = {
-            "baseline": build(args.baseline_checkout.resolve(), Path(directory) / "baseline"),
-            "candidate": build(args.candidate_checkout.resolve(), Path(directory) / "candidate"),
-        }
+        root = Path(directory)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = {
+                "baseline": pool.submit(build, args.baseline_checkout.resolve(), root / "baseline"),
+                "candidate": pool.submit(build, args.candidate_checkout.resolve(), root / "candidate"),
+            }
+            executables = {variant: future.result() for variant, future in futures.items()}
         print("\n### Running OCaml table parsers\n")
         print(
             f"Native CPU time and heap allocations for {PARSES} parses of {VALUES:,} values each "

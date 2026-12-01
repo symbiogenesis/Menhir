@@ -1,6 +1,7 @@
 """Compare native GLR runtimes from two Dune release builds."""
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import shlex
 import shutil
@@ -90,10 +91,12 @@ def main():
     ]
     with TemporaryDirectory(prefix="menhir-glr-") as temporary:
         directory = Path(temporary)
-        executables = {
-            "baseline": build(args.baseline_checkout.resolve(), directory / "baseline"),
-            "candidate": build(args.candidate_checkout.resolve(), directory / "candidate"),
-        }
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = {
+                "baseline": pool.submit(build, args.baseline_checkout.resolve(), directory / "baseline"),
+                "candidate": pool.submit(build, args.candidate_checkout.resolve(), directory / "candidate"),
+            }
+            executables = {variant: future.result() for variant, future in futures.items()}
         print("\n### Running GLR parsers\n")
         print(
             f"Per-parse CPU time and heap allocations across {args.runs} paired runs. "
