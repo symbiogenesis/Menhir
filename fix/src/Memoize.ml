@@ -51,11 +51,11 @@ module[@inline] Make (M : MINIMAL_IMPERATIVE_MAPS) = struct
     in
     f, table
 
-  let memoize (f : key -> 'a) : key -> 'a =
+  let[@inline] memoize (f : key -> 'a) : key -> 'a =
     let f, _table = visibly_memoize f in
     f
 
-  let fix (ff : (key -> 'a) -> (key -> 'a)) : key -> 'a =
+  let visibly_fix (ff : (key -> 'a) -> (key -> 'a)) : (key -> 'a) * 'a t =
     let table = M.create() in
     let rec f x =
       try
@@ -63,6 +63,10 @@ module[@inline] Make (M : MINIMAL_IMPERATIVE_MAPS) = struct
       with Not_found ->
 	add x (ff f x) table
     in
+    f, table
+
+  let[@inline] fix (ff : (key -> 'a) -> (key -> 'a)) : key -> 'a =
+    let f, _table = visibly_fix ff in
     f
 
   (* In the implementation of [defensive_fix], we choose to use two tables.

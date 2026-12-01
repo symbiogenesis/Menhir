@@ -219,6 +219,11 @@ module type MEMOIZER = sig
   (**{!val-fix} is a recursive memoization combinator. *)
   val fix: (key -> 'a) fix
 
+  (**{!visibly_fix} is a recursive memoization combinator that exposes
+     the memoization table. The function call [visibly_fix ff] returns
+     a pair of a memoized function [f'] and a memoization table. *)
+  val visibly_fix: ((key -> 'a) -> (key -> 'a)) -> (key -> 'a) * 'a t
+
   (**{!Cycle} is raised by {!defensive_fix} when a dependency cycle is
      detected. *)
   exception Cycle of key list * key

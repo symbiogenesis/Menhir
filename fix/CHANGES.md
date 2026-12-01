@@ -1,6 +1,8 @@
 # CHANGES
 
-## 2025/MM/DD
+## 2026/11/26
+
+* In the signature `MEMOIZER`, new function `visibly_fix`.
 
 * New signatures `NUMBERING_OPERATIONS` and `NUMBERED`.
 
