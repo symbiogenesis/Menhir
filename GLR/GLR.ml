@@ -93,7 +93,10 @@ let[@inline] install parent edge : unit =
      node [parent] becomes a join point in the GSS. The node [parent] must
      be a top node. Its deterministic depth must be [no_ddepth], which means
      that its deterministic depth has not yet been computed. *)
-  assert (parent.edges <> empty);
+  (* The physical comparison of [parent.edges] with [empty], a constant
+     constructor, is exact, and (unlike the generic structural comparison)
+     costs one instruction. *)
+  assert (parent.edges != empty);
   assert (parent.ddepth = no_ddepth);
   parent.edges <- MiniBabySet.add_absent compare_edges edge parent.edges;
   if debug then MiniBabySet.check parent.edges
@@ -465,14 +468,14 @@ end = struct
 end
 
 let rec enqueue_paths queue top prod node n path =
-  assert (node == Path.leftmost path);
+  if debug then assert (node == Path.leftmost path);
   if n = 0 then begin
     if verbose then discovered_reduction top prod path;
     Q.insert queue top prod path
   end
   else begin
     let edges = node.edges in
-    assert (edges <> empty);
+    assert (edges != empty);
     enqueue_paths_tree queue top prod (n - 1) path edges
   end
 
@@ -967,7 +970,8 @@ and reset tops now node =
     (* There are several edges. The children cannot be top nodes,
        I believe, because they must have been created in GLR mode,
        before deterministic mode was entered. Do not visit them. *)
-    assert (MiniBabySet.for_all (fun edge -> edge.node.date < now) edges)
+    if debug then
+      assert (MiniBabySet.for_all (fun edge -> edge.node.date < now) edges)
 
 (* -------------------------------------------------------------------------- *)
 
@@ -976,7 +980,8 @@ and reset tops now node =
 
 and compute_ddepths tops =
   (* Every top node initially has ddepth [no_ddepth]. *)
-  assert (Tops.for_all tops @@ fun node -> node.ddepth = no_ddepth);
+  if debug then
+    assert (Tops.for_all tops @@ fun node -> node.ddepth = no_ddepth);
   (* Traverse the graph of the top nodes via depth-first search. Because this
      graph is acyclic, we cannot possibly hit a node that is currently being
      visited. Thus, when we reach a node, either its ddepth is [no_ddepth],

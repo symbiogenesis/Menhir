@@ -11,6 +11,10 @@
 (* This is a stripped-down copy of the weight-balanced binary trees found in
    the library Baby by François Pottier. *)
 
+(* [debug] enables the assertions that recompute the weight of a subtree or
+   compare the weights of two subtrees. It should normally be [false]. *)
+let debug = false
+
 (* Weight invariant: weight 1 <=> TLeaf, weight 2 <=> TSingle, weight >= 3 <=> TNode. *)
 type 'v tree =
   | TLeaf
@@ -62,7 +66,7 @@ let rec check t =
       assert (siblings l r)
 
 let[@inline] create'' w l v r =
-  assert (w = weight l + weight r);
+  if debug then assert (w = weight l + weight r);
   (* This assertion can fail, (hopefully) just because a double rotation
      can temporarily create a node that does not satisfy the invariant.
   assert (siblings l r);
@@ -75,7 +79,7 @@ let[@inline] create l v r =
   create'' w l v r
 
 let[@inline] create' wl l v wr r =
-  assert (wl = weight l && wr = weight r);
+  if debug then assert (wl = weight l && wr = weight r);
   let w = wl + wr in
   create'' w l v r
 
@@ -102,14 +106,14 @@ let rotate_right l v r =
       create ll lv (create lr v r)
 
 let balance_right_heavy wl l v wr r =
-  assert (wl = weight l && wr = weight r);
-  assert (right_heavy wl wr);
+  if debug then assert (wl = weight l && wr = weight r);
+  if debug then assert (right_heavy wl wr);
   match r with
   | TLeaf | TSingle _ -> impossible()
   | TNode { l = rl; v = rv; r = rr; _ } ->
   let wrl = weight rl in
   let wrr = wr - wrl in
-  assert (wrr = weight rr);
+  if debug then assert (wrr = weight rr);
   if like_weights wl wrl && like_weights (wl + wrl) wrr then
     (* [rotate_left l v r] *)
     let w = wl + wr in
@@ -118,14 +122,14 @@ let balance_right_heavy wl l v wr r =
     rotate_left l v (rotate_right rl rv rr)
 
 let balance_left_heavy wl l v wr r =
-  assert (wl = weight l && wr = weight r);
-  assert (left_heavy wl wr);
+  if debug then assert (wl = weight l && wr = weight r);
+  if debug then assert (left_heavy wl wr);
   match l with
   | TLeaf | TSingle _ -> impossible()
   | TNode { l = ll; v = lv; r = lr; _ } ->
   let wll = weight ll in
   let wlr = wl - wll in
-  assert (wlr = weight lr);
+  if debug then assert (wlr = weight lr);
   if like_weights wlr wr && like_weights wll (wlr + wr) then
     (* [rotate_right l v r] *)
     let w = wl + wr in
@@ -216,7 +220,7 @@ let rec quasi_siblings l r =
     quasi_siblings r l
 
 let join_quasi_siblings l v r =
-  assert (quasi_siblings l r);
+  if debug then assert (quasi_siblings l r);
   let wl = weight l and wr = weight r in
   if not_left_heavy wl wr then
     if not_right_heavy wl wr then

@@ -176,9 +176,6 @@ let present tops (node : node) =
   assert (if present then node == tops.table.(s) else true);
   present
 
-let absent tops node =
-  not (present tops node)
-
 let[@inline] date tops =
   tops.now
 
@@ -198,13 +195,14 @@ let[@inline] extract_singleton tops =
 
 let[@inline] register tops (node : node) =
   assert (node.date = tops.now);
-  assert (absent tops node);
+  let s = (node.state :> int) in
+  (* The node must be absent. (This is a cheap form of [not (present tops node)].) *)
+  assert (tops.table.(s).date <> tops.now);
   (* Push this node into the vector. *)
   let count = tops.count in
   tops.nodes.(count) <- node;
   tops.count <- count + 1;
   (* Register this node in the table. *)
-  let s = (node.state :> int) in
   tops.table.(s) <- node
 
 let[@inline] find tops (state : state) =
