@@ -24,6 +24,14 @@ The following tests are currently performed:
   are compared. The s-expression output offers the advantage of comparing the
   complete AST, positions included.
 
+* The subdirectory `code-actions` compiles one grammar, whose semantic actions
+  have side effects and use every kind of position keyword, with the code
+  back-end at every optimization level and with the table back-end. The
+  parsers are driven by an `ocamllex` lexer over well-formed and ill-formed
+  inputs, and must be indistinguishable: same semantic values and positions,
+  same order of execution of the semantic actions, same syntax errors, same
+  consumption of the input.
+
 These tests are normally run by typing `make test` in the root directory.
 
 Because the speed test is time-consuming, as an exception, it is run by typing
