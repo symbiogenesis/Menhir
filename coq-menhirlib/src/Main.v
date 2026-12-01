@@ -24,9 +24,19 @@ Definition complete_validator:unit->bool := Complete.Valid.is_complete.
 Local Lemma complete_validator_eq : complete_validator = Complete.Valid.is_complete.
 Proof. reflexivity. Qed.
 Definition safe_validator:unit->bool := ValidSafe.is_safe.
+(* Keep the conversion at function type, then pass an opaque safety proof
+   to the interpreter so that checking the parser does not run the validator. *)
+Local Lemma safe_validator_eq : safe_validator = ValidSafe.is_safe.
+Proof. reflexivity. Qed.
+
+Local Lemma safe_of_validator : safe_validator () = true -> ValidSafe.safe.
+Proof.
+  intros Hsafe. rewrite safe_validator_eq in Hsafe.
+  exact (ValidSafe.safe_is_validator Hsafe).
+Qed.
 Definition parse (safe:safe_validator ()=true) init log_n_steps buffer :
   parse_result (symbol_semantic_type (NT (start_nt init))):=
-  parse (ValidSafe.safe_is_validator safe) init buffer log_n_steps.
+  parse (safe_of_validator safe) init buffer log_n_steps.
 
 (** Correction theorem. **)
 Theorem parse_correct

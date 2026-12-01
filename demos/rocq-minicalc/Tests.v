@@ -23,7 +23,7 @@ Proof. vm_compute. reflexivity. Qed.
 
 Example rejects_an_unexpected_token :
   match option_map (parse_expr 50) (lex_string "10 + * 2") with
-  | Some (Fail_pr_full _ _) => true
+  | Some (Fail_pr_full _ (MUL _)) => true
   | _ => false
   end = true.
 Proof. vm_compute. reflexivity. Qed.
@@ -42,6 +42,20 @@ Definition nullable_value (result : NullableInter.parse_result nat) : option nat
 
 CoFixpoint nullable_end : NullableInter.buffer :=
   NullableInter.Buf_cons (Nullable.EOF tt) nullable_end.
+
+Example preserves_input_after_the_accepted_prefix :
+  match Nullable.parse_a 5
+    (NullableInter.Buf_cons (Nullable.A tt)
+      (NullableInter.Buf_cons (Nullable.EOF tt)
+        (NullableInter.Buf_cons (Nullable.C tt) nullable_end))) with
+  | NullableInter.Parsed_pr 1 rest =>
+      match NullableInter.buf_head rest with
+      | Nullable.C _ => true
+      | _ => false
+      end
+  | _ => false
+  end = true.
+Proof. vm_compute. reflexivity. Qed.
 
 Example nullable_certificate_passes :
   Nullable.MenhirLibParser.complete_validator tt = true.
