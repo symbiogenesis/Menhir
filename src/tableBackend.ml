@@ -65,11 +65,8 @@ let fold_entry f accu =
 
 (* Conventional names for modules, exceptions, record fields, functions. *)
 
-let make_engine_table =
-  runtimelib ^ ".TableInterpreter.MakeEngineTable"
-
 let make_engine =
-  runtimelib ^ ".Engine.Make"
+  runtimelib ^ ".TableInterpreter.Make"
 
 let make_symbol =
   runtimelib ^ ".InspectionTableInterpreter.Symbols"
@@ -98,11 +95,6 @@ let fendp =
 let fnext =
   field "next"
 
-let fstack =
-  field "stack"
-
-let fcurrent =
-  field "current"
 
 let entry =
   interpreter_submodule_name ^ ".entry"
@@ -239,29 +231,18 @@ let reducebody prod =
     fnext, EVar stack;                  (* this is the stack after popping *)
   ]
 
-(* This is the body of the semantic action associated with production
-   [prod]. It takes just one parameter, namely the environment [env]. *)
+(* This is the semantic action associated with production [prod]. It takes
+   two parameters, namely the stack and the current state, which are the
+   only two components of the engine's environment that it needs. (See the
+   field [stack_action] in [TableFormat.PACKED_TABLES].) Thus, the engine
+   does not have to allocate an environment in order to call it. *)
 
-let semantic_action prod =
-  let env = prefix "env" in
-  EFun (
-    [ PVar env ],
+(* In fact, the current state is needed only if this is an epsilon
+   production. Otherwise, the variable [state] is bound again by the
+   pattern produced by [reducecellparams] above. *)
 
-    (* Access the stack and current state via the environment. *)
-
-    (* In fact, the current state needs be bound here only if this is
-       an epsilon production. Otherwise, the variable [state] will be
-       bound by the pattern produced by [reducecellparams] above. *)
-
-    ELet (
-
-      [ PVar stack, ERecordAccess (EVar env, fstack) ] @
-        (if Production.length prod = 0 then [ PVar state, ERecordAccess (EVar env, fcurrent) ] else []),
-
-      reducebody prod
-
-    )
-  )
+let stack_action prod =
+  EFun ([ PVar stack; PVar state ], reducebody prod)
 
 (* Export the number of start productions. *)
 
@@ -405,32 +386,53 @@ let default_reduction node =
 
 (* Generate the table definitions. *)
 
+(* The tables that the LR engine consults are exposed: that is, in addition
+   to an accessor function, the packed array itself is published. This
+   yields a module that has signature [TableFormat.PACKED_TABLES]. *)
+
+let expose =
+  true
+
 let action, marshal_error =
   let rows = Lr1.init action_row in
-  let action = marshal_2D_sparse_rows "action" "action" ~width:action_width rows in
-  let marshal_error = prepare_2D_bitmap "error" "error" ~width:action_width rows in
+  let action =
+    marshal_2D_sparse_rows ~expose "action" "action" ~width:action_width rows in
+  let marshal_error =
+    prepare_2D_bitmap ~expose "error" "error" ~width:action_width rows in
   action, marshal_error
 
 let goto =
-  marshal_2D_sparse_rows "goto" "goto" ~width:Nonterminal.n (Lr1.init goto_row)
+  marshal_2D_sparse_rows ~expose "goto" "goto" ~width:Nonterminal.n
+    (Lr1.init goto_row)
 
 let error =
   marshal_error ()
 
 let default_reduction =
-  marshal_1D_array "default reduction" "default_reduction" @@
+  marshal_1D_array ~expose "default reduction" "default_reduction" @@
   Lr1.init @@ fun node ->
   default_reduction node
 
 let lhs =
-  marshal_1D_array "left-hand side" "lhs" @@
+  marshal_1D_array ~expose "left-hand side" "lhs" @@
   Production.init @@ fun prod ->
   Nonterminal.encode (Production.nt prod)
 
+let stack_action =
+  def "stack_action" @@
+  (* Non-start productions only. *)
+  EArray (Production.mapx stack_action)
+
+(* The table [semantic_action], which the signature [TableFormat.TABLES]
+   requires, and where every action expects an environment, is derived from
+   the table [stack_action]. *)
+
 let semantic_action =
   def "semantic_action" @@
-  (* Non-start productions only. *)
-  EArray (Production.mapx semantic_action)
+  EApp (
+    EVar (runtimelib ^ ".TableInterpreter.semantic_action_of_stack_action"),
+    [ EVar "stack_action" ]
+  )
 
 (* -------------------------------------------------------------------------- *)
 
@@ -866,6 +868,7 @@ let program =
            function may need to access the table that is defined above it. The
            semantic actions come first so as to avoid a name collision. *)
         List.map valdef (
+          stack_action ::
           semantic_action ::
           def "terminal_count" (EIntConst (Terminal.n - 1)) ::
           token2terminal ::
@@ -885,10 +888,10 @@ let program =
 
     SIModuleDef (interpreter_submodule_name, MStruct (
 
-      (* Apply the functor [TableInterpreter.MakeEngineTable] to the tables. *)
-      SIModuleDef (et, MApp (MVar make_engine_table, MVar tables)) ::
-      (* Apply the functor [Engine.Make] to obtain an engine. *)
-      SIModuleDef (ti, MApp (MVar make_engine, MVar et)) ::
+      (* Apply the functor [TableInterpreter.Make] to the tables to obtain
+         an engine. Including it defines (among other things) the sub-module
+         [ET], a view of the tables as an [EngineTypes.TABLE]. *)
+      SIModuleDef (ti, MApp (MVar make_engine, MVar tables)) ::
       SIInclude (MVar ti) ::
 
       (* Optionally generate the inspection API. *)

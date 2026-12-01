@@ -47,9 +47,17 @@ val define_and_measure: var -> expr -> valdef
    The second parameter of each function is [x]. This is the name of the
    main definition. *)
 
+(**Some functions take an optional parameter [expose]. If it is [true], then,
+   for each packed integer array [y] that is defined along the way (which
+   the accessor function of the same name then hides), a definition of
+   [packed_y] as a pair of a bit width and a string, that is, a value of type
+   [PackedIntArray.t], is also produced. This lets the runtime library read
+   the array without calling the accessor function. For instance, exposing
+   a sparse table [x] defines [packed_x_displacement] and [packed_x_data]. *)
+
 (**[marshal_1D_array] marshals an integer array. It constructs an accessor
    function [x : int -> int]. *)
-val marshal_1D_array: string -> var -> int array -> valdefs
+val marshal_1D_array: ?expose:bool -> string -> var -> int array -> valdefs
 
 (**[marshal_irregular_2D_array] marshals an array of integer arrays of
    possibly different lengths. It constructs an accessor function
@@ -70,6 +78,7 @@ val marshal_2D_matrix: string -> var -> int matrix -> valdefs
    set columns. The returned function only retains the packed bitmap and
    metadata. *)
 val prepare_2D_bitmap:
+  ?expose:bool ->
   string -> var -> width:int -> (int * int) list array -> unit -> valdefs
 
 (**[marshal_2D_sparse_matrix] marshals a sparse 2D matrix. In a sparse matrix,
@@ -85,6 +94,7 @@ val marshal_2D_sparse_matrix:
 (**[marshal_2D_sparse_rows] is like [marshal_2D_sparse_matrix], with only
    significant, nonzero entries, in strictly increasing column order. *)
 val marshal_2D_sparse_rows:
+  ?expose:bool ->
   string -> var -> width:int -> (int * int) list array -> valdefs
 
 end (* Make *)

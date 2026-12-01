@@ -38,10 +38,9 @@ module Tables = struct
   
   include MenhirBasics
   
-  let semantic_action =
+  let stack_action =
     [|
-      (fun _menhir_env ->
-        let _menhir_stack = _menhir_env.MenhirLib.EngineTypes.stack in
+      (fun _menhir_stack _menhir_s ->
         let {
           MenhirLib.EngineTypes.state = _menhir_s;
           MenhirLib.EngineTypes.semv = i;
@@ -52,7 +51,7 @@ module Tables = struct
         let i : 
 # 3 "demos/calc-unparsing/parser.mly"
        (int)
-# 56 "demos/calc-unparsing/parser.ml"
+# 55 "demos/calc-unparsing/parser.ml"
          = Obj.magic i in
         let _endpos__0_ = _menhir_stack.MenhirLib.EngineTypes.endp in
         let _startpos = _startpos_i_ in
@@ -60,7 +59,7 @@ module Tables = struct
         let _v : (AST.main) = 
 # 46 "demos/calc-unparsing/parser.mly"
     ( EConst i )
-# 64 "demos/calc-unparsing/parser.ml"
+# 63 "demos/calc-unparsing/parser.ml"
          in
         {
           MenhirLib.EngineTypes.state = _menhir_s;
@@ -69,8 +68,7 @@ module Tables = struct
           MenhirLib.EngineTypes.endp = _endpos;
           MenhirLib.EngineTypes.next = _menhir_stack;
         });
-      (fun _menhir_env ->
-        let _menhir_stack = _menhir_env.MenhirLib.EngineTypes.stack in
+      (fun _menhir_stack _menhir_s ->
         let {
           MenhirLib.EngineTypes.state = _;
           MenhirLib.EngineTypes.semv = _3;
@@ -99,7 +97,7 @@ module Tables = struct
         let _v : (AST.main) = 
 # 52 "demos/calc-unparsing/parser.mly"
     ( e )
-# 103 "demos/calc-unparsing/parser.ml"
+# 101 "demos/calc-unparsing/parser.ml"
          in
         {
           MenhirLib.EngineTypes.state = _menhir_s;
@@ -108,8 +106,7 @@ module Tables = struct
           MenhirLib.EngineTypes.endp = _endpos;
           MenhirLib.EngineTypes.next = _menhir_stack;
         });
-      (fun _menhir_env ->
-        let _menhir_stack = _menhir_env.MenhirLib.EngineTypes.stack in
+      (fun _menhir_stack _menhir_s ->
         let {
           MenhirLib.EngineTypes.state = _;
           MenhirLib.EngineTypes.semv = e;
@@ -132,12 +129,12 @@ module Tables = struct
           let op = 
 # 66 "demos/calc-unparsing/parser.mly"
         ( UNeg )
-# 136 "demos/calc-unparsing/parser.ml"
+# 133 "demos/calc-unparsing/parser.ml"
            in
           (
 # 58 "demos/calc-unparsing/parser.mly"
     ( EUnOp (op, e) )
-# 141 "demos/calc-unparsing/parser.ml"
+# 138 "demos/calc-unparsing/parser.ml"
            : (AST.main))
         in
         {
@@ -147,8 +144,7 @@ module Tables = struct
           MenhirLib.EngineTypes.endp = _endpos;
           MenhirLib.EngineTypes.next = _menhir_stack;
         });
-      (fun _menhir_env ->
-        let _menhir_stack = _menhir_env.MenhirLib.EngineTypes.stack in
+      (fun _menhir_stack _menhir_s ->
         let {
           MenhirLib.EngineTypes.state = _;
           MenhirLib.EngineTypes.semv = e2;
@@ -178,12 +174,12 @@ module Tables = struct
           let op = 
 # 69 "demos/calc-unparsing/parser.mly"
         ( BAdd )
-# 182 "demos/calc-unparsing/parser.ml"
+# 178 "demos/calc-unparsing/parser.ml"
            in
           (
 # 63 "demos/calc-unparsing/parser.mly"
     ( EBinOp (e1, op, e2) )
-# 187 "demos/calc-unparsing/parser.ml"
+# 183 "demos/calc-unparsing/parser.ml"
            : (AST.main))
         in
         {
@@ -193,8 +189,7 @@ module Tables = struct
           MenhirLib.EngineTypes.endp = _endpos;
           MenhirLib.EngineTypes.next = _menhir_stack;
         });
-      (fun _menhir_env ->
-        let _menhir_stack = _menhir_env.MenhirLib.EngineTypes.stack in
+      (fun _menhir_stack _menhir_s ->
         let {
           MenhirLib.EngineTypes.state = _;
           MenhirLib.EngineTypes.semv = e2;
@@ -224,12 +219,12 @@ module Tables = struct
           let op = 
 # 70 "demos/calc-unparsing/parser.mly"
         ( BSub )
-# 228 "demos/calc-unparsing/parser.ml"
+# 223 "demos/calc-unparsing/parser.ml"
            in
           (
 # 63 "demos/calc-unparsing/parser.mly"
     ( EBinOp (e1, op, e2) )
-# 233 "demos/calc-unparsing/parser.ml"
+# 228 "demos/calc-unparsing/parser.ml"
            : (AST.main))
         in
         {
@@ -239,8 +234,7 @@ module Tables = struct
           MenhirLib.EngineTypes.endp = _endpos;
           MenhirLib.EngineTypes.next = _menhir_stack;
         });
-      (fun _menhir_env ->
-        let _menhir_stack = _menhir_env.MenhirLib.EngineTypes.stack in
+      (fun _menhir_stack _menhir_s ->
         let {
           MenhirLib.EngineTypes.state = _;
           MenhirLib.EngineTypes.semv = e2;
@@ -270,12 +264,12 @@ module Tables = struct
           let op = 
 # 71 "demos/calc-unparsing/parser.mly"
         ( BMul )
-# 274 "demos/calc-unparsing/parser.ml"
+# 268 "demos/calc-unparsing/parser.ml"
            in
           (
 # 63 "demos/calc-unparsing/parser.mly"
     ( EBinOp (e1, op, e2) )
-# 279 "demos/calc-unparsing/parser.ml"
+# 273 "demos/calc-unparsing/parser.ml"
            : (AST.main))
         in
         {
@@ -285,8 +279,7 @@ module Tables = struct
           MenhirLib.EngineTypes.endp = _endpos;
           MenhirLib.EngineTypes.next = _menhir_stack;
         });
-      (fun _menhir_env ->
-        let _menhir_stack = _menhir_env.MenhirLib.EngineTypes.stack in
+      (fun _menhir_stack _menhir_s ->
         let {
           MenhirLib.EngineTypes.state = _;
           MenhirLib.EngineTypes.semv = e2;
@@ -316,12 +309,12 @@ module Tables = struct
           let op = 
 # 72 "demos/calc-unparsing/parser.mly"
         ( BDiv )
-# 320 "demos/calc-unparsing/parser.ml"
+# 313 "demos/calc-unparsing/parser.ml"
            in
           (
 # 63 "demos/calc-unparsing/parser.mly"
     ( EBinOp (e1, op, e2) )
-# 325 "demos/calc-unparsing/parser.ml"
+# 318 "demos/calc-unparsing/parser.ml"
            : (AST.main))
         in
         {
@@ -331,8 +324,7 @@ module Tables = struct
           MenhirLib.EngineTypes.endp = _endpos;
           MenhirLib.EngineTypes.next = _menhir_stack;
         });
-      (fun _menhir_env ->
-        let _menhir_stack = _menhir_env.MenhirLib.EngineTypes.stack in
+      (fun _menhir_stack _menhir_s ->
         let {
           MenhirLib.EngineTypes.state = _;
           MenhirLib.EngineTypes.semv = _2;
@@ -354,7 +346,7 @@ module Tables = struct
         let _v : (AST.main) = 
 # 41 "demos/calc-unparsing/parser.mly"
     ( e )
-# 358 "demos/calc-unparsing/parser.ml"
+# 350 "demos/calc-unparsing/parser.ml"
          in
         {
           MenhirLib.EngineTypes.state = _menhir_s;
@@ -364,6 +356,9 @@ module Tables = struct
           MenhirLib.EngineTypes.next = _menhir_stack;
         });
     |]
+  
+  let semantic_action =
+    MenhirLib.TableInterpreter.semantic_action_of_stack_action stack_action
   
   let terminal_count =
     9
@@ -408,7 +403,7 @@ module Tables = struct
           Obj.repr (_v : 
 # 3 "demos/calc-unparsing/parser.mly"
        (int)
-# 412 "demos/calc-unparsing/parser.ml"
+# 407 "demos/calc-unparsing/parser.ml"
           )
       | EOL ->
           Obj.repr ()
@@ -418,12 +413,18 @@ module Tables = struct
   let default_reduction =
     "\000\002\000s\000\b\000A\t"
   
+  let packed_default_reduction =
+    (4, default_reduction)
+  
   let[@inline] default_reduction =
     fun i ->
       MenhirLib.PackedIntArray.get4 default_reduction i
   
   let error =
     "\014\007\003\128\007\136p\000\000\014<\195\128\000\227\204\000\000Y\128\000"
+  
+  let packed_error =
+    (1, error)
   
   let[@inline] error =
     fun i ->
@@ -439,12 +440,18 @@ module Tables = struct
   let action_displacement =
     "(((\000\003(\000\000(\030(\000(\014\000\000\003\000"
   
+  let packed_action_displacement =
+    (8, action_displacement)
+  
   let[@inline] action_displacement =
     fun i ->
       MenhirLib.PackedIntArray.get8 action_displacement i
   
   let action_data =
     "\022\030\"2\000\000G*\022\021\021\021\000\000\021*\022\017\017\017\000\000\017*\006\n\014"
+  
+  let packed_action_data =
+    (8, action_data)
   
   let[@inline] action_data =
     fun i ->
@@ -458,6 +465,9 @@ module Tables = struct
   let lhs =
     "*\170@"
   
+  let packed_lhs =
+    (2, lhs)
+  
   let[@inline] lhs =
     fun i ->
       MenhirLib.PackedIntArray.get2 lhs i
@@ -465,12 +475,18 @@ module Tables = struct
   let goto_displacement =
     "0\128\006\000\160@ \000\000"
   
+  let packed_goto_displacement =
+    (4, goto_displacement)
+  
   let[@inline] goto_displacement =
     fun i ->
       MenhirLib.PackedIntArray.get4 goto_displacement i
   
   let goto_data =
     "\016\017\015\014\012\007\005\n"
+  
+  let packed_goto_data =
+    (8, goto_data)
   
   let[@inline] goto_data =
     fun i ->
@@ -488,9 +504,7 @@ end
 
 module MenhirInterpreter = struct
   
-  module ET = MenhirLib.TableInterpreter.MakeEngineTable (Tables)
-  
-  module TI = MenhirLib.Engine.Make (ET)
+  module TI = MenhirLib.TableInterpreter.Make (Tables)
   
   include TI
   
@@ -627,7 +641,7 @@ module CST = struct
     method virtual visit_INT : 
 # 3 "demos/calc-unparsing/parser.mly"
        (int)
-# 631 "demos/calc-unparsing/parser.ml"
+# 645 "demos/calc-unparsing/parser.ml"
      -> 'r
     
     method virtual visit_EOL : 'r

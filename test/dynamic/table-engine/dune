@@ -1,0 +1,28 @@
+;; The token type is shared by the two parsers.
+
+(menhir
+  (modules common)
+  (merge_into tokens)
+  (flags --only-tokens)
+)
+
+;; A parser that uses the legacy error-handling strategy.
+
+(menhir
+  (modules common recovery abort)
+  (merge_into legacy)
+  (flags --table --strategy legacy --external-tokens Tokens)
+)
+
+;; A parser that uses the simplified error-handling strategy.
+
+(menhir
+  (modules common abort)
+  (merge_into simplified)
+  (flags --table --strategy simplified --external-tokens Tokens)
+)
+
+(test
+  (name test)
+  (libraries menhirLib)
+)

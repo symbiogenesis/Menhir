@@ -190,21 +190,31 @@ let compress =
 
 (* 1D array: accessor function [x : int -> int]. *)
 
-let marshal_packed_1D_array name x (bits, text) =
-  [
-    (* Define a table [x]. *)
-    measure name @@ def x @@ (EStringConst text);
-    (* Define an accessor function, also named [x], as [fun i -> get x i]
-       where [get] is [PackedIntArray.get?] with a suitable bit width. *)
-    def_inline x @@ efun [PVar i] @@
+(* If [expose] is true, then the packed array itself, a pair of a bit width
+   and a string, is also published, under the name [packed x]. The table [x]
+   cannot serve this purpose, because the accessor function hides it. *)
+
+let packed x =
+  "packed_" ^ x
+
+let marshal_packed_1D_array ?(expose=false) name x (bits, text) =
+  (* Define a table [x]. *)
+  [ measure name @@ def x @@ (EStringConst text) ] @
+  (* Optionally define [packed x] as the pair [(bits, x)]. *)
+  (if expose then
+     [ def (packed x) @@ ETuple [ EIntConst bits; EVar x ] ]
+   else
+     []) @
+  (* Define an accessor function, also named [x], as [fun i -> get x i]
+     where [get] is [PackedIntArray.get?] with a suitable bit width. *)
+  [ def_inline x @@ efun [PVar i] @@
     EApp (
       EVar (sprintf "%s.PackedIntArray.get%d" X.runtimelib bits),
       [ EVar x; EVar i ]
-    )
-  ]
+    ) ]
 
-let marshal_1D_array name x (a : int array) =
-  marshal_packed_1D_array name x (PackedIntArray.pack a)
+let marshal_1D_array ?expose name x (a : int array) =
+  marshal_packed_1D_array ?expose name x (PackedIntArray.pack a)
 
 (* 2D matrix: accessor function [x : int -> int -> int]. *)
 
@@ -217,7 +227,7 @@ let marshal_2D_matrix name x (m : int matrix) =
    stores the first bit in the most significant position of the first byte;
    rows are contiguous, with padding only at the end of the matrix. *)
 
-let prepare_2D_bitmap name x ~width rows =
+let prepare_2D_bitmap ?expose name x ~width rows =
   let bits = width * Array.length rows in
   let bytes = Bytes.make (div bits 8) '\000' in
   Array.iteri (fun i row ->
@@ -229,23 +239,23 @@ let prepare_2D_bitmap name x ~width rows =
       Bytes.set bytes byte (Char.chr c)
     ) row
   ) rows;
-  let packed = (1, Bytes.unsafe_to_string bytes) in
+  let bitmap = (1, Bytes.unsafe_to_string bytes) in
   fun () ->
-    marshal_packed_1D_array name x packed @
+    marshal_packed_1D_array ?expose name x bitmap @
     [ def_inline x @@ unflatten width x ]
 
 (* 2D sparse matrix: accessor function [x : int -> int -> int]. *)
 
-let marshal_sparse_table name x size population (displacement, data) =
+let marshal_sparse_table ?expose name x size population (displacement, data) =
   Report.log X.info
     "The %s table has %d entries; %d non-zero; %d compressed."
     name size population (Array.length displacement + Array.length data);
   (* Define an accessor function for the displacement table. *)
   let x_disp = x ^ "_displacement" in
-  marshal_1D_array (name ^ " displacement") x_disp displacement @
+  marshal_1D_array ?expose (name ^ " displacement") x_disp displacement @
   (* Define an accessor function for the data table. *)
   let x_data = x ^ "_data" in
-  marshal_1D_array (name ^ " data") x_data data @
+  marshal_1D_array ?expose (name ^ " data") x_data data @
   (* Combine the two to obtain an accessor function [x] for the matrix. *)
   [ def_inline x @@ row_displacement_decode x_disp x_data ]
 
@@ -253,7 +263,7 @@ let marshal_2D_sparse_matrix name x insignificant (m : int matrix) =
   let table = compress insignificant 0 m in
   marshal_sparse_table name x (matrix_size m) (population insignificant m) table
 
-let marshal_2D_sparse_rows name x ~width rows =
+let marshal_2D_sparse_rows ?expose name x ~width rows =
   let table =
     if Settings.pack_classic then
       RowDisplacementEncodeClassic.compress_sparse ((=) 0) 0 rows
@@ -263,7 +273,7 @@ let marshal_2D_sparse_rows name x ~width rows =
   let population =
     Array.fold_left (fun total row -> total + List.length row) 0 rows
   in
-  marshal_sparse_table name x (Array.length rows * width) population table
+  marshal_sparse_table ?expose name x (Array.length rows * width) population table
 
 (* Array of arrays: accessor function [x : int -> int list]. *)
 

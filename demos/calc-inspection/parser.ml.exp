@@ -34,10 +34,9 @@ module Tables = struct
   
   include MenhirBasics
   
-  let semantic_action =
+  let stack_action =
     [|
-      (fun _menhir_env ->
-        let _menhir_stack = _menhir_env.MenhirLib.EngineTypes.stack in
+      (fun _menhir_stack _menhir_s ->
         (* expr -> INT *)
         let {
           MenhirLib.EngineTypes.state = _menhir_s;
@@ -49,7 +48,7 @@ module Tables = struct
         let i : 
 # 1 "demos/calc-inspection/parser.mly"
        (int)
-# 53 "demos/calc-inspection/parser.ml"
+# 52 "demos/calc-inspection/parser.ml"
          = Obj.magic i in
         let _endpos__0_ = _menhir_stack.MenhirLib.EngineTypes.endp in
         let _startpos = _startpos_i_ in
@@ -57,7 +56,7 @@ module Tables = struct
         let _v : (int) = 
 # 20 "demos/calc-inspection/parser.mly"
     ( i )
-# 61 "demos/calc-inspection/parser.ml"
+# 60 "demos/calc-inspection/parser.ml"
          in
         {
           MenhirLib.EngineTypes.state = _menhir_s;
@@ -66,8 +65,7 @@ module Tables = struct
           MenhirLib.EngineTypes.endp = _endpos;
           MenhirLib.EngineTypes.next = _menhir_stack;
         });
-      (fun _menhir_env ->
-        let _menhir_stack = _menhir_env.MenhirLib.EngineTypes.stack in
+      (fun _menhir_stack _menhir_s ->
         (* expr -> LPAREN expr RPAREN *)
         let {
           MenhirLib.EngineTypes.state = _;
@@ -97,7 +95,7 @@ module Tables = struct
         let _v : (int) = 
 # 22 "demos/calc-inspection/parser.mly"
     ( e )
-# 101 "demos/calc-inspection/parser.ml"
+# 99 "demos/calc-inspection/parser.ml"
          in
         {
           MenhirLib.EngineTypes.state = _menhir_s;
@@ -106,8 +104,7 @@ module Tables = struct
           MenhirLib.EngineTypes.endp = _endpos;
           MenhirLib.EngineTypes.next = _menhir_stack;
         });
-      (fun _menhir_env ->
-        let _menhir_stack = _menhir_env.MenhirLib.EngineTypes.stack in
+      (fun _menhir_stack _menhir_s ->
         (* expr -> expr PLUS expr *)
         let {
           MenhirLib.EngineTypes.state = _;
@@ -137,7 +134,7 @@ module Tables = struct
         let _v : (int) = 
 # 24 "demos/calc-inspection/parser.mly"
     ( e1 + e2 )
-# 141 "demos/calc-inspection/parser.ml"
+# 138 "demos/calc-inspection/parser.ml"
          in
         {
           MenhirLib.EngineTypes.state = _menhir_s;
@@ -146,8 +143,7 @@ module Tables = struct
           MenhirLib.EngineTypes.endp = _endpos;
           MenhirLib.EngineTypes.next = _menhir_stack;
         });
-      (fun _menhir_env ->
-        let _menhir_stack = _menhir_env.MenhirLib.EngineTypes.stack in
+      (fun _menhir_stack _menhir_s ->
         (* expr -> expr MINUS expr *)
         let {
           MenhirLib.EngineTypes.state = _;
@@ -177,7 +173,7 @@ module Tables = struct
         let _v : (int) = 
 # 26 "demos/calc-inspection/parser.mly"
     ( e1 - e2 )
-# 181 "demos/calc-inspection/parser.ml"
+# 177 "demos/calc-inspection/parser.ml"
          in
         {
           MenhirLib.EngineTypes.state = _menhir_s;
@@ -186,8 +182,7 @@ module Tables = struct
           MenhirLib.EngineTypes.endp = _endpos;
           MenhirLib.EngineTypes.next = _menhir_stack;
         });
-      (fun _menhir_env ->
-        let _menhir_stack = _menhir_env.MenhirLib.EngineTypes.stack in
+      (fun _menhir_stack _menhir_s ->
         (* expr -> expr TIMES expr *)
         let {
           MenhirLib.EngineTypes.state = _;
@@ -217,7 +212,7 @@ module Tables = struct
         let _v : (int) = 
 # 28 "demos/calc-inspection/parser.mly"
     ( e1 * e2 )
-# 221 "demos/calc-inspection/parser.ml"
+# 216 "demos/calc-inspection/parser.ml"
          in
         {
           MenhirLib.EngineTypes.state = _menhir_s;
@@ -226,8 +221,7 @@ module Tables = struct
           MenhirLib.EngineTypes.endp = _endpos;
           MenhirLib.EngineTypes.next = _menhir_stack;
         });
-      (fun _menhir_env ->
-        let _menhir_stack = _menhir_env.MenhirLib.EngineTypes.stack in
+      (fun _menhir_stack _menhir_s ->
         (* expr -> expr DIV expr *)
         let {
           MenhirLib.EngineTypes.state = _;
@@ -257,7 +251,7 @@ module Tables = struct
         let _v : (int) = 
 # 30 "demos/calc-inspection/parser.mly"
     ( e1 / e2 )
-# 261 "demos/calc-inspection/parser.ml"
+# 255 "demos/calc-inspection/parser.ml"
          in
         {
           MenhirLib.EngineTypes.state = _menhir_s;
@@ -266,8 +260,7 @@ module Tables = struct
           MenhirLib.EngineTypes.endp = _endpos;
           MenhirLib.EngineTypes.next = _menhir_stack;
         });
-      (fun _menhir_env ->
-        let _menhir_stack = _menhir_env.MenhirLib.EngineTypes.stack in
+      (fun _menhir_stack _menhir_s ->
         (* expr -> MINUS expr *)
         let {
           MenhirLib.EngineTypes.state = _;
@@ -290,7 +283,7 @@ module Tables = struct
         let _v : (int) = 
 # 32 "demos/calc-inspection/parser.mly"
     ( - e )
-# 294 "demos/calc-inspection/parser.ml"
+# 287 "demos/calc-inspection/parser.ml"
          in
         {
           MenhirLib.EngineTypes.state = _menhir_s;
@@ -299,8 +292,7 @@ module Tables = struct
           MenhirLib.EngineTypes.endp = _endpos;
           MenhirLib.EngineTypes.next = _menhir_stack;
         });
-      (fun _menhir_env ->
-        let _menhir_stack = _menhir_env.MenhirLib.EngineTypes.stack in
+      (fun _menhir_stack _menhir_s ->
         (* main -> expr EOL *)
         let {
           MenhirLib.EngineTypes.state = _;
@@ -323,7 +315,7 @@ module Tables = struct
         let _v : (int) = 
 # 16 "demos/calc-inspection/parser.mly"
     ( e )
-# 327 "demos/calc-inspection/parser.ml"
+# 319 "demos/calc-inspection/parser.ml"
          in
         {
           MenhirLib.EngineTypes.state = _menhir_s;
@@ -333,6 +325,9 @@ module Tables = struct
           MenhirLib.EngineTypes.next = _menhir_stack;
         });
     |]
+  
+  let semantic_action =
+    MenhirLib.TableInterpreter.semantic_action_of_stack_action stack_action
   
   let terminal_count =
     9
@@ -377,7 +372,7 @@ module Tables = struct
           Obj.repr (_v : 
 # 1 "demos/calc-inspection/parser.mly"
        (int)
-# 381 "demos/calc-inspection/parser.ml"
+# 376 "demos/calc-inspection/parser.ml"
           )
       | EOL ->
           Obj.repr ()
@@ -387,12 +382,18 @@ module Tables = struct
   let default_reduction =
     "\000\002\000c\000\007\000\129\t"
   
+  let packed_default_reduction =
+    (4, default_reduction)
+  
   let[@inline] default_reduction =
     fun i ->
       MenhirLib.PackedIntArray.get4 default_reduction i
   
   let error =
     "\014\007\003\128\007\136p\000\000\014<\195\128\000\227\204\000\000Y\128\000"
+  
+  let packed_error =
+    (1, error)
   
   let[@inline] error =
     fun i ->
@@ -408,12 +409,18 @@ module Tables = struct
   let action_displacement =
     "(((\000\003(\000\000(\030(\000(\014\000\000\003\000"
   
+  let packed_action_displacement =
+    (8, action_displacement)
+  
   let[@inline] action_displacement =
     fun i ->
       MenhirLib.PackedIntArray.get8 action_displacement i
   
   let action_data =
     "\022\030\"2\000\000G*\022\017\017\017\000\000\017*\022\r\r\r\000\000\r*\006\n\014"
+  
+  let packed_action_data =
+    (8, action_data)
   
   let[@inline] action_data =
     fun i ->
@@ -427,6 +434,9 @@ module Tables = struct
   let lhs =
     "*\170@"
   
+  let packed_lhs =
+    (2, lhs)
+  
   let[@inline] lhs =
     fun i ->
       MenhirLib.PackedIntArray.get2 lhs i
@@ -434,12 +444,18 @@ module Tables = struct
   let goto_displacement =
     "0\128\006\000\160@ \000\000"
   
+  let packed_goto_displacement =
+    (4, goto_displacement)
+  
   let[@inline] goto_displacement =
     fun i ->
       MenhirLib.PackedIntArray.get4 goto_displacement i
   
   let goto_data =
     "\016\017\015\014\012\007\005\n"
+  
+  let packed_goto_data =
+    (8, goto_data)
   
   let[@inline] goto_data =
     fun i ->
@@ -457,9 +473,7 @@ end
 
 module MenhirInterpreter = struct
   
-  module ET = MenhirLib.TableInterpreter.MakeEngineTable (Tables)
-  
-  module TI = MenhirLib.Engine.Make (ET)
+  module TI = MenhirLib.TableInterpreter.Make (Tables)
   
   include TI
   
@@ -475,7 +489,7 @@ module MenhirInterpreter = struct
       | T_INT : 
 # 1 "demos/calc-inspection/parser.mly"
        (int)
-# 479 "demos/calc-inspection/parser.ml"
+# 493 "demos/calc-inspection/parser.ml"
      terminal
       | T_EOL : unit terminal
       | T_DIV : unit terminal
