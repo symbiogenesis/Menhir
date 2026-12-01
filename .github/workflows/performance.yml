@@ -1,0 +1,97 @@
+name: Performance
+
+on:
+  workflow_dispatch:
+    inputs:
+      baseline:
+        description: Baseline Menhir ref or commit SHA
+        required: true
+        type: string
+      runs:
+        description: Number of paired runs per workload
+        default: 5
+        type: number
+  push:
+    branches: ['benchmarks/**']
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      BASELINE_REF: ${{ inputs.baseline }}
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      RUNS: ${{ inputs.runs || 5 }}
+    steps:
+      - name: Check out candidate
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check out CompCert parser fixtures
+        uses: actions/checkout@v6
+        with:
+          repository: AbsInt/CompCert
+          ref: 14d616046360a0b2611ebdfc2f98368af402e1f7 # v3.18
+          path: .benchmark-compcert
+          sparse-checkout: |
+            /cparser/Cabs.v
+            /cparser/Parser.vy
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Set up OCaml
+        uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: '5.5.2'
+          opam-pin: false
+
+      - name: Install benchmark tools
+        run: opam install --yes dune.3.25.0 rocq-core.9.3.0 rocq-stdlib.9.2.0
+
+      - name: Build both revisions
+        run: |
+          if [[ -n "$BASELINE_REF" ]]; then
+            baseline=$(git rev-parse --verify --end-of-options "${BASELINE_REF}^{commit}")
+          else
+            baseline=$(git merge-base HEAD "origin/$DEFAULT_BRANCH")
+          fi
+          git worktree add --detach "$RUNNER_TEMP/menhir-baseline" "$baseline"
+          for checkout in "$RUNNER_TEMP/menhir-baseline" "$GITHUB_WORKSPACE"; do
+            opam exec -- dune build --root "$checkout" --profile release @install
+            opam exec -- make -C "$checkout/coq-menhirlib" -j"$(nproc)"
+          done
+          {
+            echo '## Menhir performance comparison'
+            echo
+            echo "- Baseline: $(git rev-parse "$baseline")"
+            echo "- Candidate: $(git rev-parse HEAD)"
+            echo "- Runner: $(uname -sm), OCaml $(opam exec -- ocamlopt -version), Dune $(opam exec -- dune --version)"
+            echo "- Pairs per workload: $RUNS"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Compare parser generation and runtime
+        run: |
+          baseline="$RUNNER_TEMP/menhir-baseline"
+          candidate="$GITHUB_WORKSPACE"
+          opam exec -- python3 benchmarks/ci/table.py \
+            "$baseline/_build/install/default/bin/menhir" \
+            "$candidate/_build/install/default/bin/menhir" --runs "$RUNS" | tee -a "$GITHUB_STEP_SUMMARY"
+          opam exec -- python3 benchmarks/ci/table_runtime.py \
+            "$baseline" "$candidate" --runs "$RUNS" | tee -a "$GITHUB_STEP_SUMMARY"
+          opam exec -- python3 benchmarks/ci/glr.py \
+            "$baseline" "$candidate" --runs "$RUNS" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Compare Rocq safety validation
+        run: |
+          opam exec -- python3 benchmarks/ci/rocq.py \
+            "$RUNNER_TEMP/menhir-baseline" "$GITHUB_WORKSPACE" \
+            "$GITHUB_WORKSPACE/.benchmark-compcert/cparser" --runs "$RUNS" | tee -a "$GITHUB_STEP_SUMMARY"
