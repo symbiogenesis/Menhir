@@ -75,48 +75,59 @@ CNRS.
 
 ## Performance
 
-These measurements use matched builds and identical grammar inputs on WSL 2.
-Each comparison isolates a specific optimization. Compare times within a row
-because the workloads and benchmark sessions differ.
+These measurements use the dependency-updated fork at `fa0cc716` on ARM64
+WSL 2. The OCaml builds use OCaml 5.5.2 and Dune 3.25.0. Proof checking uses
+Rocq 9.3.0 and Stdlib 9.2.0. Each comparison uses the same inputs and flags.
+Elapsed times vary with host load.
 
-| Workload | Before | After | Measurement |
-| --- | ---: | ---: | --- |
-| HoldFast, check `parse_complete` | 142.4 billion | 15.9 billion | CPU instructions, opaque completeness proof |
-| HoldFast, replay generated parser definitions and theorems | 89.2 billion | 41.0 billion | CPU instructions, opaque safety proof |
-| CompCert 3.18, evaluate the safety validator | 2.93 s | 0.45 s | Median Rocq VM elapsed time, direct top-state check |
-| CompCert 3.18, recursively check `Parser.vo` | 157.05 s | 50.86 s | `rocq check` CPU time, shared decoded lookaheads |
-| CompCert 3.18, generated Gallina | 2,793,514 bytes | 2,017,007 bytes | Size of `Parser.v`, shared decoded lookaheads |
-| SystemVerilog, generate OCaml tables | 5.30 s | 4.18 s | Median elapsed time, reuse of the action matrix |
-| SystemVerilog, generate OCaml tables | 465 MiB | 416 MiB | Peak resident memory, reuse of the action matrix |
-| CompCert 3.18, evaluate the completeness validator | 5.95 s | 1.92 s | Median Rocq VM elapsed time, production index |
-| CompCert 3.18, recursively check `Parser.vo` | 173.58 s | 167.46 s | Elapsed time, production index |
-| CompCert 3.18, recursively check `Parser.vo` | 1,537 MiB | 1,411 MiB | Peak resident memory, production index |
-| MiniCalc, parse a 240,000-token expression 15 times | 0.914 s | 0.817 s | Median CPU time, extracted semantic-value casts |
-| SystemVerilog, generate OCaml tables | 10.70 s | 7.94 s | Median elapsed time, sparse table generation |
-| SystemVerilog, generate OCaml tables | 425 MiB | 242 MiB | Median peak resident memory, sparse table generation |
-| CCA C++, generate OCaml tables | 561 MiB | 448 MiB | Median peak resident memory, sparse table generation |
-| OxCaml, generate OCaml tables | 123 MiB | 92 MiB | Median peak resident memory, sparse table generation |
+| Workload | Revisions | Before | After | Measurement |
+| --- | --- | ---: | ---: | --- |
+| HoldFast, check the generated `parse_complete` constant | `2e06cd15` → `fa0cc716` | 143.7 billion | 3.5 million | CPU instructions in the constant check |
+| HoldFast, check the generated parser module | `c1337e78` → `fa0cc716` | 89.2 billion | 41.8 billion | CPU instructions in `rocq check -norec` |
+| CompCert 3.18, evaluate the safety validator | `f5f9001e` → `e9a4f838` | 1.965 s | 0.402 s | Median Rocq VM elapsed time |
+| CompCert 3.18, recursively check `Parser.vo` | `e9a4f838` → `48584ba9` | 58.81 s | 50.24 s | CPU time, shared decoded lookaheads |
+| CompCert 3.18, generated Gallina | `e9a4f838` → `fa0cc716` | 2,793,514 bytes | 2,017,007 bytes | Size of `Parser.v` |
+| CompCert 3.18, evaluate the completeness validator | `48584ba9` → `fa0cc716` | 2.355 s | 1.392 s | Median Rocq VM elapsed time |
+| CompCert 3.18, recursively check `Parser.vo` | `48584ba9` → `fa0cc716` | 50.24 s / 43.74 s | 86.52 s / 38.12 s | CPU time in two paired runs |
+| CompCert 3.18, recursively check `Parser.vo` | `48584ba9` → `fa0cc716` | 1,537 MiB | 1,419 MiB | Median peak resident memory |
+| MiniCalc, parse a 240,000-token expression 15 times | `48584ba9` → `fa0cc716` | 0.271 s | 0.243 s | Median native CPU time after Rocq extraction |
+| SystemVerilog, generate OCaml tables | `e9a4f838` → `48584ba9` | 7.33 s | 6.33 s | Median elapsed time, reuse of the action matrix |
+| SystemVerilog, generate OCaml tables | `e9a4f838` → `48584ba9` | 465 MiB | 416 MiB | Median peak resident memory |
+| SystemVerilog, generate OCaml tables | `48584ba9` → `fa0cc716` | 6.33 s | 5.98 s | Median elapsed time, sparse table generation |
+| SystemVerilog, generate OCaml tables | `48584ba9` → `fa0cc716` | 416 MiB | 241 MiB | Median peak resident memory |
+| CCA C++, generate OCaml tables | `48584ba9` → `fa0cc716` | 548 MiB | 426 MiB | Median peak resident memory |
+| OxCaml, generate OCaml tables | `48584ba9` → `fa0cc716` | 113 MiB | 91 MiB | Median peak resident memory |
 
-The Rocq measurements use Rocq 9.3.0. For the CompCert comparison, generate
-`Parser.v` from the same `Parser.vy` with `menhir --rocq --strict --dump`, compile
-it with `rocq c` against its corresponding `coq-menhirlib`, and run `rocq check`
-on the generated `Parser` module. The LR automaton dump and the assumptions of
-the four audited parser results matched across the comparison.
+The current HoldFast parser was regenerated from the frozen grammar used
+by both baselines with `menhir --rocq --strict`. `rocq check -profile FILE -norec MODULE`
+records the instruction counts for the generated module. The nine audited
+results close without assumptions.
+
+The CompCert comparison generates `Parser.v` from `Parser.vy` with
+`menhir --rocq --strict --dump`. Each parser uses its matching
+`coq-menhirlib` for `rocq c` and `rocq check`. The VM rows are medians of five
+alternating runs per variant. The lookahead comparison uses one full recursive
+check per revision. The two full-check pairs for `48584ba9` and `fa0cc716` ran
+in opposite orders. CPU time moved in opposite directions, and peak memory
+fell in both pairs. Across three compilation pairs, median elapsed time was
+19.38 s on `48584ba9` and 11.25 s on `fa0cc716`. Median compilation peak memory rose
+from 991 MiB to 1,042 MiB. The automaton dumps and the assumptions of the
+four audited parser results matched.
 [CompCert 3.18](https://github.com/AbsInt/CompCert/tree/v3.18)
 
-The production-index, sparse-table, and extracted-parser benchmarks use
-`48584ba9` as the baseline. In the production-index run, CompCert parser
-compilation took 28.69 s versus 25.96 s on the baseline. All six new Rocq
-regression proofs closed without additional assumptions, including a check that
-the validator rejects a corrupted item map.
+The MiniCalc row uses seven alternating native runs per variant. Each run
+checked the result and the remaining input buffer.
 
-The table measurements use `menhir --table`. The SystemVerilog and CCA C++
-grammars are `test/static/good/sysver.mly` and `test/static/good/cca_cpp.mly`.
-Generated OCaml source and interfaces matched byte for byte across eight
-configurations, including classic table packing and error recovery. A
-differential regression test covers 203 matrices and verifies that every
-significant cell decodes correctly with both compressors.
+The table tests use `menhir --table` on `sysver.mly`, `cca_cpp.mly`, and
+`oxcaml.mly` from `test/static/good`. The controls restore the table
+implementation at the listed revision within the `fa0cc716` build. Three
+runs per implementation rotate or alternate the order. On SystemVerilog,
+the median time for Menhir's “Producing tables and abstract syntax” phase
+was 5.93 s with dense tables, 5.14 s with action matrix reuse, and 4.69 s
+with sparse tables. Generated OCaml source, interfaces, and table reports
+matched byte for byte across eight configurations, including classic
+packing and error recovery.
 
-Run `make test` for the OCaml regression suite and
-`make -C demos/rocq-minicalc test` with the fork's generator and library for the
-Rocq regression proofs.
+Run `make test` for the OCaml regression suite, which includes 203 table
+compression cases, and `make -C demos/rocq-minicalc test` with the matching
+generator and library for the Rocq regression proofs.
