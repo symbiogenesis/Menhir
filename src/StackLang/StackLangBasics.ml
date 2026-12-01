@@ -26,6 +26,10 @@ type registers = Reg.Set.t
 module Label = InternedString.Make()
 type label = Label.t
 
+(* Imperative tables whose keys are labels. *)
+
+module LabelTable = Hashtbl.Make(Label)
+
 (* -------------------------------------------------------------------------- *)
 
 (* A tag encodes a state of an LR automaton. *)
@@ -44,6 +48,11 @@ module Tag : sig
 
   (**[print] converts a tag to a string. *)
   val print : tag -> string
+
+  (**[encode] converts a tag to a nonnegative integer. It is injective and
+     monotonic with respect to [compare]. It allows using an array as a map
+     whose keys are tags. *)
+  val encode : tag -> int
 
   (**[compare] is a total order on tags. *)
   val compare : tag -> tag -> int
@@ -70,6 +79,9 @@ end = struct
 
   let print tag =
     MString.padded_index Lr1.n tag
+
+  let encode tag =
+    tag
 
   let compare (tag1 : tag) (tag2 : tag) =
     Int.compare tag1 tag2

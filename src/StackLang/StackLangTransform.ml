@@ -84,6 +84,11 @@ let cells i =
 
 module SpecializeState (X : sig val program : program end) = struct open X
 
+(* [find] is [lookup program]. *)
+
+let find =
+  index program
+
 (* [can_specialize label] determines whether it is desirable to create a
    specialized version of the routine labeled [label] for the situation
    where the current state is statically known.
@@ -93,7 +98,7 @@ module SpecializeState (X : sig val program : program end) = struct open X
    We obey the specialization hint transmitted to us by EmitStackLang. *)
 
 let can_specialize label =
-  let tblock = lookup program label in
+  let tblock = find label in
   match tblock.spec with
   | SpecAllowed ->
       (* If the register [state] does not appear among the registers needed by
@@ -129,7 +134,7 @@ let can_specialize label =
    them for the situation where the top stack cell contains a known tag. *)
 
 let can_inline_when_known_state label =
-  let tblock = lookup program label in
+  let tblock = find label in
   match tblock.hint with
   | Always
   | OnlyIfKnownState
@@ -140,7 +145,7 @@ let can_inline_when_known_state label =
       false
 
 let can_inline_when_known_stack label =
-  let tblock = lookup program label in
+  let tblock = find label in
   match tblock.hint with
   | Always
   | IfCells 1 ->
@@ -362,12 +367,12 @@ let rec spec_block env block =
       if env.state <> None && can_inline_when_known_state label then
         let tag = Option.get env.state in
         info "(spec) Inlining %s (state = %s)" (Label.export label) (print tag)
-        (spec_block env (lookup program label).block)
+        (spec_block env (find label).block)
 
       else if env.stack <> None && can_inline_when_known_stack label then
         let tag = Option.get env.stack in
         info "(spec) Inlining %s (stack = %s)" (Label.export label) (print tag)
-        (spec_block env (lookup program label).block)
+        (spec_block env (find label).block)
 
       else if env.state <> None && can_specialize label then begin
         let tag = Option.get env.state in
@@ -434,7 +439,7 @@ let spec_tblock tag tblock =
      inlining hint as the original routine. *)
 
 let spec_routine (label, tag) =
-  let block = spec_tblock tag (lookup program label) in
+  let block = spec_tblock tag (find label) in
   cfg := Label.Map.add (spec_label label tag) block !cfg
 
 let inspect_tblock tblock =
@@ -472,11 +477,16 @@ let specialize_state program =
 
 module CommutePushes (X : sig val program : program end) = struct open X
 
+(* [find] is [lookup program]. *)
+
+let find =
+  index program
+
 (* We maintain a set of discovered labels and a FIFO queue of labels that
    have been discovered but not yet processed. *)
 
-let discovered : Label.Set.t ref =
-  ref Label.Set.empty
+let discovered : unit LabelTable.t =
+  LabelTable.create 1023
 
 let waiting : label Queue.t =
   Queue.create()
@@ -485,8 +495,8 @@ let waiting : label Queue.t =
    the waiting queue if was not already discovered. *)
 
 let discover label =
-  if not (Label.Set.mem label !discovered) then begin
-    discovered := Label.Set.add label !discovered;
+  if not (LabelTable.mem discovered label) then begin
+    LabelTable.add discovered label ();
     Queue.add label waiting
   end
 
@@ -804,7 +814,7 @@ let rec transform_block env block : int * int * block =
         do_not_inline "(optm) Cannot inline (cyclic path)"
       else
 
-        let target = lookup program label in
+        let target = find label in
 
         let do_inline format =
           ksprintf (fun s ->
@@ -999,9 +1009,9 @@ let program =
   end;
   (* Process the waiting labels. *)
   MQueue.repeat waiting begin fun label ->
-    assert (Label.Set.mem label !discovered);
+    assert (LabelTable.mem discovered label);
     assert (not (Label.Map.mem label !cfg));
-    let tblock = lookup program label in
+    let tblock = find label in
     let tblock = transform_tblock label tblock in
     cfg := Label.Map.add label tblock !cfg;
   end;
@@ -1026,29 +1036,32 @@ let commute_pushes program =
    edge that originates in a [casetag] construct also confers in-degree 2,
    so as to forbid inlining this edge. *)
 
-let in_degree program =
+let in_degree program : int LabelTable.t =
 
-  (* Initialize a queue and a map of labels to degrees. *)
+  (* [find] is [lookup program]. *)
+  let find = index program in
+
+  (* Initialize a queue and a table of labels to degrees. *)
   let queue  : label Queue.t = Queue.create()
-  and degree : int Label.Map.t ref = ref Label.Map.empty in
+  and degree : int LabelTable.t = LabelTable.create 1023 in
 
   (* [tick incasetag label] increments the degree associated with [label]. If
      its previous degree was zero, then [label] is enqueued for exploration. *)
   let tick incasetag label =
     let d =
       try
-        Label.Map.find label !degree
+        LabelTable.find degree label
       with Not_found ->
         Queue.add label queue;
         0
     in
     let delta = if incasetag then 2 else 1 in
-    degree := Label.Map.add label (d + delta) !degree
+    LabelTable.replace degree label (d + delta)
   in
 
   (* [visit label] examines the block at address [label]. *)
   let visit label =
-    (lookup program label).block
+    (find label).block
     |> Block.jumps tick
   in
 
@@ -1057,7 +1070,7 @@ let in_degree program =
      inlined or considered unreachable. *)
   program.entry |> StringMap.iter (fun _name label ->
     Queue.add label queue;
-    degree := Label.Map.add label 2 !degree
+    LabelTable.replace degree label 2
   );
 
   (* Process the queue until it becomes empty. Return the final table. *)
@@ -1066,7 +1079,7 @@ let in_degree program =
     visit label
   done;
 
-  !degree
+  degree
 
 (* -------------------------------------------------------------------------- *)
 
@@ -1084,7 +1097,7 @@ let remove_unreachable_blocks program =
   Time.time "StackLang: removing unreachable blocks" @@ fun () ->
   let degree = in_degree program in
   let cfg = Label.Map.fold (fun label block accu ->
-    if Label.Map.mem label degree then
+    if LabelTable.mem degree label then
       Label.Map.add label block accu
     else
       accu
@@ -1105,6 +1118,11 @@ open X
 let start_time =
   Time.start()
 
+(* [find] is [lookup program]. *)
+
+let find =
+  index program
+
 (* Compute every label's in-degree. *)
 
 let degree =
@@ -1113,8 +1131,8 @@ let degree =
 (* We maintain a set of discovered labels and a FIFO queue of labels that
    have been discovered but not yet processed. *)
 
-let discovered : Label.Set.t ref =
-  ref Label.Set.empty
+let discovered : unit LabelTable.t =
+  LabelTable.create 1023
 
 let waiting : label Queue.t =
   Queue.create()
@@ -1123,8 +1141,8 @@ let waiting : label Queue.t =
    the waiting queue if was not already discovered. *)
 
 let discover label =
-  if not (Label.Set.mem label !discovered) then begin
-    discovered := Label.Set.add label !discovered;
+  if not (LabelTable.mem discovered label) then begin
+    LabelTable.add discovered label ();
     Queue.add label waiting
   end
 
@@ -1135,7 +1153,7 @@ let discover label =
    and destination blocks. *)
 
 let can_inline label target =
-  match (lookup program target).hint with
+  match (find target).hint with
   | OnlyIfKnownState ->
       (* This hint disallows inlining. *)
       false
@@ -1147,7 +1165,7 @@ let can_inline label target =
       (* In cautious mode, inlining is allowed only if both the source
          block and the destination mode carry [NoHint]. *)
       not cautious ||
-      (lookup program label).hint = NoHint
+      (find label).hint = NoHint
 
 (* -------------------------------------------------------------------------- *)
 
@@ -1164,14 +1182,14 @@ let rec inline_block label block =
          indirection; otherwise, keep the [jump] instruction. Note that the
          [target]'s in-degree cannot be 0, since we have reached an edge
          that leads to [target]. *)
-      if Label.Map.find target degree = 1
+      if LabelTable.find degree target = 1
       && can_inline label target then
         (* The type information associated with the target block is lost:
            we do not have a construct for inserting a type annotation in
            the middle of a block. *)
         info "(inlg) Inlining %s (in-degree 1, cautious = %b)"
           (Label.export target) cautious
-        (inline_block label (lookup program target).block)
+        (inline_block label (find target).block)
       else begin
         discover target;
         IJump target
@@ -1199,9 +1217,9 @@ let program =
   end;
   (* Process the waiting labels. *)
   MQueue.repeat waiting begin fun label ->
-    assert (Label.Set.mem label !discovered);
+    assert (LabelTable.mem discovered label);
     assert (not (Label.Map.mem label !cfg));
-    let tblock = lookup program label in
+    let tblock = find label in
     cfg := Label.Map.add label (inline_tblock label tblock) !cfg
   end;
   (* Done. *)
@@ -1241,6 +1259,11 @@ let inline cautious program =
    required analysis can be formulated as a partition refinement problem. *)
 
 module SpecializeToken (X : sig val program : program end) = struct open X
+
+(* [find] is [lookup program]. *)
+
+let find =
+  index program
 
 (* This flag controls internal debugging output. *)
 
@@ -1313,7 +1336,7 @@ let can_specialize_tblock tblock =
   Reg.Set.mem token tblock.needed
 
 let can_specialize label =
-  let tblock = lookup program label in
+  let tblock = find label in
   can_specialize_tblock tblock
 
 (* -------------------------------------------------------------------------- *)
@@ -2021,7 +2044,7 @@ let program =
   let cfg = ref Label.Map.empty in
   foreach vertex' begin fun v' ->
     let (label, env) = v' in
-    let tblock = lookup program label in
+    let tblock = find label in
     let block = spec_block env tblock.block in
     let tblock = { tblock with block } in
     cfg := Label.Map.add (name_vertex' v') tblock !cfg
@@ -2055,6 +2078,11 @@ let specialize_token program =
 
 module StopEarlier (X : sig val program : program end) = struct open X
 
+(* [find] is [lookup program]. *)
+
+let find =
+  index program
+
 (* [is_stop_block] recognizes a stop block. It may be applied to a block
    before or after this block has been transformed. *)
 
@@ -2070,7 +2098,7 @@ let rec is_stop_block block =
   | ITrace (_, block) ->
       is_stop_block block
   | IJump target ->
-      let target_block = (lookup program target).block in
+      let target_block = (find target).block in
       is_stop_block target_block
   | _ ->
       false
@@ -2096,7 +2124,7 @@ let rec transform_block block =
       (* [is_stop_block] is applied to an untransformed block. This
          is a consequence of the fact that we do not control in what
          order blocks are processed. *)
-      let target_block = (lookup program target).block in
+      let target_block = (find target).block in
       if is_stop_block target_block then
         transform_block target_block
       else

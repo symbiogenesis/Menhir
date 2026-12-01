@@ -371,6 +371,21 @@ let lookup program label : typed_block =
     Printf.eprintf "Argh! Cannot find label %s.\n%!" (Label.export label);
     assert false
 
+(* [index program] is a function that is equivalent to [lookup program]. It
+   is intended for a pass that looks up many labels in the fixed program
+   [program]: a hash table is built up front, so that each lookup takes
+   constant time. *)
+
+let index program : label -> typed_block =
+  let table = LabelTable.create (Label.Map.cardinal program.cfg) in
+  Label.Map.iter (LabelTable.add table) program.cfg;
+  fun label ->
+    try
+      LabelTable.find table label
+    with Not_found ->
+      (* Fail in the same way as [lookup]. *)
+      lookup program label
+
 (* [invariant program tag] returns the block type associated with [tag]. *)
 
 let invariant program tag : block_type =
@@ -417,9 +432,20 @@ let complete program (branches : tagbranch list) : tagbranch list =
    [casetag] construct has an implicit branch [_ -> IDead `Dynamic], they are
    redundant. *)
 
-let trim branches =
-  let keep (_, body) = match body with IDead `Dynamic -> false | _ -> true in
-  List.filter keep branches
+(* Trimming preserves sharing: if no branch is removed, then the list
+   [branches] itself is returned. *)
+
+let rec trim branches =
+  match branches with
+  | [] ->
+      branches
+  | ((_, body) as branch) :: rest ->
+      let rest' = trim rest in
+      match body with
+      | IDead `Dynamic ->
+          rest'
+      | _ ->
+          if rest' == rest then branches else branch :: rest'
 
 (* -------------------------------------------------------------------------- *)
 

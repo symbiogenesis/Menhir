@@ -69,8 +69,26 @@ let dcbox =
 
 (* The data constructor associated with a state (or tag). *)
 
-let statecon s =
-  dataprefix (sprintf "State%s" (Tag.print s))
+(* Because a tag can be mentioned in many places, the name of its data
+   constructor is memoized. *)
+
+module IntTable =
+  Hashtbl.Make(struct
+    type t = int
+    let equal (x : int) (y : int) = (x = y)
+    let hash (x : int) = x
+  end)
+
+let statecon : tag -> string =
+  let table = IntTable.create 1023 in
+  fun s ->
+    let i = Tag.encode s in
+    try
+      IntTable.find table i
+    with Not_found ->
+      let name = dataprefix (sprintf "State%s" (Tag.print s)) in
+      IntTable.add table i name;
+      name
 
 let estatecon s =
   EData (statecon s, [])
@@ -326,10 +344,12 @@ let () =
 
 (* Types for stack cells. *)
 
-(* This table keeps track of which cells are used. *)
+(* This table keeps track of which cells are used. It maps each of them to
+   the name of its type and to the name of its data constructor. (Because
+   these names are requested many times, they are computed just once.) *)
 
-module CellSet =
-  Set.Make(struct
+module CellMap =
+  Map.Make(struct
     open Invariant
     type t = cell
     let compare cell1 cell2 =
@@ -340,11 +360,8 @@ module CellSet =
       compare holds_state1 holds_state2
   end)
 
-let used =
-  ref CellSet.empty
-
-let use cell =
-  used := CellSet.add cell !used
+let used : (string * string) CellMap.t ref =
+  ref CellMap.empty
 
 (* The symbol [cell.symbol] determines the presence and type of the fields
    [semv], [startp], [endp]. It does not determine the presence of the [state]
@@ -365,21 +382,27 @@ let use cell =
 let bool2bit b =
   if b then "1" else "0"
 
+(* [cellnames cell] records the fact that the cell [cell] is used and returns
+   the name of its type and the name of its data constructor. *)
+
+let cellnames cell : string * string =
+  try
+    CellMap.find cell !used
+  with Not_found ->
+    let symbol = Invariant.symbol cell
+    and holds_state = Invariant.holds_state cell in
+    let suffix =
+      sprintf "%s_%s" (bool2bit holds_state) (Symbol.print true symbol)
+    in
+    let names = (tccell ^ suffix, dccell ^ suffix) in
+    used := CellMap.add cell names !used;
+    names
+
 let celltypename cell =
-  use cell;
-  let symbol = Invariant.symbol cell
-  and holds_state = Invariant.holds_state cell in
-  sprintf "%s%s_%s"
-    tccell (bool2bit holds_state)
-    (Symbol.print true symbol)
+  fst (cellnames cell)
 
 let celldataname cell =
-  use cell;
-  let symbol = Invariant.symbol cell
-  and holds_state = Invariant.holds_state cell in
-  sprintf "%s%s_%s"
-    dccell (bool2bit holds_state)
-    (Symbol.print true symbol)
+  snd (cellnames cell)
 
 let celltypedef cell =
   let symbol = Invariant.symbol cell
@@ -536,11 +559,30 @@ let statetypedef =
 (* The stack is the first argument. The other arguments, listed in the set
    [needed], come in the order determined by [elements]. *)
 
-let call callee needed =
-  EApp (exlab callee, exvar stack :: exvars (elements needed))
+(* A routine can be the target of many jumps, so the list of the registers
+   that it needs and the expression [jump label] are computed at most once
+   per label. *)
 
-let jump label =
-  call label (lookup program label).needed
+let needed_registers : label -> register list =
+  let table = LabelTable.create 1023 in
+  fun label ->
+    try
+      LabelTable.find table label
+    with Not_found ->
+      let rs = elements (lookup program label).needed in
+      LabelTable.add table label rs;
+      rs
+
+let jump : label -> expr =
+  let table = LabelTable.create 1023 in
+  fun label ->
+    try
+      LabelTable.find table label
+    with Not_found ->
+      let rs = needed_registers label in
+      let e = EApp (exlab label, exvar stack :: exvars rs) in
+      LabelTable.add table label e;
+      e
 
 (* -------------------------------------------------------------------------- *)
 
@@ -647,8 +689,39 @@ let blame prod =
      is expected to abort the parser, but does not do so.\n"
     (Production.print prod)
 
+(* [sites.(Production.encode prod)] is the number of places where the
+   semantic action of the production [prod] is invoked in the StackLang
+   program. A semantic action can be invoked in several places, because a
+   [reduce] routine can be inlined (that is, duplicated). *)
+
+let sites : int array =
+  let sites = Array.make Production.n 0 in
+  let rec visit block =
+    begin match block with
+    | IPrim (_, PrimOCamlAction (_, prod, _), _) ->
+        let i = Production.encode prod in
+        sites.(i) <- sites.(i) + 1
+    | _ ->
+        ()
+    end;
+    Block.iter visit block
+  in
+  Label.Map.iter (fun _label tblock -> visit tblock.block) program.cfg;
+  sites
+
+(* If a semantic action is invoked in exactly one place, then we mark its
+   definition [@inline]. Inlining it there duplicates no code, and saves a
+   function call per reduction, as well as the moves that are required to
+   set up this call and to save the live registers across it. (Without this
+   attribute, ocamlopt inlines a semantic action only if it is very small.)
+   A semantic action that is invoked in several places is not marked: we let
+   the OCaml compiler decide, so as to avoid an increase in code size. *)
+
 let actiondef prod =
   let action = Production.action prod in
+  let def =
+    if sites.(Production.encode prod) = 1 then def_inline else def
+  in
   def (actionname prod) (
     EFun (
       pactionparams action,
@@ -728,6 +801,39 @@ let function_type tblock : typescheme =
   local_scheme
     ([ tctail ] @ if1 polymorphic tcfinal)
     (marrow (tstack1 :: map reg (elements needed)) tfinal)
+
+(* -------------------------------------------------------------------------- *)
+
+(* [exhaustive_tags branches] determines whether the branches [branches] of
+   a [casetag] instruction cover every tag in [program.states]. It could be
+   defined as [Tag.Set.cardinal (covered branches) = Tag.Map.cardinal
+   program.states], provided every tag that appears in [branches] exists;
+   but it is invoked for every [casetag] instruction, whose branches can be
+   numerous, so we avoid building a set, and use an array of marks instead.
+   (No tag is marked outside of this function.) *)
+
+let exhaustive_tags : tagbranch list -> bool =
+  let n =
+    match Tag.Map.max_binding_opt program.states with
+    | None ->
+        0
+    | Some (tag, _) ->
+        Tag.encode tag + 1
+  in
+  let mark = Bytes.make n '\000' in
+  let set c (TagSingle tag, _) =
+    let i = Tag.encode tag in
+    if i < n then Bytes.set mark i c
+  in
+  fun branches ->
+    List.iter (set '\001') branches;
+    let exhaustive =
+      Tag.Map.for_all (fun tag _bty ->
+        Bytes.get mark (Tag.encode tag) = '\001'
+      ) program.states
+    in
+    List.iter (set '\000') branches;
+    exhaustive
 
 (* -------------------------------------------------------------------------- *)
 
@@ -903,8 +1009,7 @@ and def_regs bs rs =
   map (def_reg bs) rs
 
 and def_jump bs label =
-  let needed = (lookup program label).needed in
-  EApp (exlab label, exvar stack :: def_regs bs (elements needed))
+  EApp (exlab label, exvar stack :: def_regs bs (needed_registers label))
 
 (* In a [match] construct on a token, we run a risk that the data constructors
    of the type [token] be hidden by the user's prologue. (This has happened in
@@ -965,9 +1070,10 @@ and compile_default_branch odefault =
    the default branch can be omitted.) *)
 
 and compile_casetag r branches =
-  (* Make every branch explicit. *)
-  let branches = complete program branches in
-  (* Test if there is any branch whose body is [IDead `Dynamic]. *)
+  (* Test if there is any branch whose body is [IDead `Dynamic]. Such a
+     branch can be explicit or implicit: a tag that is not covered by
+     [branches] corresponds to an implicit branch whose body is
+     [IDead `Dynamic]. *)
   let dead_dynamic (_, body) =
     match body with IDead `Dynamic -> true | _ -> false
   in
@@ -977,7 +1083,7 @@ and compile_casetag r branches =
   (* If there is not, then create no default branch. This is equivalent
      to stating that every unlisted tag is provably dead. *)
   let default =
-    if List.exists dead_dynamic branches then
+    if List.exists dead_dynamic branches || not (exhaustive_tags branches) then
       [branch PWildcard call_assertfalse]
     else
       []
@@ -1015,14 +1121,21 @@ let def_block label =
 
 module G = struct
   type node = label
-  let count = ref 0
-  let index =
-    Label.Map.map (fun _block -> MInt.postincrement count) program.cfg
-  let n = !count
+  (* The labels are numbered in increasing order. *)
+  let n = Label.Map.cardinal program.cfg
+  let index : int LabelTable.t =
+    let index = LabelTable.create n in
+    let count = ref 0 in
+    Label.Map.iter (fun label _block ->
+      LabelTable.add index label (MInt.postincrement count)
+    ) program.cfg;
+    index
   let index label =
-    Label.Map.find label index
+    LabelTable.find index label
+  let find =
+    StackLang.index program
   let successors yield label =
-    Block.successors yield (lookup program label).block
+    Block.successors yield (find label).block
   let iter yield =
     Label.Map.iter (fun label _block -> yield label) program.cfg
 end
@@ -1075,7 +1188,7 @@ let () =
    definition must occur after [statetypedef] and after [blocks] above. *)
 
 let celltypedefs =
-  CellSet.fold (fun cell accu -> celltypedef cell :: accu) !used []
+  CellMap.fold (fun cell _names accu -> celltypedef cell :: accu) !used []
 
 (* -------------------------------------------------------------------------- *)
 

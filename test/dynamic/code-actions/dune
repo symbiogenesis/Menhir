@@ -1,0 +1,50 @@
+;; This test checks that the parsers produced by the code back-end at every
+;; optimization level behave exactly like the parser produced by the table
+;; back-end: same semantic values, same positions, same order of execution of
+;; the semantic actions, same syntax errors, same consumption of the input.
+;; See test.ml.
+
+(ocamllex lexer)
+
+;; The type of tokens is shared by all parsers.
+
+(rule (copy parser.mly tokens.mly))
+
+(menhir
+  (modules tokens)
+  (flags --only-tokens))
+
+;; The grammar is compiled in several ways.
+
+(rule (copy parser.mly parser_code_O0.mly))
+(rule (copy parser.mly parser_code_O1.mly))
+(rule (copy parser.mly parser_code_O2.mly))
+(rule (copy parser.mly parser_code_O2_st.mly))
+(rule (copy parser.mly parser_table.mly))
+
+(menhir
+  (modules parser_code_O0)
+  (flags --external-tokens Tokens -O 0))
+
+(menhir
+  (modules parser_code_O1)
+  (flags --external-tokens Tokens -O 1))
+
+(menhir
+  (modules parser_code_O2)
+  (flags --external-tokens Tokens -O 2))
+
+(menhir
+  (modules parser_code_O2_st)
+  (flags --external-tokens Tokens -O 2 --specialize-token))
+
+;; The code back-end supports only the simplified error-handling strategy,
+;; so the table back-end is instructed to use this strategy as well.
+
+(menhir
+  (modules parser_table)
+  (flags --external-tokens Tokens --table --strategy simplified))
+
+(test
+  (name test)
+  (libraries menhirLib))

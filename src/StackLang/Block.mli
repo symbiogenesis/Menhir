@@ -36,8 +36,19 @@ val select_branch : tag -> (tagpat * 'a) list -> 'a
 (* Visitors. *)
 
 (** [map f block] transforms the block [block] by applying the function [f]
-    to every immediate child. *)
+    to every immediate child. If [f] maps every child to itself (physically),
+    then [block] itself is returned. *)
 val map :  (block -> block) -> block -> block
+
+(** [map_shared f xs] is [List.map f xs]. The elements are transformed from
+    left to right. If [f] maps every element to itself (physically), then the
+    list [xs] itself is returned. *)
+val map_shared : ('a -> 'a) -> 'a list -> 'a list
+
+(** [branch_map_shared f branch] applies [f] to the body of the branch
+    [branch]. If [f] maps this body to itself (physically), then [branch]
+    itself is returned. *)
+val branch_map_shared : (block -> block) -> 'a * block -> 'a * block
 
 (** [iter f block] applies the function [f] to every immediate child of the
     block [block]. *)

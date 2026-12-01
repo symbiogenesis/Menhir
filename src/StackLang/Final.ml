@@ -21,3 +21,11 @@ let lub final1 final2 =
       Some final
   | Some nt1, Some nt2 ->
       if N.equal nt1 nt2 then Some final1 else None
+
+let compatible final1 final2 =
+  match final1, final2 with
+  | None, _
+  | _, None ->
+      true
+  | Some nt1, Some nt2 ->
+      N.equal nt1 nt2
