@@ -10,7 +10,13 @@ let header f =
 
 let debug = false
 
-let ls dir = Array.to_list (Sys.readdir dir)
+(* The order in which [Sys.readdir] lists the entries of a directory is
+   unspecified, and depends on the file system. We sort the entries, so that
+   the content of the generated files is deterministic. Without this, the
+   generated files would differ from the committed files [dune.auto] on some
+   machines, and [make depend] would fail there. *)
+
+let ls dir = List.sort String.compare (Array.to_list (Sys.readdir dir))
 
 let filter_suffix files suffix =
   List.filter (fun f -> Filename.check_suffix f suffix) files
