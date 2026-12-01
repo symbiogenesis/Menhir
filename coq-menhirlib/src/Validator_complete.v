@@ -15,7 +15,7 @@ Import ListNotations.
 Require Automaton.
 Require Import Alphabet Validator_classes.
 
-From Coq Require Import PArith.BinPos.
+From Coq Require Import Bool PArith.BinPos FSets.FMapFacts.
 
 Module Make(Import A:Automaton.T).
 
@@ -383,6 +383,161 @@ Definition non_terminal_closed :=
 Definition complete :=
   nullable_stable /\ first_stable /\ start_future /\ terminal_shift
   /\ end_reduce /\ non_terminal_goto /\ start_goto /\ non_terminal_closed.
+
+Local Definition productions_with_lhs (nt : nonterminal) : list production :=
+  filter (fun p => compare_eqb (prod_lhs p) nt) all_list.
+
+Module NonterminalComparableM <: ComparableM.
+  Definition t := nonterminal.
+  Global Instance tComparable : Comparable t := _.
+End NonterminalComparableM.
+Module NonterminalOrderedType := OrderedType_from_ComparableM NonterminalComparableM.
+Module ProductionMap := FMapAVL.Make NonterminalOrderedType.
+Module ProductionMapFacts := FMapFacts.WFacts_fun NonterminalOrderedType ProductionMap.
+
+Local Definition find_productions (index : ProductionMap.t (list production)) nt :=
+  match ProductionMap.find nt index with
+  | Some productions => productions
+  | None => []
+  end.
+
+Local Definition index_production index p :=
+  let nt := prod_lhs p in
+  ProductionMap.add nt (p :: find_productions index nt) index.
+
+(* Prepend in reverse production order, so each group preserves the
+   original order. The unit argument defers allocation after extraction. *)
+Local Definition production_index (_ : unit) :=
+  fold_left index_production (rev_append all_list []) (ProductionMap.empty _).
+
+Local Lemma find_index_production index p nt :
+  find_productions (index_production index p) nt =
+  if compare_eqb (prod_lhs p) nt then p :: find_productions index nt
+  else find_productions index nt.
+Proof.
+  unfold index_production, find_productions at 1.
+  destruct (compare_eqb (prod_lhs p) nt) eqn:H.
+  - apply compare_eqb_iff in H. subst nt.
+    now erewrite ProductionMapFacts.add_eq_o by apply NonterminalOrderedType.eq_refl.
+  - assert (Hneq : ~ NonterminalOrderedType.eq (prod_lhs p) nt).
+    { change (compare (prod_lhs p) nt <> Eq).
+      unfold compare_eqb in H. by destruct (compare (prod_lhs p) nt). }
+    now erewrite ProductionMapFacts.add_neq_o by exact Hneq.
+Qed.
+
+Local Lemma find_productions_fold ps index nt :
+  find_productions (fold_left index_production ps index) nt =
+  rev (filter (fun p => compare_eqb (prod_lhs p) nt) ps) ++
+  find_productions index nt.
+Proof.
+  induction ps as [|p ps IH] in index |- *; cbn [fold_left filter].
+  - reflexivity.
+  - rewrite IH find_index_production.
+    destruct (compare_eqb (prod_lhs p) nt); cbn [rev].
+    + by rewrite -app_assoc.
+    + reflexivity.
+Qed.
+
+Local Lemma production_filter_rev nt ps :
+  filter (fun p => compare_eqb (prod_lhs p) nt) (rev ps) =
+  rev (filter (fun p => compare_eqb (prod_lhs p) nt) ps).
+Proof.
+  induction ps as [|p ps IH]; cbn [rev filter].
+  - reflexivity.
+  - rewrite filter_app IH.
+    cbn [filter].
+    destruct (compare_eqb (prod_lhs p) nt); cbn [rev]; [reflexivity|by rewrite app_nil_r].
+Qed.
+
+Local Lemma find_productions_correct nt :
+  find_productions (production_index tt) nt = productions_with_lhs nt.
+Proof.
+  unfold production_index, productions_with_lhs.
+  rewrite find_productions_fold -rev_alt production_filter_rev rev_involutive.
+  by rewrite /find_productions ProductionMapFacts.empty_o app_nil_r.
+Qed.
+
+(* Share facts about the future across the productions of this nonterminal. *)
+Local Definition check_closed_nonterminal_item index im st nt fut lset :=
+  let nullable := nullable_word fut in
+  let first := first_word_set fut in
+  forallb (fun p =>
+    let expected := find_items_map im st p 0 in
+    ((if nullable then TerminalSet.subset lset expected else true) &&
+     TerminalSet.subset first expected)%bool)
+    (find_productions index nt).
+
+Local Lemma is_validator_closed_nonterminal_item index im st nt fut lookahead lset :
+  (forall p, prod_lhs p = nt -> In p (find_productions index nt)) ->
+  IsItemsMap im ->
+  TerminalSet.In lookahead lset ->
+  IsValidator
+    (forall p, prod_lhs p = nt ->
+       (if nullable_word fut then
+          state_has_future st p (future_of_prod p 0) lookahead
+        else True) /\
+       (forall lookahead2,
+          TerminalSet.In lookahead2 (first_word_set fut) ->
+          state_has_future st p (future_of_prod p 0) lookahead2))
+    (check_closed_nonterminal_item index im st nt fut lset).
+Proof.
+  intros Hgroup Him Hlookahead Hcheck p Hlhs.
+  unfold check_closed_nonterminal_item in Hcheck.
+  pose proof (Hgroup p Hlhs) as Hin.
+  pose proof (proj1 (forallb_forall _ _) Hcheck p Hin) as Hp.
+  apply andb_true_iff in Hp as [Hnullable Hfirst].
+  split.
+  - destruct (nullable_word fut); [|exact I].
+    eapply is_validator_state_has_future_subset; [exact Hlookahead|reflexivity|exact Him|exact Hnullable].
+  - intros lookahead2 Hfirstword.
+    eapply is_validator_state_has_future_subset; [exact Hfirstword|reflexivity|exact Him|exact Hfirst].
+Qed.
+
+Local Definition check_non_terminal_closed im :=
+  let index := production_index tt in
+  forallb_items im (fun st prod pos lset =>
+    match future_of_prod prod pos with
+    | NT nt :: fut => check_closed_nonterminal_item index im st nt fut lset
+    | _ => true
+    end).
+
+Local Lemma production_index_covers_every_production :
+  forall nt p, prod_lhs p = nt -> In p (find_productions (production_index tt) nt).
+Proof.
+  intros nt p <-. rewrite find_productions_correct. apply filter_In; split.
+  - apply all_list_forall.
+  - by rewrite /compare_eqb compare_refl.
+Qed.
+
+Local Lemma is_validator_non_terminal_closed_with_index index im :
+  (forall nt p, prod_lhs p = nt -> In p (find_productions index nt)) ->
+  IsItemsMap im ->
+  IsValidator non_terminal_closed
+    (forallb_items im (fun st prod pos lset =>
+      match future_of_prod prod pos with
+      | NT nt :: fut => check_closed_nonterminal_item index im st nt fut lset
+      | _ => true
+      end)).
+Proof.
+  intros Hgroup Him.
+  unfold non_terminal_closed.
+  eapply is_validator_forall_items.
+  - exact Him.
+  - intros. apply is_validator_true.
+  - intros st prod pos lookahead lset s fut Hlookahead Hfuture.
+    destruct s as [t|nt].
+    + apply is_validator_true.
+    + apply is_validator_closed_nonterminal_item; auto.
+Qed.
+
+Local Lemma is_validator_non_terminal_closed im :
+  IsItemsMap im -> IsValidator non_terminal_closed (check_non_terminal_closed im).
+Proof.
+  exact (is_validator_non_terminal_closed_with_index (production_index tt) im
+    production_index_covers_every_production).
+Qed.
+
+Local Hint Resolve is_validator_non_terminal_closed : typeclass_instances.
 
 Derive is_complete_0
 SuchThat (forall im, IsItemsMap im -> IsValidator complete (is_complete_0 im))

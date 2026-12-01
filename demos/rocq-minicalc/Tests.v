@@ -122,3 +122,52 @@ Example empty_lookaheads_fail_validation :
   IndexedValidator.indexed_is_complete (fun _ => nil) Parser.Aut.lookahead_ids
     Parser.Aut.indexed_items_of_state tt = false.
 Proof. vm_compute. reflexivity. Qed.
+
+Module NullableComplete := Nullable.MenhirLibParser.Complete.Valid.
+
+Example empty_production_index_has_no_group
+  (nt : Nullable.Gram.nonterminal) :
+  NullableComplete.find_productions (NullableComplete.ProductionMap.empty _) nt = [].
+Proof. reflexivity. Qed.
+
+Example missing_production_group_is_empty :
+  NullableComplete.find_productions
+    (NullableComplete.ProductionMap.add Nullable.Gram.count_a'nt
+      [Nullable.Gram.Prod'count_a'0] (NullableComplete.ProductionMap.empty _))
+    Nullable.Gram.count_c'nt = [].
+Proof. vm_compute. reflexivity. Qed.
+
+Example production_groups_preserve_order
+  (nt : Nullable.Gram.nonterminal) :
+  NullableComplete.find_productions (NullableComplete.production_index tt) nt =
+  filter (fun production =>
+    compare_eqb (Nullable.Gram.prod_lhs production) nt) all_list.
+Proof. destruct nt; vm_compute; reflexivity. Qed.
+
+Example second_start_requires_the_separator :
+  match Nullable.parse_b 5 nullable_end with
+  | NullableInter.Fail_pr_full _ (Nullable.EOF _) => true
+  | _ => false
+  end = true.
+Proof. vm_compute. reflexivity. Qed.
+
+Definition nullable_items :=
+  NullableComplete.indexed_items_map Nullable.Aut.lookahead_list
+    Nullable.Aut.lookahead_ids Nullable.Aut.indexed_items_of_state.
+
+Definition nullable_items_without_dot_zero :=
+  NullableComplete.StateProdPosMap.fold
+    (fun '(state, prod, dot) lookaheads acc =>
+      match dot with
+      | 0 => acc
+      | S _ => NullableComplete.StateProdPosMap.add (state, prod, dot) lookaheads acc
+      end)
+    nullable_items (NullableComplete.StateProdPosMap.empty _).
+
+Example nullable_production_groups_pass_closure :
+  NullableComplete.check_non_terminal_closed nullable_items = true.
+Proof. vm_compute. reflexivity. Qed.
+
+Example missing_dot_zero_items_fail_closure :
+  NullableComplete.check_non_terminal_closed nullable_items_without_dot_zero = false.
+Proof. vm_compute. reflexivity. Qed.
