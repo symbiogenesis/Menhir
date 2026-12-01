@@ -1,4 +1,4 @@
-# Menhir — The High-Speed Fork
+# Menhir - High-Speed Fork
 
 **A drop-in Menhir fork engineered for faster parse-table generation, leaner table and GLR runtimes, and rapid Rocq validation.**
 
