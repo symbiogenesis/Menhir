@@ -297,11 +297,46 @@ end
 
 (* -------------------------------------------------------------------------- *)
 
+(* A table of the tags that exist in the program. It is built once per
+   invocation of [wt] and allows [casetag] instructions to be examined
+   efficiently. *)
+
+type table = {
+  (* An array, indexed by [Tag.encode tag], which contains the same
+     information as the map [program.states]. An entry is [None] if
+     the corresponding tag does not exist. *)
+  info : (tag * block_type) option array;
+  (* A scratch array of Boolean marks, also indexed by [Tag.encode tag].
+     It is used (and reset) by [wt_casetag]. Outside [wt_casetag], no tag
+     is marked. *)
+  mark : Bytes.t;
+}
+
+let unmarked, marked =
+  '\000', '\001'
+
+let make_table program : table =
+  let n =
+    match Tag.Map.max_binding_opt program.states with
+    | None ->
+        0
+    | Some (tag, _) ->
+        Tag.encode tag + 1
+  in
+  let info = Array.make n None in
+  Tag.Map.iter (fun tag bty ->
+    info.(Tag.encode tag) <- Some (tag, bty)
+  ) program.states;
+  let mark = Bytes.make n unmarked in
+  { info; mark }
+
 (* The type-checking environment. *)
 
 type wt_env = {
   (* The program that is being checked. *)
   program : program;
+  (* The table of the tags that exist in the program. *)
+  table : table;
   (* The label of the block that is being checked. *)
   label : label;
   (* The instruction that is being checked. *)
@@ -320,6 +355,23 @@ open Invariant
 
 let wt_fail env format =
   Printf.ksprintf (fail env.program env.label env.pc) format
+
+(* [wt_invariant env tag] is equivalent to [invariant env.program tag]. It
+   uses the table [env.table], which is faster than a lookup in the map
+   [env.program.states]. If the tag [tag] does not exist, it falls back on
+   [invariant], which fails. *)
+
+let wt_invariant env tag : block_type =
+  let info = env.table.info in
+  let i = Tag.encode tag in
+  if i < Array.length info then
+    match info.(i) with
+    | Some (_, bty) ->
+        bty
+    | None ->
+        invariant env.program tag
+  else
+    invariant env.program tag
 
 (* -------------------------------------------------------------------------- *)
 
@@ -434,7 +486,7 @@ let wt_sync env =
          stack is consistent with the shape predicted by the invariant
          for this state. If so, we are effectively also [Sync 0], and
          we are happy. *)
-      wt_subtype env "sync check" (invariant env.program tag)
+      wt_subtype env "sync check" (wt_invariant env tag)
   | Unknown ->
       wt_fail env
         "The state and stack are out of sync (and the state is unknown).\n"
@@ -537,14 +589,14 @@ let wt_similar env expected actual =
    [sh2] are pointwise similar on a suffix whose length is the length of the
    shortest shape. The index [i] is a depth: depth 1 is the top of the stack. *)
 
+let rec compatible sh1 n1 sh2 n2 i n =
+  n < i ||
+  similar (get sh1 (n1 - i)) (get sh2 (n2 - i)) &&
+  compatible sh1 n1 sh2 n2 (i + 1) n
+
 let compatible sh1 sh2 =
   let n1, n2 = length sh1, length sh2 in
-  let n = if n1 < n2 then n1 else n2 in
-  let rec loop i =
-    n < i ||
-    similar (get sh1 (n1 - i)) (get sh2 (n2 - i)) && loop (i + 1)
-  in
-  loop 1
+  compatible sh1 n1 sh2 n2 1 (if n1 < n2 then n1 else n2)
 
 (* [wt_dead lower final bty] determines whether a branch in a [casetag]
    instruction is provably dead. [lower] is the part of the current stack with
@@ -552,10 +604,11 @@ let compatible sh1 sh2 =
    [bty] is the block type associated with the tag that guards this branch.
    The branch is provably dead if and only if one of [meet lower bty.stack]
    and [Final.lub final bty.final] is undefined. This function allocates no
-   memory; it is used to examine the (many) implicit branches of a [casetag]
-   instruction. Its agreement with [meet] and [Final.lub] is verified by an
-   assertion in [wt_casetag_branch] every time an explicit branch is
-   examined. *)
+   memory; it is used to examine the (many) branches of a [casetag]
+   instruction that are dead. Its agreement with [meet] and [Final.lub] is
+   verified in [wt_casetag_branch] every time an explicit branch is examined:
+   always when [wt_dead] returns [false], and in development builds when it
+   returns [true]. *)
 
 let wt_dead lower final bty =
   not (compatible lower bty.stack && Final.compatible final bty.final)
@@ -665,12 +718,12 @@ and wt_jump env context tblock =
 (* [wt_tblock] checks a typed block. Like [wt_block], it returns an updated
    block where dead branches have been removed. *)
 
-and wt_tblock program label tblock =
+and wt_tblock program table label tblock =
   let { block; block_type; _ } = tblock in
   let pc = block
   and current = block_type
   and sync = Synced 0 in
-  let env = { program; label; pc; current; sync } in
+  let env = { program; table; label; pc; current; sync } in
   let block = wt_block env block in
   { tblock with block }
 
@@ -712,29 +765,31 @@ and wt_casetag env branches : tagbranch list =
          are doing. *)
 
       (* Because this loop is executed once per tag and per [casetag]
-         instruction, it is kept cheap: an implicit branch is examined by
-         [wt_dead], which allocates no memory, and the covered tags are
-         recognized by walking the sorted list [covered] in step with the
-         traversal of [env.program.states], which enumerates the tags in
-         increasing order. (A covered tag necessarily appears in the map
-         [env.program.states]; otherwise, [wt_casetag_branch] would have
-         failed above.) *)
+         instruction, it is kept cheap: the tags are enumerated by scanning
+         the array [info]; the covered tags are recognized thanks to a mark;
+         and an implicit branch is examined by [wt_dead], which allocates no
+         memory. A covered tag necessarily exists (otherwise the call to
+         [wt_casetag_branch] above would have failed), so its code is a
+         valid index into the arrays [info] and [mark]. *)
 
       (* The new explicit branches are inserted in front of the list, in
-         decreasing order of tags. *)
+         decreasing order of tags; this is the order in which the function
+         [complete] would insert them. *)
 
-      let covered = ref (Tag.Set.elements (covered branches)) in
-      Tag.Map.fold (fun tag bty accu ->
-        match !covered with
-        | tag' :: rest when Tag.compare tag tag' = 0 ->
-            covered := rest;
-            accu
-        | _ ->
-            if wt_dead lower final bty then
-              (TagSingle tag, IDead `Static) :: accu
-            else
-              accu
-      ) env.program.states explicit
+      let { info; mark } = env.table in
+      let set c (TagSingle tag, _) = Bytes.set mark (Tag.encode tag) c in
+      List.iter (set marked) branches;
+      let accu = ref explicit in
+      for i = 0 to Array.length info - 1 do
+        match info.(i) with
+        | Some (tag, bty) ->
+            if Bytes.get mark i = unmarked && wt_dead lower final bty then
+              accu := (TagSingle tag, IDead `Static) :: !accu
+        | None ->
+            ()
+      done;
+      List.iter (set unmarked) branches;
+      !accu
 
   | Constant tag ->
       (* This [ICaseTag] instruction inspects the [state] register,
@@ -760,31 +815,44 @@ and wt_casetag_branch env lower upper final (tagpat, block) : tagbranch =
      then the branch is provably dead. *)
 
   let TagSingle tag = tagpat in
-  let bty = invariant env.program tag in
+  let bty = wt_invariant env tag in
   tagpat,
-  match meet lower bty.stack, Final.lub final bty.final with
-  | None, _
-  | _, None ->
-      (* A provably dead tag, due either to a mismatch of the stack shapes
-         or a mismatch of the final types. Replace the body of this branch
-         with a DEAD instruction. *)
-      assert (wt_dead lower final bty);
-      IDead `Static
-  | Some lower', Some final' ->
-      assert (not (wt_dead lower final bty));
-      let lower, final = lower', final' in
-      (* A live branch. *)
-      let stack = append lower upper in
-      let current = { stack; final } in
-      let env = { env with current } in
-      (* Check the body of this branch. *)
-      wt_block env block
+  if wt_dead lower final bty then begin
+    (* A provably dead tag, due either to a mismatch of the stack shapes
+       or a mismatch of the final types. Replace the body of this branch
+       with a DEAD instruction. *)
+    (* Once a branch has been found dead, it remains explicit, so it is
+       examined again every time the program is checked. This is why
+       [wt_dead] is used here. In a development build, we verify that it
+       agrees with [meet] and [Final.lub]. *)
+    assert (
+      Profile.release ||
+      match meet lower bty.stack, Final.lub final bty.final with
+      | None, _ | _, None -> true
+      | Some _, Some _ -> false
+    );
+    IDead `Static
+  end
+  else
+    match meet lower bty.stack, Final.lub final bty.final with
+    | Some lower, Some final ->
+        (* A live branch. *)
+        let stack = append lower upper in
+        let current = { stack; final } in
+        let env = { env with current } in
+        (* Check the body of this branch. *)
+        wt_block env block
+    | None, _
+    | _, None ->
+        (* [wt_dead] agrees with [meet] and [Final.lub]. *)
+        assert false
 
 (* [wt] checks a program. *)
 
 let wt program =
   Time.time "StackLang: checking well-typedness" @@ fun () ->
-  let cfg = Label.Map.mapi (wt_tblock program) program.cfg in
+  let table = make_table program in
+  let cfg = Label.Map.mapi (wt_tblock program table) program.cfg in
   { program with cfg }
 
 let wt program =
