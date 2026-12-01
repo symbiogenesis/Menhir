@@ -647,8 +647,39 @@ let blame prod =
      is expected to abort the parser, but does not do so.\n"
     (Production.print prod)
 
+(* [sites.(Production.encode prod)] is the number of places where the
+   semantic action of the production [prod] is invoked in the StackLang
+   program. A semantic action can be invoked in several places, because a
+   [reduce] routine can be inlined (that is, duplicated). *)
+
+let sites : int array =
+  let sites = Array.make Production.n 0 in
+  let rec visit block =
+    begin match block with
+    | IPrim (_, PrimOCamlAction (_, prod, _), _) ->
+        let i = Production.encode prod in
+        sites.(i) <- sites.(i) + 1
+    | _ ->
+        ()
+    end;
+    Block.iter visit block
+  in
+  Label.Map.iter (fun _label tblock -> visit tblock.block) program.cfg;
+  sites
+
+(* If a semantic action is invoked in exactly one place, then we mark its
+   definition [@inline]. Inlining it there duplicates no code, and saves a
+   function call per reduction, as well as the moves that are required to
+   set up this call and to save the live registers across it. (Without this
+   attribute, ocamlopt inlines a semantic action only if it is very small.)
+   A semantic action that is invoked in several places is not marked: we let
+   the OCaml compiler decide, so as to avoid an increase in code size. *)
+
 let actiondef prod =
   let action = Production.action prod in
+  let def =
+    if sites.(Production.encode prod) = 1 then def_inline else def
+  in
   def (actionname prod) (
     EFun (
       pactionparams action,

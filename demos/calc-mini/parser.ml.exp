@@ -63,7 +63,7 @@ let _menhir_action_1 =
 # 64 "demos/calc-mini/parser.ml"
      : (int))
 
-let _menhir_action_2 =
+let[@inline] _menhir_action_2 =
   fun e ->
     (* expr -> LPAREN expr RPAREN *)
     (
@@ -72,7 +72,7 @@ let _menhir_action_2 =
 # 73 "demos/calc-mini/parser.ml"
      : (int))
 
-let _menhir_action_3 =
+let[@inline] _menhir_action_3 =
   fun e1 e2 ->
     (* expr -> expr PLUS expr *)
     (
@@ -81,7 +81,7 @@ let _menhir_action_3 =
 # 82 "demos/calc-mini/parser.ml"
      : (int))
 
-let _menhir_action_4 =
+let[@inline] _menhir_action_4 =
   fun e1 e2 ->
     (* expr -> expr TIMES expr *)
     (
@@ -90,7 +90,7 @@ let _menhir_action_4 =
 # 91 "demos/calc-mini/parser.ml"
      : (int))
 
-let _menhir_action_5 =
+let[@inline] _menhir_action_5 =
   fun e ->
     (* main -> expr EOL *)
     (

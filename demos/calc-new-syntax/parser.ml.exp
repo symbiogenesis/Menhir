@@ -81,7 +81,7 @@ let _menhir_action_01 =
   fun _1 ->
     (_1 : (int))
 
-let _menhir_action_02 =
+let[@inline] _menhir_action_02 =
   fun _1_inlined1 ->
     let x = _1_inlined1 in
     (
@@ -90,7 +90,7 @@ let _menhir_action_02 =
 # 91 "demos/calc-new-syntax/parser.ml"
      : (int))
 
-let _menhir_action_03 =
+let[@inline] _menhir_action_03 =
   fun _1 x ->
     let f = 
 # 86 "demos/calc-new-syntax/parser.mly"
@@ -103,11 +103,11 @@ let _menhir_action_03 =
 # 104 "demos/calc-new-syntax/parser.ml"
      : (int))
 
-let _menhir_action_04 =
+let[@inline] _menhir_action_04 =
   fun _1 ->
     (_1 : (int))
 
-let _menhir_action_05 =
+let[@inline] _menhir_action_05 =
   fun _1 _1_inlined1 sum ->
     let elem = _1_inlined1 in
     let op = 
@@ -121,7 +121,7 @@ let _menhir_action_05 =
 # 122 "demos/calc-new-syntax/parser.ml"
      : (int))
 
-let _menhir_action_06 =
+let[@inline] _menhir_action_06 =
   fun _1 _1_inlined1 sum ->
     let elem = _1_inlined1 in
     let op = 
@@ -139,7 +139,7 @@ let _menhir_action_07 =
   fun _1 ->
     (_1 : (int))
 
-let _menhir_action_08 =
+let[@inline] _menhir_action_08 =
   fun _1 elem sum ->
     let op = 
 # 70 "demos/calc-new-syntax/parser.mly"
@@ -152,7 +152,7 @@ let _menhir_action_08 =
 # 153 "demos/calc-new-syntax/parser.ml"
      : (int))
 
-let _menhir_action_09 =
+let[@inline] _menhir_action_09 =
   fun _1 elem sum ->
     let op = 
 # 71 "demos/calc-new-syntax/parser.mly"
@@ -165,7 +165,7 @@ let _menhir_action_09 =
 # 166 "demos/calc-new-syntax/parser.ml"
      : (int))
 
-let _menhir_action_10 =
+let[@inline] _menhir_action_10 =
   fun _1 _2 ->
     (_1 : (int))
 
