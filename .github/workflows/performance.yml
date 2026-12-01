@@ -69,13 +69,17 @@ jobs:
             opam exec -- dune build --root "$checkout" --profile release @install
             opam exec -- make -C "$checkout/coq-menhirlib" -j"$(nproc)"
           done
+          baseline_short=$(git rev-parse --short "$baseline")
+          baseline_subject=$(git log -1 --format=%s "$baseline")
+          candidate_short=$(git rev-parse --short HEAD)
+          candidate_subject=$(git log -1 --format=%s HEAD)
           {
             echo '## Menhir performance comparison'
             echo
-            echo "- Baseline: $(git rev-parse "$baseline")"
-            echo "- Candidate: $(git rev-parse HEAD)"
-            echo "- Runner: $(uname -sm), OCaml $(opam exec -- ocamlopt -version), Dune $(opam exec -- dune --version)"
-            echo "- Pairs per workload: $RUNS"
+            echo "- **Baseline:** \`$baseline_short\` — $baseline_subject"
+            echo "- **Candidate:** \`$candidate_short\` — $candidate_subject"
+            echo "- **Environment:** $(uname -sm) · OCaml $(opam exec -- ocamlopt -version) · Dune $(opam exec -- dune --version) · Rocq $(opam var rocq-core:version) (Stdlib $(opam var rocq-stdlib:version))"
+            echo "- **Method:** Median of $RUNS alternating paired runs per workload (lower time and memory are better; negative % and >1× mean faster)"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Compare parser generation and runtime

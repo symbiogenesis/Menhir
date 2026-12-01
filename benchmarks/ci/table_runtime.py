@@ -8,6 +8,8 @@ from statistics import median
 import subprocess
 from tempfile import TemporaryDirectory
 
+from report import format_bytes, format_pct, format_seconds, format_time_change
+
 
 BENCHMARKS = Path(__file__).resolve().parents[1]
 WORKLOADS = {"calc": "Calc", "json": "JSON"}
@@ -70,14 +72,16 @@ def main() -> None:
             "baseline": build(args.baseline_checkout.resolve(), Path(directory) / "baseline"),
             "candidate": build(args.candidate_checkout.resolve(), Path(directory) / "candidate"),
         }
-        print("### Native table parser runtime\n")
-        print(f"Median of {args.runs} paired runs. Each run parses {VALUES:,} values {PARSES} times.")
-        print()
+        print("\n### Running OCaml table parsers\n")
         print(
-            "| Workload | Baseline CPU (s) | Candidate CPU (s) | "
-            "Baseline allocated (bytes) | Candidate allocated (bytes) |"
+            f"Native CPU time and heap allocations for {PARSES} parses of {VALUES:,} values each "
+            f"across {args.runs} paired runs. Semantic results and input consumption were verified.\n"
         )
-        print("| --- | ---: | ---: | ---: | ---: |")
+        print(
+            "| Workload | Baseline CPU | Candidate CPU | CPU change | "
+            "Baseline alloc | Candidate alloc | Alloc change |"
+        )
+        print("| --- | ---: | ---: | ---: | ---: | ---: | ---: |")
         for workload, name in WORKLOADS.items():
             samples = {variant: [] for variant in executables}
             for pair in range(args.runs):
@@ -87,8 +91,10 @@ def main() -> None:
             baseline_cpu, baseline_allocated = (median(column) for column in zip(*samples["baseline"]))
             candidate_cpu, candidate_allocated = (median(column) for column in zip(*samples["candidate"]))
             print(
-                f"| {name} | {baseline_cpu:.4f} | {candidate_cpu:.4f} | "
-                f"{baseline_allocated:,.0f} | {candidate_allocated:,.0f} |"
+                f"| {name} | {format_seconds(baseline_cpu)} | {format_seconds(candidate_cpu)} | "
+                f"{format_time_change(baseline_cpu, candidate_cpu)} | "
+                f"{format_bytes(baseline_allocated)} | {format_bytes(candidate_allocated)} | "
+                f"{format_pct(baseline_allocated, candidate_allocated)} |"
             )
 
 

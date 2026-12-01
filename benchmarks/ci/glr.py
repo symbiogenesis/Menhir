@@ -9,6 +9,8 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
+from report import format_bytes, format_duration, format_pct, format_time_change
+
 
 def write_grammar(path):
     # The unused-on-input branches make the automaton large without changing
@@ -67,8 +69,8 @@ def build(checkout, directory):
 
 def measure(executable, workload, parses):
     output = subprocess.check_output([executable, workload, str(parses)], text=True)
-    cpu_seconds, words = map(float, output.split())
-    return cpu_seconds / parses, words / parses
+    cpu_seconds, allocated_bytes = map(float, output.split())
+    return cpu_seconds / parses, allocated_bytes / parses
 
 
 def main():
@@ -81,10 +83,10 @@ def main():
         parser.error("--runs must be positive")
 
     workloads = [
-        ("short", "Deterministic, 2 tokens", 30_000),
-        ("long", "Deterministic, 100,001 tokens", 20),
-        ("fork", "Ambiguous, 100 operands", 8),
-        ("fork-long", "Ambiguous, 100 operands with 16 padding tokens per operator", 8),
+        ("short", "Deterministic (2 tokens)", 30_000),
+        ("long", "Deterministic (100,001 tokens)", 20),
+        ("fork", "Ambiguous (100 operands)", 8),
+        ("fork-long", "Ambiguous (100 operands, 16-token padding)", 8),
     ]
     with TemporaryDirectory(prefix="menhir-glr-") as temporary:
         directory = Path(temporary)
@@ -92,14 +94,14 @@ def main():
             "baseline": build(args.baseline_checkout.resolve(), directory / "baseline"),
             "candidate": build(args.candidate_checkout.resolve(), directory / "candidate"),
         }
-        print("### GLR parser runtime\n")
+        print("\n### Running GLR parsers\n")
         print(
-            f"Median of {args.runs} paired samples. Each sample checks the semantic "
-            "result and consumes the full input.\n"
+            f"Per-parse CPU time and heap allocations across {args.runs} paired runs. "
+            "Semantic results and full input consumption were verified.\n"
         )
         print(
-            "| Workload | Parses per sample | Baseline CPU µs/parse | Candidate CPU µs/parse "
-            "| Speedup | Baseline words/parse | Candidate words/parse |"
+            "| Workload | Baseline CPU | Candidate CPU | CPU change | "
+            "Baseline alloc | Candidate alloc | Alloc change |"
         )
         print("| --- | ---: | ---: | ---: | ---: | ---: | ---: |")
         for workload, label, parses in workloads:
@@ -108,13 +110,13 @@ def main():
                 order = ("baseline", "candidate") if run % 2 == 0 else ("candidate", "baseline")
                 for variant in order:
                     samples[variant].append(measure(executables[variant], workload, parses))
-            baseline_cpu, baseline_words = map(median, zip(*samples["baseline"]))
-            candidate_cpu, candidate_words = map(median, zip(*samples["candidate"]))
-            speedup = baseline_cpu / candidate_cpu
+            baseline_cpu, baseline_allocated = map(median, zip(*samples["baseline"]))
+            candidate_cpu, candidate_allocated = map(median, zip(*samples["candidate"]))
             print(
-                f"| {label} | {parses:,} | {baseline_cpu * 1e6:.3f} | "
-                f"{candidate_cpu * 1e6:.3f} | {speedup:.2f}× | "
-                f"{baseline_words:,.0f} | {candidate_words:,.0f} |"
+                f"| {label} | {format_duration(baseline_cpu)} | {format_duration(candidate_cpu)} | "
+                f"{format_time_change(baseline_cpu, candidate_cpu)} | "
+                f"{format_bytes(baseline_allocated)} | {format_bytes(candidate_allocated)} | "
+                f"{format_pct(baseline_allocated, candidate_allocated)} |"
             )
 
 

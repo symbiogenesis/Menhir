@@ -55,9 +55,9 @@ let () =
   in
   parse ();
   Gc.full_major ();
-  let start_words = Gc.allocated_bytes () in
+  let start_bytes = Gc.allocated_bytes () in
   let start_cpu = cpu_time () in
   for _ = 1 to parses do parse () done;
   let seconds = cpu_time () -. start_cpu in
-  let words = (Gc.allocated_bytes () -. start_words) /. float_of_int (Sys.word_size / 8) in
-  Printf.printf "%.9f %.0f\n" seconds words
+  let allocated = Gc.allocated_bytes () -. start_bytes in
+  Printf.printf "%.9f %.0f\n" seconds allocated

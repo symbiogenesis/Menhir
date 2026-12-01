@@ -8,6 +8,8 @@ import tempfile
 import time
 from pathlib import Path
 
+from report import format_seconds, format_time_change
+
 
 GRAMMARS = (
     ("SystemVerilog", "sysver"),
@@ -73,13 +75,17 @@ def main():
             print(f"Benchmarking {label}", file=sys.stderr, flush=True)
             grammar = Path("test/static/good") / f"{stem}.mly"
             baseline, candidate = benchmark(binaries, grammar, output, args.runs)
-            change = 100 * (candidate / baseline - 1)
-            rows.append(f"| {label} | {baseline:.3f} s | {candidate:.3f} s | {change:+.1f}% |")
+            rows.append(
+                f"| {label} | {format_seconds(baseline)} | {format_seconds(candidate)} | "
+                f"{format_time_change(baseline, candidate)} |"
+            )
 
-    print("### OCaml table generation\n")
-    print(f"Each build ran {args.runs} times per grammar. Build order alternated across pairs.")
-    print("Generated `.ml` and `.mli` files matched byte for byte.\n")
-    print("| Grammar | Baseline median | Candidate median | Change |")
+    print("\n### Generating OCaml parse tables\n")
+    print(
+        f"Elapsed time for `menhir --table` across {args.runs} paired runs. "
+        "Generated `.ml` and `.mli` files matched byte for byte.\n"
+    )
+    print("| Grammar | Baseline | Candidate | Change |")
     print("| --- | ---: | ---: | ---: |")
     print("\n".join(rows))
 

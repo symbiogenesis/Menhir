@@ -8,6 +8,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from report import format_seconds, format_time_change
+
 
 def prepare(checkout: Path, fixtures: Path, output: Path) -> list[str]:
     output.mkdir()
@@ -61,10 +63,17 @@ def main() -> None:
 
     baseline = statistics.median(samples["baseline"])
     candidate = statistics.median(samples["candidate"])
-    print("\n### Rocq safety validation")
-    print("\n| Workload | Baseline VM time | Candidate VM time |")
-    print("| --- | ---: | ---: |")
-    print(f"| CompCert 3.18 | {baseline:.3f} s | {candidate:.3f} s |")
+    print("\n### Validating Rocq parsers\n")
+    print(
+        f"Rocq VM time (`Eval vm_compute`) for `safe_validator` across {args.runs} paired runs "
+        "(verified `= true`).\n"
+    )
+    print("| Workload | Baseline | Candidate | Change |")
+    print("| --- | ---: | ---: | ---: |")
+    print(
+        f"| CompCert 3.18 safety validator | {format_seconds(baseline)} | "
+        f"{format_seconds(candidate)} | {format_time_change(baseline, candidate)} |"
+    )
 
 
 if __name__ == "__main__":
