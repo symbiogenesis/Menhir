@@ -15,6 +15,8 @@ Import ListNotations.
 Require Automaton.
 Require Import Alphabet Validator_classes.
 
+From Coq Require Import PArith.BinPos.
+
 Module Make(Import A:Automaton.T).
 
 (** We instantiate some sets/map. **)
@@ -390,5 +392,136 @@ Proof. intros im. subst is_complete_0. instantiate (1:=fun im => _). apply _. Qe
 Definition is_complete (_:unit) := is_complete_0 (items_map ()).
 Lemma complete_is_validator : IsValidator complete (is_complete ()).
 Proof. by apply complete_0_is_validator. Qed.
+
+Definition lookahead_set (lookaheads : list terminal) : TerminalSet.t :=
+  fold_left (fun acc t => TerminalSet.add t acc) lookaheads TerminalSet.empty.
+
+Local Definition add_item acc st prod pos data :=
+  let key := (st, prod, pos) in
+  let old := match StateProdPosMap.find key acc with
+             | Some x => x | None => TerminalSet.empty end in
+  StateProdPosMap.add key (TerminalSet.union data old) acc.
+
+(** Generated completeness proofs can share the terminal set for each lookahead list. *)
+Definition expand_item (lookaheads : positive -> list terminal) (item : (production * nat * positive)%type) :=
+  let '(prod, pos, id) := item in
+  {| prod_item := prod; dot_pos_item := pos; lookaheads_item := lookaheads id |}.
+
+(* A positive key identifies the sequence of bit branches ending at [xH]. *)
+Inductive lookahead_cache :=
+| CacheEmpty
+| CacheNode (zero : lookahead_cache) (here : option TerminalSet.t) (one : lookahead_cache).
+
+Fixpoint lookup_cache (id : positive) (cache : lookahead_cache) {struct cache} : option TerminalSet.t :=
+  match cache with
+  | CacheEmpty => None
+  | CacheNode zero here one =>
+    match id with
+    | xO rest => lookup_cache rest zero
+    | xH => here
+    | xI rest => lookup_cache rest one
+    end
+  end.
+
+Fixpoint insert_cache (id : positive) (data : TerminalSet.t) (cache : lookahead_cache) :=
+  let '(zero, here, one) := match cache with
+    | CacheEmpty => (CacheEmpty, None, CacheEmpty)
+    | CacheNode zero here one => (zero, here, one)
+    end in
+  match id with
+  | xO rest => CacheNode (insert_cache rest data zero) here one
+  | xH => CacheNode zero (Some data) one
+  | xI rest => CacheNode zero here (insert_cache rest data one)
+  end.
+
+Local Lemma lookup_insert_same id data cache :
+  lookup_cache id (insert_cache id data cache) = Some data.
+Proof. induction id in cache |- *; destruct cache; cbn; auto. Qed.
+
+Local Lemma lookup_insert_other id key data cache :
+  id <> key -> lookup_cache key (insert_cache id data cache) = lookup_cache key cache.
+Proof.
+  revert key cache.
+  induction id as [id IH|id IH|]; intros [key|key|] [|zero here one] H;
+    cbn; try reflexivity; try contradiction; apply IH; congruence.
+Qed.
+
+Local Definition cache_sets lookaheads ids cache :=
+  fold_left (fun acc id => insert_cache id (lookahead_set (lookaheads id)) acc)
+    ids cache.
+
+Local Definition find_lookaheads lookaheads cache id :=
+  match lookup_cache id cache with
+  | Some data => data
+  | None => lookahead_set (lookaheads id)
+  end.
+
+Local Definition cache_agrees lookaheads cache :=
+  forall id data, lookup_cache id cache = Some data -> data = lookahead_set (lookaheads id).
+
+Local Lemma cache_sets_agrees lookaheads ids cache :
+  cache_agrees lookaheads cache -> cache_agrees lookaheads (cache_sets lookaheads ids cache).
+Proof.
+  intros Hvalid. induction ids as [|id ids IH] in cache, Hvalid |- *; [exact Hvalid|].
+  cbn [cache_sets fold_left]. apply IH.
+  intros key data Hfind.
+  destruct (Pos.eq_dec id key) as [<-|Hne].
+  - rewrite lookup_insert_same in Hfind. now injection Hfind.
+  - rewrite (lookup_insert_other id key _ _ Hne) in Hfind. eapply Hvalid; eassumption.
+Qed.
+
+Local Definition add_indexed_item lookaheads cache state acc (item : (production * nat * positive)%type) :=
+  let '(prod, pos, id) := item in
+  add_item acc state prod pos (find_lookaheads lookaheads cache id).
+
+Definition indexed_items_map lookaheads ids (items : state -> list (production * nat * positive)) :=
+  let cache := cache_sets lookaheads ids (CacheEmpty) in
+  fold_left (fun acc state =>
+    fold_left (add_indexed_item lookaheads cache state) (items state) acc
+  ) all_list (StateProdPosMap.empty TerminalSet.t).
+
+Local Lemma indexed_fold_correct lookaheads cache state items :
+  cache_agrees lookaheads cache ->
+  forall acc,
+    fold_left (add_indexed_item lookaheads cache state) items acc =
+    fold_left (fun acc item =>
+      add_item acc state (prod_item item) (dot_pos_item item)
+        (lookahead_set (lookaheads_item item))
+    ) (map (expand_item lookaheads) items) acc.
+Proof.
+  intros Hvalid. induction items as [|[[prod pos] id] items IH]; intro acc.
+  - reflexivity.
+  - cbn [map fold_left add_indexed_item expand_item prod_item dot_pos_item lookaheads_item].
+    assert (Hset : find_lookaheads lookaheads cache id = lookahead_set (lookaheads id)).
+    { unfold find_lookaheads.
+      destruct (lookup_cache id cache) as [data|] eqn:Hfind;
+        [eapply Hvalid; eassumption|reflexivity]. }
+    rewrite Hset. apply IH.
+Qed.
+
+Lemma indexed_items_map_correct lookaheads ids items :
+  (forall state, items_of_state state = map (expand_item lookaheads) (items state)) ->
+  indexed_items_map lookaheads ids items = items_map ().
+Proof.
+  intros Hitems.
+  unfold indexed_items_map, items_map.
+  assert (Hcache : cache_agrees lookaheads (cache_sets lookaheads ids CacheEmpty)).
+  { apply cache_sets_agrees. intros id data. discriminate. }
+  generalize (StateProdPosMap.empty TerminalSet.t).
+  induction (all_list : list state) as [|state states IH]; intro acc.
+  - reflexivity.
+  - cbn [fold_left]. rewrite (Hitems state). rewrite (indexed_fold_correct _ _ _ _ Hcache). apply IH.
+Qed.
+
+Definition indexed_is_complete lookaheads ids items (_ : unit) :=
+  is_complete_0 (indexed_items_map lookaheads ids items).
+
+Lemma indexed_is_complete_correct lookaheads ids items :
+  (forall state, items_of_state state = map (expand_item lookaheads) (items state)) ->
+  indexed_is_complete lookaheads ids items = is_complete.
+Proof.
+  intros Hitems. unfold indexed_is_complete, is_complete.
+  rewrite (indexed_items_map_correct _ _ _ Hitems). reflexivity.
+Qed.
 
 End Make.

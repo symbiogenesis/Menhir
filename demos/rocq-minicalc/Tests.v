@@ -104,3 +104,21 @@ Example state_prefix_check_matches_exhaustive_reference :
         (NullableSafe.is_prefix_pred required
           (NullableSafe.head_states_of_state source))) all_list) all_list = true.
 Proof. vm_compute. reflexivity. Qed.
+
+Module IndexedValidator := Parser.MenhirLibParser.Complete.Valid.
+
+Example absent_lookup_entries_use_the_original_sets :
+  IndexedValidator.indexed_is_complete Parser.Aut.lookahead_list nil
+    Parser.Aut.indexed_items_of_state tt = true.
+Proof. vm_compute. reflexivity. Qed.
+
+Example duplicate_lookup_entries_preserve_validation :
+  IndexedValidator.indexed_is_complete Parser.Aut.lookahead_list
+    (List.app Parser.Aut.lookahead_ids Parser.Aut.lookahead_ids)
+    Parser.Aut.indexed_items_of_state tt = true.
+Proof. vm_compute. reflexivity. Qed.
+
+Example empty_lookaheads_fail_validation :
+  IndexedValidator.indexed_is_complete (fun _ => nil) Parser.Aut.lookahead_ids
+    Parser.Aut.indexed_items_of_state tt = false.
+Proof. vm_compute. reflexivity. Qed.

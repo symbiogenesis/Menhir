@@ -13,3 +13,6 @@ arithmetic precedence and associativity, the remaining input after an accepted
 prefix, syntax rejection, fuel exhaustion, and the safety validator's state
 prefix checks.
 A second grammar exercises nullable productions with multiple start symbols.
+
+The completeness tests exercise missing and repeated cache identifiers.
+An altered certificate with empty lookahead lists must fail validation.

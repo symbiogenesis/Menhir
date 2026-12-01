@@ -413,32 +413,33 @@ module Run () = struct
   let write_items f =
     if not Settings.rocq_no_complete then
       begin
-        let get_lookaheadset_id =
-          let memo = ref TerminalSetMap.empty in
-          let next_id = ref 1 in
-          fun lookaheadset ->
-            let lookaheadset =
-              if TerminalSet.mem Terminal.sharp lookaheadset then TerminalSet.universe
-              else lookaheadset
-            in
-            try TerminalSetMap.find lookaheadset !memo
-            with Not_found ->
-              let id = sprintf "lookahead_set_%d" !next_id in
+        let next_id = ref 1 in
+        let memo = ref TerminalSetMap.empty in
+        let get_lookaheadset_id lookaheadset =
+          let lookaheadset =
+            if TerminalSet.mem Terminal.sharp lookaheadset then TerminalSet.universe
+            else lookaheadset
+          in
+          match TerminalSetMap.find_opt lookaheadset !memo with
+          | Some id ->
+              id
+          | None ->
+              let id = !next_id in
               memo := TerminalSetMap.add lookaheadset id !memo;
               incr next_id;
-              fprintf f "Definition %s : list terminal :=\n  [" id;
+              fprintf f "Definition lookahead_set_%d : list terminal :=\n  [" id;
               let first = ref true in
               TerminalSet.iter (fun lookahead ->
-                if !first then first := false
-                else fprintf f "; ";
+                if !first then first := false else fprintf f "; ";
                 fprintf f "%s" (print_term lookahead)
               ) lookaheadset;
-              fprintf f "]%%list.\nExtract Inlined Constant %s => \"assert false\".\n\n" id;
+              fprintf f "]%%list.\n";
+              fprintf f "Extract Inlined Constant lookahead_set_%d => \"assert false\".\n\n" id;
               id
         in
         let b = Buffer.create 256 in
         lr1_iter_nonfinal (fun node ->
-          bprintf b "Definition items_of_state_%d : list item :=\n" (Lr1.encode node);
+          bprintf b "Definition indexed_items_of_state_%d : list (production * nat * positive) :=\n" (Lr1.encode node);
           bprintf b "  [ ";
           let first = ref true in
           Item.Map.iter (fun item lookaheads ->
@@ -446,20 +447,41 @@ module Run () = struct
             if not (Production.is_start prod) then begin
                 if !first then first := false
                 else bprintf b ";\n    ";
-                bprintf b "{| prod_item := %s; dot_pos_item := %d; lookaheads_item := %s |}"
-                        (print_prod prod) pos (get_lookaheadset_id lookaheads);
+                bprintf b "(%s, %d, %d%%positive)"
+                  (print_prod prod) pos (get_lookaheadset_id lookaheads);
             end
-          )  (Lr0.CLR1.closure (Lr0.ALR1.export (Lr1.state node)));
+          ) (Lr0.CLR1.closure (Lr0.ALR1.export (Lr1.state node)));
           bprintf b " ]%%list.\n";
-          bprintf b "Extract Inlined Constant items_of_state_%d => \"assert false\".\n\n" (Lr1.encode node)
+          bprintf b "Extract Inlined Constant indexed_items_of_state_%d => \"assert false\".\n\n"
+            (Lr1.encode node)
         );
         Buffer.output_buffer f b;
 
-        fprintf f "Definition items_of_state (s:state) : list item :=\n";
+        let ids = List.init (!next_id - 1) (fun index -> index + 1) in
+        fprintf f "Definition lookahead_list (id : positive) : list terminal :=\n";
+        fprintf f "  match id with\n";
+        List.iter (fun id ->
+          fprintf f "  | %d%%positive => lookahead_set_%d\n" id id
+        ) ids;
+        fprintf f "  | _ => []%%list\n";
+        fprintf f "  end.\n";
+        fprintf f "Extract Inlined Constant lookahead_list => \"fun _ -> assert false\".\n\n";
+        let printed_ids = List.map (sprintf "%d%%positive") ids in
+        fprintf f "Definition lookahead_ids : list positive :=\n  [%s]%%list.\n"
+          (String.concat "; " printed_ids);
+        fprintf f "Extract Inlined Constant lookahead_ids => \"assert false\".\n\n";
+
+        fprintf f "Definition indexed_items_of_state (s:state) : list (production * nat * positive) :=\n";
         fprintf f "  match s with\n";
         lr1_iter_nonfinal (fun node ->
-          fprintf f "  | %s => items_of_state_%d\n" (print_st node) (Lr1.encode node));
+          fprintf f "  | %s => indexed_items_of_state_%d\n" (print_st node) (Lr1.encode node));
         fprintf f "  end.\n";
+        fprintf f "Extract Inlined Constant indexed_items_of_state => \"fun _ -> assert false\".\n\n";
+
+        fprintf f "Definition items_of_state (s:state) : list item :=\n";
+        fprintf f "  List.map (fun '(prod, pos, id) =>\n";
+        fprintf f "    {| prod_item := prod; dot_pos_item := pos; lookaheads_item := lookahead_list id |})\n";
+        fprintf f "    (indexed_items_of_state s).\n"
       end
     else
       fprintf f "Definition items_of_state (s:state): list item := []%%list.\n";
@@ -503,7 +525,14 @@ module Run () = struct
       begin
         fprintf f "Theorem complete:\n";
         fprintf f "  MenhirLibParser.complete_validator tt = true.\n";
-        fprintf f "Proof eq_refl true<:MenhirLibParser.complete_validator tt = true.\n\n";
+        fprintf f "Proof.\n";
+        fprintf f "  pose (validate := MenhirLibParser.Complete.Valid.indexed_is_complete\n";
+        fprintf f "    Aut.lookahead_list Aut.lookahead_ids Aut.indexed_items_of_state).\n";
+        fprintf f "  assert (Heq : validate = MenhirLibParser.complete_validator).\n";
+        fprintf f "  { apply MenhirLibParser.Complete.Valid.indexed_is_complete_correct. reflexivity. }\n";
+        fprintf f "  refine (eq_ind _ (fun check : unit -> bool => check tt = true) _ _ Heq).\n";
+        fprintf f "  exact (eq_refl true <: validate tt = true).\n";
+        fprintf f "Qed.\n\n";
       end;
 
     ProductionMap.iter (fun prod node ->
