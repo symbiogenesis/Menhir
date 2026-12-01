@@ -172,8 +172,8 @@ let[@inline] get4 (s : string) (i : int) : int =
   let c = c land 0b1111 in
   c
 
-let get8 =
-  read
+let[@inline] get8 (s : string) (i : int) : int =
+  read s i
 
 let[@inline] get16 (s : string) (i : int) : int =
   let j = 2 * i in

@@ -26,10 +26,8 @@ type displacement =
    function undoes this. *)
 
 let[@inline] decode (displacement : displacement) : int =
-  if displacement land 1 = 0 then
-    displacement lsr 1
-  else
-    -(displacement lsr 1)
+  let s = -(displacement land 1) in
+  ((displacement lsr 1) lxor s) - s
 
 (* -------------------------------------------------------------------------- *)
 

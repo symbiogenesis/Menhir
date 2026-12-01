@@ -570,15 +570,198 @@ module Make (T : TABLE) = struct
     | Rejected ->
         raise Error
 
+  (* Unlogged fast path for [entry], [loop], and [loop_handle]: keep the loop
+     pure-functional over minor-heap [env] values (avoiding long-lived mutable
+     records and OCaml major-heap write barriers) and skip intermediate
+     checkpoint allocations. *)
+
   let loop : 'a . ?strategy:strategy -> supplier -> 'a checkpoint -> 'a =
     fun ?(strategy=`Legacy) read checkpoint ->
       (* As with [offer] and [resume], the engine runs with [semantic_value].
          Restore the input checkpoint's result type when it accepts. *)
-      Obj.magic (run_to_completion strategy read (Obj.magic checkpoint))
+      let checkpoint : semantic_value checkpoint = Obj.magic checkpoint in
+      let result : semantic_value =
+        if log then
+          run_to_completion strategy read checkpoint
+        else
+          let rec mono_discard stack current : semantic_value =
+            let triple = read () in
+            mono_check_default { error = false; triple; stack; current }
+          and mono_check_default env : semantic_value =
+            T.default_reduction
+              env.current
+              mono_reduce
+              mono_check_error
+              env
+          and mono_check_error env : semantic_value =
+            if env.error then
+              mono_error env
+            else
+              let (token, _, _) = env.triple in
+              T.action
+                env.current
+                (T.token2terminal token)
+                (T.token2value token)
+                mono_shift
+                mono_reduce
+                mono_initiate
+                env
+          and mono_shift env please_discard _terminal value s' : semantic_value =
+            let (_, startp, endp) = env.triple in
+            let stack = {
+              state = env.current;
+              semv = value;
+              startp;
+              endp;
+              next = env.stack;
+            } in
+            if please_discard then
+              mono_discard stack s'
+            else
+              mono_check_default { env with stack; current = s' }
+          and mono_reduce env prod : semantic_value =
+            if T.is_start prod then
+              env.stack.semv
+            else
+              let stack = T.semantic_action prod env in
+              let current = T.goto_prod stack.state prod in
+              mono_check_default { env with stack; current }
+          and mono_initiate env : semantic_value =
+            mono_error { env with error = true }
+          and mono_error env : semantic_value =
+            T.action
+              env.current
+              T.error_terminal
+              T.error_value
+              mono_error_shift
+              mono_error_reduce
+              mono_error_fail
+              env
+          and mono_error_shift env please_discard terminal value s' : semantic_value =
+            let please_discard =
+              match strategy with `Legacy -> please_discard | `Simplified -> false
+            in
+            mono_shift env please_discard terminal value s'
+          and mono_error_reduce env prod : semantic_value =
+            mono_reduce env prod
+          and mono_error_fail env : semantic_value =
+            match strategy with
+            | `Simplified ->
+                raise Error
+            | `Legacy ->
+                let cell = env.stack in
+                let next = cell.next in
+                if next == cell then
+                  raise Error
+                else
+                  mono_error { env with stack = next; current = cell.state }
+          in
+          match checkpoint with
+          | InputNeeded env ->
+              mono_discard env.stack env.current
+          | Shifting (_, env, please_discard) ->
+              if please_discard then
+                mono_discard env.stack env.current
+              else
+                mono_check_default env
+          | AboutToReduce (env, prod) ->
+              mono_reduce env prod
+          | HandlingError env ->
+              mono_error env
+          | Accepted v ->
+              v
+          | Rejected ->
+              raise Error
+      in
+      Obj.magic result
 
   let entry strategy (s : state) lexer lexbuf : semantic_value =
     let initial = lexbuf.Lexing.lex_curr_p in
-    run_to_completion strategy (lexer_lexbuf_to_supplier lexer lexbuf) (start s initial)
+    if log then
+      run_to_completion strategy (lexer_lexbuf_to_supplier lexer lexbuf) (start s initial)
+    else
+      let rec empty = {
+        state = s;
+        semv = T.error_value;
+        startp = initial;
+        endp = initial;
+        next = empty;
+      } in
+      let rec mono_discard stack current : semantic_value =
+        let token = lexer lexbuf in
+        let startp = lexbuf.Lexing.lex_start_p
+        and endp = lexbuf.Lexing.lex_curr_p in
+        mono_check_default { error = false; triple = (token, startp, endp); stack; current }
+      and mono_check_default env : semantic_value =
+        T.default_reduction
+          env.current
+          mono_reduce
+          mono_check_error
+          env
+      and mono_check_error env : semantic_value =
+        if env.error then
+          mono_error env
+        else
+          let (token, _, _) = env.triple in
+          T.action
+            env.current
+            (T.token2terminal token)
+            (T.token2value token)
+            mono_shift
+            mono_reduce
+            mono_initiate
+            env
+      and mono_shift env please_discard _terminal value s' : semantic_value =
+        let (_, startp, endp) = env.triple in
+        let stack = {
+          state = env.current;
+          semv = value;
+          startp;
+          endp;
+          next = env.stack;
+        } in
+        if please_discard then
+          mono_discard stack s'
+        else
+          mono_check_default { env with stack; current = s' }
+      and mono_reduce env prod : semantic_value =
+        if T.is_start prod then
+          env.stack.semv
+        else
+          let stack = T.semantic_action prod env in
+          let current = T.goto_prod stack.state prod in
+          mono_check_default { env with stack; current }
+      and mono_initiate env : semantic_value =
+        mono_error { env with error = true }
+      and mono_error env : semantic_value =
+        T.action
+          env.current
+          T.error_terminal
+          T.error_value
+          mono_error_shift
+          mono_error_reduce
+          mono_error_fail
+          env
+      and mono_error_shift env please_discard terminal value s' : semantic_value =
+        let please_discard =
+          match strategy with `Legacy -> please_discard | `Simplified -> false
+        in
+        mono_shift env please_discard terminal value s'
+      and mono_error_reduce env prod : semantic_value =
+        mono_reduce env prod
+      and mono_error_fail env : semantic_value =
+        match strategy with
+        | `Simplified ->
+            raise Error
+        | `Legacy ->
+            let cell = env.stack in
+            let next = cell.next in
+            if next == cell then
+              raise Error
+            else
+              mono_error { env with stack = next; current = cell.state }
+      in
+      mono_discard empty s
 
   (* ------------------------------------------------------------------------ *)
 
@@ -586,18 +769,18 @@ module Make (T : TABLE) = struct
      its failure continuation, without letting Menhir do its own traditional
      error-handling (which involves popping the stack, etc.). *)
 
-  let rec loop_handle succeed fail read checkpoint =
+  let rec loop_handle_logged succeed fail read checkpoint =
     match checkpoint with
     | InputNeeded _ ->
         let triple = read() in
         let checkpoint = offer checkpoint triple in
-        loop_handle succeed fail read checkpoint
+        loop_handle_logged succeed fail read checkpoint
     | Shifting _
     | AboutToReduce _ ->
         (* Which strategy is passed to [resume] here is irrelevant,
            since this checkpoint is not [HandlingError _]. *)
         let checkpoint = resume checkpoint in
-        loop_handle succeed fail read checkpoint
+        loop_handle_logged succeed fail read checkpoint
     | HandlingError _
     | Rejected ->
         (* The parser has detected an error. Invoke the failure continuation. *)
@@ -606,6 +789,81 @@ module Make (T : TABLE) = struct
         (* The parser has succeeded and produced a semantic value. Invoke the
            success continuation. *)
         succeed v
+
+  let loop_handle succeed fail read checkpoint =
+    if log then
+      loop_handle_logged succeed fail read checkpoint
+    else
+      let raw : semantic_value checkpoint = Obj.magic checkpoint in
+      let rec mono_handle_discard stack current : semantic_value checkpoint =
+        let triple = read () in
+        mono_handle_check_default { error = false; triple; stack; current }
+      and mono_handle_check_default env : semantic_value checkpoint =
+        T.default_reduction
+          env.current
+          mono_handle_reduce
+          mono_handle_check_error
+          env
+      and mono_handle_check_error env : semantic_value checkpoint =
+        if env.error then
+          HandlingError env
+        else
+          let (token, _, _) = env.triple in
+          T.action
+            env.current
+            (T.token2terminal token)
+            (T.token2value token)
+            mono_handle_shift
+            mono_handle_reduce
+            mono_handle_initiate
+            env
+      and mono_handle_shift env please_discard _terminal value s' : semantic_value checkpoint =
+        let (_, startp, endp) = env.triple in
+        let stack = {
+          state = env.current;
+          semv = value;
+          startp;
+          endp;
+          next = env.stack;
+        } in
+        if please_discard then
+          mono_handle_discard stack s'
+        else
+          mono_handle_check_default { env with stack; current = s' }
+      and mono_handle_reduce env prod : semantic_value checkpoint =
+        if T.is_start prod then
+          Accepted env.stack.semv
+        else
+          let stack = T.semantic_action prod env in
+          let current = T.goto_prod stack.state prod in
+          mono_handle_check_default { env with stack; current }
+      and mono_handle_initiate env : semantic_value checkpoint =
+        HandlingError { env with error = true }
+      in
+      let outcome =
+        match raw with
+        | InputNeeded env ->
+            mono_handle_discard env.stack env.current
+        | Shifting (_, env, please_discard) ->
+            if please_discard then
+              mono_handle_discard env.stack env.current
+            else
+              mono_handle_check_default env
+        | AboutToReduce (env, prod) ->
+            mono_handle_reduce env prod
+        | HandlingError _
+        | Rejected ->
+            raw
+        | Accepted _ ->
+            raw
+      in
+      match outcome with
+      | Accepted v ->
+          succeed (Obj.magic v)
+      | (HandlingError _ | Rejected) as err ->
+          fail (Obj.magic err)
+      | InputNeeded _ | Shifting _ | AboutToReduce _ ->
+          assert false
 
   (* ------------------------------------------------------------------------ *)
 
