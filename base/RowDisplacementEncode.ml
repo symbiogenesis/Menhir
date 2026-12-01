@@ -372,20 +372,6 @@ end = struct
 
   let width table = V.width table.occupancy
 
-  (* [valid v a] determines whether the address [a] is valid with respect
-     to the vector [v], that is, less than the length of this vector. *)
-
-  let[@inline] valid v a =
-    assert (0 <= a);
-    a < V.length v
-
-  (* [get' v a] reads the vector [v] at address [a]. If this address is
-     out of bounds then an empty word is returned. *)
-
-  let[@inline] get' v a =
-    assert (0 <= a);
-    if valid v a then V.get v a else A.empty
-
   (* [set_mask v a mask] updates the word at address [a] in the vector [v]
      by setting the bits in [mask]. These bits must not be set already. *)
 

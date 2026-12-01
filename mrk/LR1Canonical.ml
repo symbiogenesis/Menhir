@@ -75,9 +75,6 @@ let entry : node ProductionMap.t =
 
 (* Expose the transitions of the LR(1) automaton. *)
 
-let[@inline] transition symbol (i : node) : node =
-  encode (Lr0.ALR1.transition symbol (state i))
-
 let transitions (i : node) : node SymbolMap.t =
   Lr0.ALR1.map_transitions (state i) encode
 
