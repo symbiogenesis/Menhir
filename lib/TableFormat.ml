@@ -113,8 +113,9 @@ module type TABLES = sig
 end
 
 (**This signature extends {!TABLES} with direct access to the packed
-   representation of the tables that the LR engine consults at every step.
-   It is used as an argument to [TableInterpreter.Make].
+   representation of the tables that the LR engine consults at every step,
+   and with a table of semantic actions whose calling convention suits the
+   engine. It is used as an argument to [TableInterpreter.Make].
 
    Each of the values below is the packed integer array that underlies the
    accessor function of the same name in {!TABLES}. For instance,
@@ -153,5 +154,19 @@ module type PACKED_TABLES = sig
      compressed goto table. *)
   val packed_goto_displacement: PackedIntArray.t
   val packed_goto_data: PackedIntArray.t
+
+  (**The semantic action table, again, under a different calling convention.
+     A semantic action consults only two components of the environment that
+     it receives, namely the stack and the current state. (It needs the
+     current state only if it is the action of an epsilon production.) In
+     this table, an action expects these two components as two separate
+     arguments, so the engine can call it without allocating an environment.
+     Thus, [semantic_action.(i) env] is [stack_action.(i) env.stack
+     env.current]. The convention is otherwise as described in
+     [EngineTypes]. Like [semantic_action], this table contains ONLY
+     NON-START PRODUCTIONS, so the indexing is off by [start]. *)
+  val stack_action: ((int, Obj.t) EngineTypes.stack ->
+                     int ->
+                     (int, Obj.t) EngineTypes.stack) array
 
 end

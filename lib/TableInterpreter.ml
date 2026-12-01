@@ -276,6 +276,18 @@ end
 
 (* -------------------------------------------------------------------------- *)
 
+(* The generated code contains just one copy of the semantic actions, in the
+   table [stack_action]. The table [semantic_action] is obtained by applying
+   the following function to it. *)
+
+let semantic_action_of_stack_action actions =
+  Array.map (fun action ->
+    fun (env : _ EngineTypes.env) ->
+      action env.EngineTypes.stack env.EngineTypes.current
+  ) actions
+
+(* -------------------------------------------------------------------------- *)
+
 (* [unpack k s i] reads the element at index [i] in the packed integer array
    [(k, s)]. *)
 
@@ -305,7 +317,9 @@ let[@inline] unpack2 dk ds ak as_ (i : int) (j : int) : int =
    continuation. Here, the tables are known to be packed integer arrays, so
    they are read in line, and the engine is written in direct style. The only
    unknown functions that remain are [token2terminal], [token2value], the
-   semantic actions, and the token supplier.
+   semantic actions, and the token supplier. Furthermore, a semantic action
+   is called through the table [T.stack_action], whose calling convention
+   does not require an environment.
 
    The functions that do not participate in the main loop are inherited from
    [Engine.Make], so they are the same by construction. *)
@@ -364,7 +378,7 @@ module Make (T : TableFormat.PACKED_TABLES) = struct
   let ga_k, ga_s = T.packed_goto_data
   let width = T.terminal_count
   let start_productions = T.start
-  let semantic_action = T.semantic_action
+  let stack_action = T.stack_action
   let token2terminal = T.token2terminal
   let token2value = T.token2value
   let error_terminal = T.error_terminal
@@ -392,6 +406,9 @@ module Make (T : TableFormat.PACKED_TABLES) = struct
      - [unpack2 gd_k gd_s ga_k ga_s s (unpack lhs_k lhs_s prod) - 1] is
        [ET.goto_prod s prod], the target of the transition out of [s]
        labeled with the left-hand side of [prod].
+
+     - [stack_action.(prod - start_productions) env.stack env.current] is
+       [ET.semantic_action prod env].
 
      This mirrors [MakeEngineTable] above. *)
 
@@ -489,7 +506,9 @@ module Make (T : TableFormat.PACKED_TABLES) = struct
     fun env prod ->
       if log then
         Log.reduce_or_accept prod;
-      let stack = semantic_action.(prod - start_productions) env in
+      let stack =
+        stack_action.(prod - start_productions) env.stack env.current
+      in
       let current =
         unpack2 gd_k gd_s ga_k ga_s stack.state (unpack lhs_k lhs_s prod) - 1
       in
@@ -610,12 +629,12 @@ module Make (T : TableFormat.PACKED_TABLES) = struct
      from a checkpoint [InputNeeded env] where [env.stack] is [stack] and
      [env.current] is [current].
 
-     The intermediate checkpoints are not allocated. An environment is not
-     allocated either, except when a semantic action is called. This is
-     possible because, during such a run, the [error] flag is false, and the
-     last token is not needed in between two semantic actions, so the state
-     of the automaton boils down to the triple of [triple], [stack], and
-     [current].
+     Neither the intermediate checkpoints nor the environments that they
+     would contain are allocated. This is possible because, during such a
+     run, the [error] flag is false, so the state of the automaton boils down
+     to the triple of [triple], [stack], and [current], and because a
+     semantic action needs just [stack] and [current]. An environment is
+     built only when an error is detected.
 
      These functions do not log, so they must not be used when [log] is
      true. *)
@@ -650,8 +669,7 @@ module Make (T : TableFormat.PACKED_TABLES) = struct
         if param < start_productions then
           Accepted (Obj.obj stack.semv)
         else
-          let env = { error = false; triple; stack; current } in
-          let stack = semantic_action.(param - start_productions) env in
+          let stack = stack_action.(param - start_productions) stack current in
           let current =
             unpack2 gd_k gd_s ga_k ga_s stack.state (unpack lhs_k lhs_s param) - 1
           in

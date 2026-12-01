@@ -95,11 +95,6 @@ let fendp =
 let fnext =
   field "next"
 
-let fstack =
-  field "stack"
-
-let fcurrent =
-  field "current"
 
 let entry =
   interpreter_submodule_name ^ ".entry"
@@ -236,29 +231,18 @@ let reducebody prod =
     fnext, EVar stack;                  (* this is the stack after popping *)
   ]
 
-(* This is the body of the semantic action associated with production
-   [prod]. It takes just one parameter, namely the environment [env]. *)
+(* This is the semantic action associated with production [prod]. It takes
+   two parameters, namely the stack and the current state, which are the
+   only two components of the engine's environment that it needs. (See the
+   field [stack_action] in [TableFormat.PACKED_TABLES].) Thus, the engine
+   does not have to allocate an environment in order to call it. *)
 
-let semantic_action prod =
-  let env = prefix "env" in
-  EFun (
-    [ PVar env ],
+(* In fact, the current state is needed only if this is an epsilon
+   production. Otherwise, the variable [state] is bound again by the
+   pattern produced by [reducecellparams] above. *)
 
-    (* Access the stack and current state via the environment. *)
-
-    (* In fact, the current state needs be bound here only if this is
-       an epsilon production. Otherwise, the variable [state] will be
-       bound by the pattern produced by [reducecellparams] above. *)
-
-    ELet (
-
-      [ PVar stack, ERecordAccess (EVar env, fstack) ] @
-        (if Production.length prod = 0 then [ PVar state, ERecordAccess (EVar env, fcurrent) ] else []),
-
-      reducebody prod
-
-    )
-  )
+let stack_action prod =
+  EFun ([ PVar stack; PVar state ], reducebody prod)
 
 (* Export the number of start productions. *)
 
@@ -434,10 +418,21 @@ let lhs =
   Production.init @@ fun prod ->
   Nonterminal.encode (Production.nt prod)
 
+let stack_action =
+  def "stack_action" @@
+  (* Non-start productions only. *)
+  EArray (Production.mapx stack_action)
+
+(* The table [semantic_action], which the signature [TableFormat.TABLES]
+   requires, and where every action expects an environment, is derived from
+   the table [stack_action]. *)
+
 let semantic_action =
   def "semantic_action" @@
-  (* Non-start productions only. *)
-  EArray (Production.mapx semantic_action)
+  EApp (
+    EVar (runtimelib ^ ".TableInterpreter.semantic_action_of_stack_action"),
+    [ EVar "stack_action" ]
+  )
 
 (* -------------------------------------------------------------------------- *)
 
@@ -873,6 +868,7 @@ let program =
            function may need to access the table that is defined above it. The
            semantic actions come first so as to avoid a name collision. *)
         List.map valdef (
+          stack_action ::
           semantic_action ::
           def "terminal_count" (EIntConst (Terminal.n - 1)) ::
           token2terminal ::

@@ -25,6 +25,18 @@ module MakeEngineTable
    its own, distinct [Error] exception. This is consistent with the code-based
    back-end. *)
 
+(**[semantic_action_of_stack_action] converts a table of semantic actions that
+   expect a stack and a current state into a table of semantic actions that
+   expect an environment. The generated code uses it to define the field
+   [semantic_action] in terms of the field [stack_action]; see
+   [TableFormat.PACKED_TABLES]. *)
+val semantic_action_of_stack_action:
+  (('state, 'semantic_value) EngineTypes.stack ->
+   'state ->
+   ('state, 'semantic_value) EngineTypes.stack) array ->
+  (('state, 'semantic_value, 'token) EngineTypes.env ->
+   ('state, 'semantic_value) EngineTypes.stack) array
+
 (**This functor builds an LR engine out of the generated tables. Its
    sub-module [ET] is [MakeEngineTable (T)]. The engine has the same
    observable behavior as [Engine.Make (ET)], but is faster, because it
