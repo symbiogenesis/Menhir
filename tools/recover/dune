@@ -1,0 +1,6 @@
+(executable
+  (name main)
+  (public_name menhir-recover)
+  (package menhir)
+  (libraries vendored_fix menhirSdk)
+)

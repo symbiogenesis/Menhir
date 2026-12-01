@@ -1,0 +1,20 @@
+(ocamllex
+  (modules lexer)
+)
+
+(rule
+  (targets parser.ml parser.mli parser.cmly)
+  (deps parser.mly)
+  (action
+    (run menhir --table --inspection --cmly %{deps})))
+
+(rule
+  (target recovery.ml)
+  (deps parser.cmly)
+  (action
+    (with-stdout-to %{target}
+      (run menhir-recover %{deps}))))
+
+(test
+  (name test)
+  (libraries menhirLib))
