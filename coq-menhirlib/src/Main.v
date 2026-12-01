@@ -21,6 +21,8 @@ Module Correct := Interpreter_correct.Make Aut Inter.
 Module Complete := Interpreter_complete.Make Aut Inter.
 
 Definition complete_validator:unit->bool := Complete.Valid.is_complete.
+Local Lemma complete_validator_eq : complete_validator = Complete.Valid.is_complete.
+Proof. reflexivity. Qed.
 Definition safe_validator:unit->bool := ValidSafe.is_safe.
 Definition parse (safe:safe_validator ()=true) init log_n_steps buffer :
   parse_result (symbol_semantic_type (NT (start_nt init))):=
@@ -51,7 +53,8 @@ Theorem parse_complete
   | Timeout_pr => 2^log_n_steps < pt_size tree
   end.
 Proof.
-  intros. now apply Complete.parse_complete, Complete.Valid.complete_is_validator.
+  intros Hcomplete tree. rewrite complete_validator_eq in Hcomplete.
+  now apply Complete.parse_complete, Complete.Valid.complete_is_validator.
 Qed.
 
 (** Unambiguity theorem. **)
