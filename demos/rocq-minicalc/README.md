@@ -9,5 +9,7 @@ This is a toy demo of the Rocq backend of `menhir`.
 This micro-grammar recognizes arithmetic expressions : numbers, idents, `+` `*` `-` `/` and parentheses.
 We provide a hand-written lexer and an example that displays `OK` during compilation.
 Run `make test` to compile regression proofs for the completeness certificate,
-arithmetic precedence and associativity, syntax rejection, and fuel exhaustion.
+arithmetic precedence and associativity, the remaining input after an accepted
+prefix, syntax rejection, fuel exhaustion, and the safety validator's state
+prefix checks.
 A second grammar exercises nullable productions with multiple start symbols.

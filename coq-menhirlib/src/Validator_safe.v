@@ -135,6 +135,26 @@ Proof.
     constructor; auto using all_list_forall.
 Qed.
 
+(** The first predicate in [head_states_of_state s] holds only at [s]. *)
+Definition is_prefix_pred_from_state l s :=
+  match l with
+  | [] => true
+  | p::tail => (p s && is_prefix_pred tail (past_state_of_state s))%bool
+  end.
+
+Global Instance prefix_pred_from_state_is_validator l s :
+  IsValidator (prefix_pred l (head_states_of_state s))
+              (is_prefix_pred_from_state l s) | 0.
+Proof.
+  destruct l as [|p l]=>/=.
+  - intros _. constructor.
+  - move=> /andb_prop [Hp Htail]. constructor.
+    + intros x. unfold singleton_state_pred.
+      destruct (compare s x) eqn:Heq=>//=.
+      apply compare_eq in Heq. now subst x.
+    + now apply (prefix_pred_is_validator _ _).
+Qed.
+
 (** The assumptions about state stack is conserved when we shift **)
 Definition shift_past_state :=
   forall s,

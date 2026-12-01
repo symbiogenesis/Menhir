@@ -1,4 +1,6 @@
-From Coq Require Import String.
+From Coq Require Import List String.
+From MenhirLib Require Import Alphabet.
+Import ListNotations.
 From MiniCalc Require Import Parser Lexer MiniCalc.
 Require MiniCalc.Nullable.
 Import MenhirLibParser.Inter.
@@ -75,4 +77,30 @@ Example second_start_counts_both_sides :
     (NullableInter.Buf_cons (Nullable.A tt)
       (NullableInter.Buf_cons (Nullable.B tt)
         (NullableInter.Buf_cons (Nullable.C tt) nullable_end)))) = Some 2.
+Proof. vm_compute. reflexivity. Qed.
+
+Module NullableSafe := NullableInter.ValidSafe.
+
+Example empty_state_prefix_needs_no_predicate (state : Nullable.Aut.state) :
+  NullableSafe.is_prefix_pred_from_state [] state = true.
+Proof. reflexivity. Qed.
+
+Example tests_singleton_membership_at_the_source_state
+  (init : Nullable.Aut.initstate) :
+  NullableSafe.is_prefix_pred_from_state
+    [fun _ => false] (Nullable.Aut.Init init) = false.
+Proof. reflexivity. Qed.
+
+Example checks_the_tail_after_the_singleton (init : Nullable.Aut.initstate) :
+  NullableSafe.is_prefix_pred_from_state [fun _ => true; fun _ => true]
+    (Nullable.Aut.Init init) = false.
+Proof. reflexivity. Qed.
+
+Example state_prefix_check_matches_exhaustive_reference :
+  forallb (fun source =>
+    forallb (fun target =>
+      let required := NullableSafe.head_states_of_state target in
+      Bool.eqb (NullableSafe.is_prefix_pred_from_state required source)
+        (NullableSafe.is_prefix_pred required
+          (NullableSafe.head_states_of_state source))) all_list) all_list = true.
 Proof. vm_compute. reflexivity. Qed.
