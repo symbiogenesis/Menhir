@@ -59,10 +59,20 @@ let is_inline_symbol nt : bool =
    - either the definition of this symbol is marked %inline
    - or this producer is marked %inlined. *)
 
+(* This function is applied to every producer of every production, possibly
+   several times, so it performs a single lookup in the map [grammar.rules]
+   when the symbol is a nonterminal symbol. *)
+
 let is_inline_producer producer =
   let symbol = producer.prod_symbol in
-  is_nonterminal grammar symbol &&
-  (producer.prod_inlined || is_inline_symbol symbol)
+  match StringMap.find symbol grammar.rules with
+  | rule ->
+      producer.prod_inlined || rule.inline_flag
+  | exception Not_found ->
+      (* This must be a terminal symbol. (If it is not, then the call to
+         [is_nonterminal] fails.) *)
+      assert (is_terminal grammar symbol || is_nonterminal grammar symbol);
+      false
 
 (* -------------------------------------------------------------------------- *)
 
@@ -420,10 +430,8 @@ let inline_branch caller (i, producer : site) (callee : branch) : branch =
 
   (* Construct (the producers of) the new branch. The prefix and suffix of the
      caller are preserved. In the middle, [producer] disappears and is replaced
-     with [inlined_producers]. For debugging purposes, check that each producer
-     in the new branch carries a unique name. *)
+     with [inlined_producers]. *)
   let producers = prefix @ inlined_producers @ suffix in
-  let (_ : StringSet.t) = names producers in
 
   (* Find out how the start and end positions of the callee should be computed
      once it is inlined into the caller. *)
@@ -466,10 +474,14 @@ let inline_branch caller (i, producer : site) (callee : branch) : branch =
 
 (* -------------------------------------------------------------------------- *)
 
-(* Inlining a list of branches [callees] into the branch [caller] at [site]. *)
+(* Inlining a list of branches [callees] into the branch [caller] at [site].
+   Each resulting branch is accompanied with the number of the producers of
+   the callee, that is, the number of the producers that have replaced the
+   producer found at [site] in the branch [caller]. *)
 
-let inline_branches caller site (callees : branches) : branches =
-  List.map (inline_branch caller site) callees
+let inline_branches caller site (callees : branches) : (int * branch) list =
+  callees |> List.map @@ fun (callee : branch) ->
+  List.length callee.producers, inline_branch caller site callee
 
 (* -------------------------------------------------------------------------- *)
 
@@ -513,9 +525,14 @@ let rec expand_branches expand_symbol i branches : branches =
         check_no_prod_attributes producer;
         let symbol = producer.prod_symbol in
         let rule = expand_symbol symbol in
-        rule.branches
-        |> inline_branches caller site
-        |> expand_branches expand_symbol i
+        (* Each branch [callee] of this definition has been expanded already,
+           so it contains no inlining site. Thus, once it has been inlined
+           into the branch [caller], where it occupies the positions [i] to
+           [i + n - 1], where [n] is the number of its producers, the search
+           for the next inlining site can begin at position [i + n]. *)
+        let branches = inline_branches caller site rule.branches in
+        MList.bind branches @@ fun (n, branch) ->
+          expand_branches expand_symbol (i + n) [ branch ]
 
 (* This is [expand_symbol], parameterized by itself. *)
 
