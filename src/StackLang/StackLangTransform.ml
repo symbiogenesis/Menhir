@@ -17,6 +17,11 @@ let state = EmitStackLang.state
 let print = Tag.print
 module Print = StackLangPrinter.ToString
 
+(* Imperative tables and sets whose keys are labels. *)
+
+module LabelTable =
+  Hashtbl.Make(Label)
+
 (* -------------------------------------------------------------------------- *)
 
 (* [no_info format ... x] returns [x]. [no_info] is used in the definition of
@@ -475,8 +480,8 @@ module CommutePushes (X : sig val program : program end) = struct open X
 (* We maintain a set of discovered labels and a FIFO queue of labels that
    have been discovered but not yet processed. *)
 
-let discovered : Label.Set.t ref =
-  ref Label.Set.empty
+let discovered : unit LabelTable.t =
+  LabelTable.create 1023
 
 let waiting : label Queue.t =
   Queue.create()
@@ -485,8 +490,8 @@ let waiting : label Queue.t =
    the waiting queue if was not already discovered. *)
 
 let discover label =
-  if not (Label.Set.mem label !discovered) then begin
-    discovered := Label.Set.add label !discovered;
+  if not (LabelTable.mem discovered label) then begin
+    LabelTable.add discovered label ();
     Queue.add label waiting
   end
 
@@ -999,7 +1004,7 @@ let program =
   end;
   (* Process the waiting labels. *)
   MQueue.repeat waiting begin fun label ->
-    assert (Label.Set.mem label !discovered);
+    assert (LabelTable.mem discovered label);
     assert (not (Label.Map.mem label !cfg));
     let tblock = lookup program label in
     let tblock = transform_tblock label tblock in
@@ -1026,24 +1031,24 @@ let commute_pushes program =
    edge that originates in a [casetag] construct also confers in-degree 2,
    so as to forbid inlining this edge. *)
 
-let in_degree program =
+let in_degree program : int LabelTable.t =
 
-  (* Initialize a queue and a map of labels to degrees. *)
+  (* Initialize a queue and a table of labels to degrees. *)
   let queue  : label Queue.t = Queue.create()
-  and degree : int Label.Map.t ref = ref Label.Map.empty in
+  and degree : int LabelTable.t = LabelTable.create 1023 in
 
   (* [tick incasetag label] increments the degree associated with [label]. If
      its previous degree was zero, then [label] is enqueued for exploration. *)
   let tick incasetag label =
     let d =
       try
-        Label.Map.find label !degree
+        LabelTable.find degree label
       with Not_found ->
         Queue.add label queue;
         0
     in
     let delta = if incasetag then 2 else 1 in
-    degree := Label.Map.add label (d + delta) !degree
+    LabelTable.replace degree label (d + delta)
   in
 
   (* [visit label] examines the block at address [label]. *)
@@ -1057,7 +1062,7 @@ let in_degree program =
      inlined or considered unreachable. *)
   program.entry |> StringMap.iter (fun _name label ->
     Queue.add label queue;
-    degree := Label.Map.add label 2 !degree
+    LabelTable.replace degree label 2
   );
 
   (* Process the queue until it becomes empty. Return the final table. *)
@@ -1066,7 +1071,7 @@ let in_degree program =
     visit label
   done;
 
-  !degree
+  degree
 
 (* -------------------------------------------------------------------------- *)
 
@@ -1084,7 +1089,7 @@ let remove_unreachable_blocks program =
   Time.time "StackLang: removing unreachable blocks" @@ fun () ->
   let degree = in_degree program in
   let cfg = Label.Map.fold (fun label block accu ->
-    if Label.Map.mem label degree then
+    if LabelTable.mem degree label then
       Label.Map.add label block accu
     else
       accu
@@ -1113,8 +1118,8 @@ let degree =
 (* We maintain a set of discovered labels and a FIFO queue of labels that
    have been discovered but not yet processed. *)
 
-let discovered : Label.Set.t ref =
-  ref Label.Set.empty
+let discovered : unit LabelTable.t =
+  LabelTable.create 1023
 
 let waiting : label Queue.t =
   Queue.create()
@@ -1123,8 +1128,8 @@ let waiting : label Queue.t =
    the waiting queue if was not already discovered. *)
 
 let discover label =
-  if not (Label.Set.mem label !discovered) then begin
-    discovered := Label.Set.add label !discovered;
+  if not (LabelTable.mem discovered label) then begin
+    LabelTable.add discovered label ();
     Queue.add label waiting
   end
 
@@ -1164,7 +1169,7 @@ let rec inline_block label block =
          indirection; otherwise, keep the [jump] instruction. Note that the
          [target]'s in-degree cannot be 0, since we have reached an edge
          that leads to [target]. *)
-      if Label.Map.find target degree = 1
+      if LabelTable.find degree target = 1
       && can_inline label target then
         (* The type information associated with the target block is lost:
            we do not have a construct for inserting a type annotation in
@@ -1199,7 +1204,7 @@ let program =
   end;
   (* Process the waiting labels. *)
   MQueue.repeat waiting begin fun label ->
-    assert (Label.Set.mem label !discovered);
+    assert (LabelTable.mem discovered label);
     assert (not (Label.Map.mem label !cfg));
     let tblock = lookup program label in
     cfg := Label.Map.add label (inline_tblock label tblock) !cfg
