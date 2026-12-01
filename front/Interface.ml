@@ -173,9 +173,16 @@ let monolithic_api grammar =
 (* The type of the entry point associated with the start symbol [symbol]
    in the incremental API. *)
 
+let tposition grammar =
+  match grammar.position with
+  | None ->
+      tposition
+  | Some m ->
+      tname (Located.value m ^ ".t")
+
 let incremental_decl grammar symbol =
   let ty = TypTextual (ocamltype_of_start_symbol grammar symbol) in
-  let scheme = type2scheme (arrow tposition (tcheckpoint ty)) in
+  let scheme = type2scheme (arrow (tposition grammar) (tcheckpoint ty)) in
   MString.normalize symbol, scheme
 
 let incremental_decls grammar =

@@ -82,6 +82,15 @@ Examples of well-formed declarations:
 
 # ----------------------------------------------------------------------------
 
+grammar: POSITION UID
+
+Ill-formed '%position' declaration.
+Examples of well-formed declarations:
+  %position <SpanPos>
+  %position <MyLib.Position>
+
+# ----------------------------------------------------------------------------
+
 grammar: PERCENTPERCENT TYPE
 
 # Do not mention that %% or EOF would be accepted at this point.

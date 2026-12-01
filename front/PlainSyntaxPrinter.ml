@@ -211,6 +211,14 @@ let print_parameters () =
           are removed. *)
       ()
 
+let print_position () =
+  match mode, grammar.position with
+  | PrintNormal, Some m ->
+      emit "%%position <%s>\n" (value m)
+  | PrintNormal, None
+  | (PrintForOCamlyacc | PrintUnitActions _), _ ->
+      ()
+
 (* -------------------------------------------------------------------------- *)
 
 (* Printing attributes. *)
@@ -422,6 +430,7 @@ let print_grammar_attributes () =
 
 let print f =
   print_parameters f;
+  print_position f;
   if_ocaml_code_permitted (fun () -> print_preludes f);
   print_start_symbols f;
   print_tokens f;

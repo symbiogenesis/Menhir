@@ -108,6 +108,7 @@ let drop (g : S.grammar) : T.grammar =
     T.preludes        = g.p_preludes;
     T.postludes       = g.p_postludes;
     T.parameters      = g.p_parameters;
+    T.position        = g.p_position;
     T.start_symbols   = StringMap.domain g.p_start_symbols;
     T.types           = drop_type_declarations g.p_types;
     T.tokens          = g.p_tokens;

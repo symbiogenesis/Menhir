@@ -1,0 +1,13 @@
+(ocamllex lexer)
+
+(menhir
+  (modules parser)
+  (flags -v))
+
+(menhir
+  (modules joined_a joined_b)
+  (merge_into joined))
+
+(test
+  (name test)
+  (libraries menhirLib))

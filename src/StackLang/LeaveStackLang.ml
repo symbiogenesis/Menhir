@@ -255,14 +255,33 @@ let printtokendef =
      trace "Lookahead token is now...";
      token *)
 
+let tposition =
+  match Front.grammar.PlainSyntax.position with
+  | None ->
+      tposition
+  | Some m ->
+      tname (Located.value m ^ ".t")
+
 let pos_cnum e =
-  ERecordAccess (e, "Lexing.pos_cnum")
+  match Front.grammar.PlainSyntax.position with
+  | None ->
+      ERecordAccess (e, "Lexing.pos_cnum")
+  | Some m ->
+      EApp (EVar (Located.value m ^ ".offset"), [ e ])
 
 let lex_start_p e =
-  ERecordAccess (e, "Lexing.lex_start_p")
+  match Front.grammar.PlainSyntax.position with
+  | None ->
+      ERecordAccess (e, "Lexing.lex_start_p")
+  | Some m ->
+      EApp (EVar (Located.value m ^ ".start_pos"), [ e ])
 
 let lex_curr_p e =
-  ERecordAccess (e, "Lexing.lex_curr_p")
+  match Front.grammar.PlainSyntax.position with
+  | None ->
+      ERecordAccess (e, "Lexing.lex_curr_p")
+  | Some m ->
+      EApp (EVar (Located.value m ^ ".curr_pos"), [ e ])
 
 (* The auxiliary function [discard] invokes the lexer. If [Settings.trace] is
    set, it also prints a trace message. When [Settings.trace] is unset, we
@@ -761,7 +780,20 @@ let compile_prim prim =
             assert false
       end
   | PrimOCamlFieldAccess (v, field) ->
-      ERecordAccess (compile_value v, field)
+      let e = compile_value v in
+      begin match Front.grammar.PlainSyntax.position with
+      | None ->
+          ERecordAccess (e, field)
+      | Some m ->
+          let m = Located.value m in
+          match field with
+          | "Lexing.lex_start_p" ->
+              EApp (EVar (m ^ ".start_pos"), [ e ])
+          | "Lexing.lex_curr_p" ->
+              EApp (EVar (m ^ ".curr_pos"), [ e ])
+          | _ ->
+              ERecordAccess (e, field)
+      end
   | PrimOCamlAction (bs, prod, action) ->
       compile_bindings bs (call_action prod action)
   | PrimDump v ->
@@ -1064,12 +1096,37 @@ open PlainSyntax
 let grammar =
   Front.grammar
 
+let check_position_def =
+  match grammar.position with
+  | None ->
+      []
+  | Some m ->
+      let m = Located.value m in
+      let tpos = tname (m ^ ".t") in
+      let check =
+        EFun ([ PUnit ],
+          EApp (
+            EVar "ignore",
+            [ ETuple [
+                ILConstruction.annotate tpos (EVar (m ^ ".dummy"));
+                ILConstruction.annotate (arrow tlexbuf tpos) (EVar (m ^ ".start_pos"));
+                ILConstruction.annotate (arrow tlexbuf tpos) (EVar (m ^ ".curr_pos"));
+                ILConstruction.annotate (arrow tpos tint) (EVar (m ^ ".offset"));
+              ]
+            ]
+          )
+        )
+      in
+      valdefs [ pdef PWildcard check ]
+
 let program =
   [ SIFunctor (grammar.parameters,
 
       basics_submodule_def grammar @
 
       SIFragment grammar.preludes ::
+
+      check_position_def @
 
       SITypeDefs (`Rec, statetypedef :: celltypedefs @ finaldatadefs) ::
 

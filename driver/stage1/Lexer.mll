@@ -402,6 +402,7 @@ let directives =
     "prec", PREC;
     "public", PUBLIC;
     "parameter", PARAMETER;
+    "position", POSITION;
     "inline", INLINE;
     "attribute", PERCENTATTRIBUTE;
     "on_error_reduce", ON_ERROR_REDUCE;

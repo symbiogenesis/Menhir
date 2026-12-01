@@ -94,6 +94,18 @@ let join_default_merge_functions omfl1 mfl2 : merge_fun located =
       error main [ position mfl1; position mfl2 ]
         "at most one default merge function can be provided."
 
+let join_position op1 p2 : string located =
+  match op1 with
+  | None ->
+      p2
+  | Some p1 ->
+      if value p1 = value p2 then
+        p1
+      else
+        error main [ position p1; position p2 ]
+          "conflicting %%position declarations (%s vs %s)."
+          (value p1) (value p2)
+
 (* -------------------------------------------------------------------------- *)
 
 (* [join_declaration grammar decl] adds the declaration [decl] to the
@@ -114,6 +126,10 @@ let join_declaration (grammar : grammar) decl : grammar =
 
   | DParameter fragment ->
       { grammar with p_parameters = grammar.p_parameters @ [ fragment ] }
+
+  | DPosition m ->
+      let p_position = Some (join_position grammar.p_position m) in
+      { grammar with p_position }
 
   (* Token declarations are recorded. Things are made somewhat difficult by
      the fact that %token and %left-%right-%nonassoc declarations are
@@ -723,6 +739,7 @@ let empty : grammar =
     p_preludes                = [];
     p_postludes               = [];
     p_parameters              = [];
+    p_position                = None;
     p_start_symbols           = StringMap.empty;
     p_types                   = [];
     p_tokens                  = StringMap.empty;

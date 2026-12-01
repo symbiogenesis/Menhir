@@ -13,7 +13,11 @@
 
 let lowercase = ['a'-'z' '\223'-'\246' '\248'-'\255' '_']
 
+let uppercase = ['A'-'Z' '\192'-'\214' '\216'-'\222']
+
 let identchar = ['A'-'Z' 'a'-'z' '_' '\192'-'\214' '\216'-'\246' '\248'-'\255' '0'-'9'] (* '\'' forbidden *)
+
+let whitespace = [ ' ' '\t' '\r' '\n' ]
 
 rule valid_ocaml_identifier = parse
 | "_" eof
@@ -23,6 +27,16 @@ rule valid_ocaml_identifier = parse
 | _
 | eof
     { false }
+
+(* [module_path] validates and extracts an OCaml module path of the form
+   [M] or [A.B.C], stripping surrounding whitespace. *)
+
+and module_path = parse
+| whitespace* ((uppercase identchar* ('.' uppercase identchar*)*) as path) whitespace* eof
+    { Some path }
+| _
+| eof
+    { None }
 
 (* [chop] never fails. If the input string is of the form [XXX_inlinedNNN]
    then [chop] returns a pair of the string [XXX] and the number [NNN]. If

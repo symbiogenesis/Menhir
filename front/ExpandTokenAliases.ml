@@ -115,6 +115,7 @@ let transform_decl env (decl : declaration located) =
     match decl with
     | DCode _
     | DParameter _
+    | DPosition _
     | DToken _
     | DStart _
     | DGrammarAttribute _

@@ -133,5 +133,15 @@ let validate_pointfree_action (fragment : string located) =
 let valid_ocaml_identifier (x : identifier located) : bool =
   Lex.valid_ocaml_identifier (Lexing.from_string (value x))
 
+let validate_module_path (fragment : string located) : string located =
+  let s = value fragment in
+  match Lex.module_path (Lexing.from_string s) with
+  | Some path ->
+      locate (position fragment) path
+  | None ->
+      Report.Just.error [position fragment]
+        "ill-formed %%position declaration: %S is not a valid OCaml module path."
+        s
+
 let dollars =
   ref `DollarsAllowed

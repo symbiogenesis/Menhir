@@ -163,11 +163,19 @@ let expand_loc keyword action =
 (* An [ofs] keyword is expanded away. It is defined in terms of the
    corresponding [pos] keyword. *)
 
+let ofs_of_pos =
+  match grammar.position with
+  | None ->
+      fun e -> ERecordAccess (e, "Lexing.pos_cnum")
+  | Some m ->
+      let offset = Located.value m ^ ".offset" in
+      fun e -> EApp (EVar offset, [ e ])
+
 let expand_ofs keyword action =
   match keyword with
   | Position (subject, where, FlavorOffset) ->
       define keyword
-        (fun e -> ERecordAccess (e, "Lexing.pos_cnum"))
+        ofs_of_pos
         (Position (subject, where, FlavorPosition))
         action
   | _ ->

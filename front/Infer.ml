@@ -35,6 +35,25 @@ module Interface =
 
 (* -------------------------------------------------------------------------- *)
 
+(* The position and location types depend on whether [%position <M>] was
+   declared. *)
+
+let tposition =
+  match grammar.position with
+  | None ->
+      ILConstruction.tposition
+  | Some m ->
+      tname (Located.value m ^ ".t")
+
+let tlocation =
+  match grammar.position with
+  | None ->
+      tlocation
+  | Some _ ->
+      TypTuple [tposition; tposition]
+
+(* -------------------------------------------------------------------------- *)
+
 (* Naming conventions. *)
 
 (* The type variable associated with a nonterminal symbol. Its name begins
@@ -295,6 +314,26 @@ let default_merge_binding bindings =
       let mf = Located.value mfl in
       (PWildcard, default_merge_def mf) :: bindings
 
+(* [position_bindings bindings] checks that the module declared via
+   [%position <M>] implements the required signature. *)
+
+let position_bindings bindings =
+  match grammar.position with
+  | None ->
+      bindings
+  | Some m ->
+      let m = Located.value m in
+      let tpos = tname (m ^ ".t") in
+      let check =
+        ETuple [
+          annotate tpos (EVar (m ^ ".dummy"));
+          annotate (arrow tlexbuf tpos) (EVar (m ^ ".start_pos"));
+          annotate (arrow tlexbuf tpos) (EVar (m ^ ".curr_pos"));
+          annotate (arrow tpos tint) (EVar (m ^ ".offset"));
+        ]
+      in
+      (PWildcard, check) :: bindings
+
 (* [program()] turns the grammar into an OCaml program. *)
 
 let program () =
@@ -313,6 +352,7 @@ let program () =
   let main_def =
     pdef (PTuple pats) @@
     let bindings =
+      position_bindings @@
       default_merge_binding @@
       merge_bindings @@
       basic_bindings ()

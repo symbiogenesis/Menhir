@@ -238,6 +238,9 @@ type declaration =
   | DParameter of string located
     (**Raw OCaml functor parameter. *)
 
+  | DPosition of string located
+    (**Custom position module declaration: [%position <M>]. *)
+
   | DToken of ocamltype option * terminal * alias * attributes
     (**Terminal symbol (token) declaration. *)
 
@@ -292,6 +295,7 @@ type grammar =
     p_preludes           : string located list;
     p_postludes          : string located list;
     p_parameters         : string located list;
+    p_position           : string located option;
     p_start_symbols      : range StringMap.t;
     p_types              : (parameter * ocamltype located) list;
     p_tokens             : properties StringMap.t;

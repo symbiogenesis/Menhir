@@ -93,6 +93,7 @@ type grammar =
     preludes        : string located list;
     postludes       : string located list;
     parameters      : string located list;
+    position        : string located option;
     start_symbols   : StringSet.t;
     types           : ocamltype StringMap.t;
     tokens          : properties StringMap.t;

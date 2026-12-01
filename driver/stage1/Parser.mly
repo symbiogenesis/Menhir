@@ -28,7 +28,7 @@ open Located
 
 %token TOKEN TYPE LEFT RIGHT NONASSOC START PREC PUBLIC COLON BAR EOF EQUAL
 %token INLINE LPAREN RPAREN COMMA QUESTION STAR PLUS PARAMETER ON_ERROR_REDUCE
-%token PERCENTATTRIBUTE SEMI MERGE
+%token PERCENTATTRIBUTE SEMI MERGE POSITION
 %token <string Located.located> LID UID QID
 %token <string Located.located> HEADER
 %token <string Located.located> ANGLED
@@ -117,6 +117,9 @@ declaration:
 
 | PARAMETER ANGLED
     { [ locate dummy (DParameter $2) ] }
+
+| POSITION ANGLED
+    { [ locate dummy (DPosition (ParserAux.validate_module_path $2)) ] }
 
 | GRAMMARATTRIBUTE
     { [ locate dummy (DGrammarAttribute $1) ] }

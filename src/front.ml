@@ -176,6 +176,23 @@ let grammar : PlainSyntax.grammar =
   (* This yields an unparameterized grammar. *)
   Drop.drop grammar
 
+(* [%position] is currently supported only by the code back-end (and
+   by static/interpreter modes). Reject incompatible back-ends early. *)
+
+let () =
+  match grammar.PlainSyntax.position, Settings.backend with
+  | Some m, (`TableBackend | `GLRBackend | `RocqBackend as backend) ->
+      let name =
+        match backend with
+        | `TableBackend -> "table back-end"
+        | `GLRBackend -> "GLR back-end"
+        | `RocqBackend -> "Rocq back-end"
+      in
+      Report.Just.error [ Located.position m ]
+        "the %s does not support %%position." name
+  | _ ->
+      ()
+
 (* ------------------------------------------------------------------------- *)
 
 (* If [--strategy simplified] has been selected, ensure that the [error]

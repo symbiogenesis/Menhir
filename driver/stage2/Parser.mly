@@ -69,6 +69,7 @@ let locate' locs v =
   STAR             "*"
   PLUS             "+"
   PARAMETER        "%parameter"
+  POSITION         "%position"
   ON_ERROR_REDUCE  "%on_error_reduce"
   PERCENTATTRIBUTE "%attribute"
   SEMI             ";"
@@ -195,6 +196,9 @@ declaration:
 
 | PARAMETER t = ANGLED
     { [ locate' $loc (DParameter t) ] }
+
+| POSITION m = ANGLED
+    { [ locate' $loc (DPosition (ParserAux.validate_module_path m)) ] }
 
 | attr = GRAMMARATTRIBUTE
     { [ locate' $loc (DGrammarAttribute attr) ] }

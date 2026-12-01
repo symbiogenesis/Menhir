@@ -87,6 +87,11 @@ val validate_pointfree_action: string located -> string located option
    OCaml lowercase identifier. *)
 val valid_ocaml_identifier: identifier located -> bool
 
+(**[validate_module_path fragment] checks that [fragment] represents a valid
+   OCaml module path (such as [M] or [A.B.C]), stripping surrounding
+   whitespace, and fails with a fatal error otherwise. *)
+val validate_module_path: string located -> string located
+
 (**The flag [dollars] determines whether the notation [$i] in semantic actions
    is allowed or disallowed. It is mutable and can be set from the outside.
    This is dirty but convenient. A more principled approach would be to delay
