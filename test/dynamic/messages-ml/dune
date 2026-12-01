@@ -1,0 +1,54 @@
+(menhir
+  (modules parser)
+  (flags --table))
+
+(rule
+  (target errors.ml)
+  (deps parser.mly errors.messages_ml)
+  (action
+    (with-stdout-to %{target}
+      (run menhir %{dep:parser.mly} --compile-errors %{dep:errors.messages_ml}))))
+
+(rule
+  (target updated.messages_ml)
+  (deps parser.mly errors.messages_ml)
+  (action
+    (with-stdout-to %{target}
+      (run menhir %{dep:parser.mly} --update-errors %{dep:errors.messages_ml}))))
+
+(rule
+  (target updated_errors.ml)
+  (deps parser.mly updated.messages_ml)
+  (action
+    (with-stdout-to %{target}
+      (run menhir %{dep:parser.mly} --compile-errors %{dep:updated.messages_ml}))))
+
+(rule
+  (target merged.messages_ml)
+  (deps parser.mly errors.messages_ml errors_rhs.messages_ml)
+  (action
+    (with-stdout-to %{target}
+      (run menhir %{dep:parser.mly}
+        --merge-errors %{dep:errors.messages_ml}
+        --merge-errors %{dep:errors_rhs.messages_ml}))))
+
+(rule
+  (target merged_errors.ml)
+  (deps parser.mly merged.messages_ml)
+  (action
+    (with-stdout-to %{target}
+      (run menhir %{dep:parser.mly} --compile-errors %{dep:merged.messages_ml}))))
+
+(rule
+  (target compare.out)
+  (deps parser.mly errors.messages_ml errors_rhs.messages_ml)
+  (action
+    (with-stdout-to %{target}
+      (run menhir %{dep:parser.mly}
+        --compare-errors %{dep:errors.messages_ml}
+        --compare-errors %{dep:errors_rhs.messages_ml}))))
+
+(test
+  (name test)
+  (deps errors.ml updated.messages_ml merged.messages_ml compare.out)
+  (libraries menhirLib))

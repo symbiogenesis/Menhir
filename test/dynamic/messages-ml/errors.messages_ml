@@ -1,0 +1,31 @@
+(* Header comment for structured error values. *)
+[@@@warning "-32"]
+
+type syntax_error =
+  | Unexpected_eof
+  | Expected_rhs of string
+  | Unexpected_token
+
+let expected s = Expected_rhs s
+
+main: EOF
+##
+## Ends in an error in state: 0.
+##
+
+Unexpected_eof
+
+main: INT PLUS EOF
+##
+## Ends in an error in state: 2.
+##
+
+expected
+  "expression after '+'"
+
+main: INT INT
+##
+## Ends in an error in state: 4.
+##
+
+Unexpected_token

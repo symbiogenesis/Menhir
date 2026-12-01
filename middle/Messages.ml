@@ -63,7 +63,7 @@ type targeted_sentence =
 (* An error message. *)
 
 type message =
-  string
+  string Located.located
 
 (* A run is a series of targeted sentences or comments, followed with a
    delimiter (composed at least one blank line and possibly comments),
@@ -84,9 +84,12 @@ type run = {
 type orun =
   run OrComment.t
 
-(* A [.messages] file is a list of runs or comments. *)
-type oruns =
-  orun list
+(* A [.messages] or [.messages_ml] file consists of an optional OCaml header
+   and a list of runs or comments. *)
+type oruns = {
+  header: string Located.located list;
+  messages: orun list;
+}
 
 (* The name of a [.messages] file. *)
 type filename =
@@ -122,7 +125,7 @@ let write_run (orun : orun) : unit =
          and may include comments. *)
       print_string run.delimiter;
       (* Then, print the error message. *)
-      print_string run.message
+      print_string (Located.value run.message)
       (* No need for another blank line. It will be printed as part of a
          separate [Comment]. *)
   | Comment comments ->
@@ -163,10 +166,10 @@ let validate_entry : (raw_entry, tso list) validator =
 let count_input_sentences oruns : int =
   List.fold_left (OrComment.fold (fun s run ->
     s + OrComment.count run.elements
-  )) 0 oruns
+  )) 0 oruns.messages
 
 let count_error_messages oruns : int =
-  OrComment.count oruns
+  OrComment.count oruns.messages
 
 let stats (oruns : oruns) : unit =
   eprintf
@@ -186,8 +189,35 @@ let stats (oruns : oruns) : unit =
    emitted). If one or more validation errors have occurred, then we stop at
    the end, unless [mode] is [`SignalIsWarning]. *)
 
+(* [is_blank c] determines whether the comment [c] is blank. *)
+
+let is_blank_char c =
+  match c with
+  | ' ' | '\n' | '\r' | '\t' ->
+      true
+  | _ ->
+      false
+
+let rec is_blank c i n =
+  i = n || is_blank_char c.[i] && is_blank c (i+1) n
+
+let is_blank c =
+  is_blank c 0 (String.length c)
+
 let mkcomment c accu =
   if String.length c = 0 then accu else Comment c :: accu
+
+let messages_are_code filename =
+  String.ends_with ~suffix:".messages_ml" filename
+
+(* Compute a range covering [text] starting at [lexbuf.lex_start_p],
+   including its line count so [ILPrinter] updates line numbers accurately. *)
+
+let segment_range lexbuf text =
+  let startp = lexbuf.Lexing.lex_start_p in
+  let lines = LineCount.count 0 (Lexing.from_string text) in
+  let endp = { startp with Lexing.pos_lnum = startp.Lexing.pos_lnum + lines } in
+  Range.make (startp, endp)
 
 let read_messages mode filename : oruns =
   Report.monitor mode @@ fun c ->
@@ -197,16 +227,25 @@ let read_messages mode filename : oruns =
   (* Process the segments, two by two. We expect one segment to contain
      a non-empty series of sentences, and the next segment to contain
      free-form text. *)
-  let rec loop accu segments =
+  let rec loop allow_header header accu segments =
     match segments with
     | [] ->
-        List.rev accu
+        { header = List.rev header; messages = List.rev accu }
     | (Whitespace, comments, _) :: segments ->
-        loop (mkcomment comments accu) segments
-    | (Segment, _, lexbuf) :: segments ->
+        let accu =
+          if allow_header && header <> [] && is_blank comments then accu
+          else mkcomment comments accu
+        in
+        loop allow_header header accu segments
+    | (Segment, text, lexbuf) :: segments ->
+        let seg_range = segment_range lexbuf text in
         (* Read a series of raw sentences. *)
         match RawSentenceParser.entry RawSentenceLexer.lex lexbuf with
-        | exception Parsing.Parse_error ->
+        | exception (Parsing.Parse_error | RawSentenceLexer.Error) when allow_header ->
+            (* Leading non-sentence blocks in .messages_ml form the OCaml header. *)
+            let frag = Located.locate seg_range text in
+            loop allow_header (frag :: header) accu segments
+        | exception (Parsing.Parse_error | RawSentenceLexer.Error) ->
             Report.error c [Range.current lexbuf]
               "ill-formed sentence."
         | elements ->
@@ -221,15 +260,18 @@ let read_messages mode filename : oruns =
                kinds of segments alternate. *)
             match segments with
             | (Whitespace, delimiter, _) ::
-              (Segment, message, _) ::
+              (Segment, message, mlexbuf) ::
               segments ->
                 if OrComment.count elements = 0 then
                   (* There remain zero sentences. Skip this entry. *)
-                  loop accu segments
+                  loop false header accu segments
                 else
                   (* Accumulate this entry. *)
+                  let message =
+                    Located.locate (segment_range mlexbuf message) message
+                  in
                   let run = { elements; delimiter; message } in
-                  loop (Thing run :: accu) segments
+                  loop false header (Thing run :: accu) segments
             | []
             | [ _ ] ->
                 Report.error c [Range.current lexbuf]
@@ -240,7 +282,7 @@ let read_messages mode filename : oruns =
                    two kinds of segments. *)
                 assert false
   in
-  let oruns = loop [] segments in
+  let oruns = loop (messages_are_code filename) [] [] segments in
   stats oruns;
   oruns
 
@@ -250,7 +292,7 @@ let read_messages mode filename : oruns =
    and corresponding messages in [oruns]. *)
 
 let foreach_targeted_sentence (oruns : oruns) yield =
-  oruns |> List.iter @@ fun run ->
+  oruns.messages |> List.iter @@ fun run ->
   run |> OrComment.iter @@ fun run ->
   run.elements |> List.iter @@ fun sentence ->
   sentence |> OrComment.iter @@ fun sentence ->
@@ -287,6 +329,7 @@ let message_table (detect_redundancy : bool) (oruns : oruns) : table =
 
 let compile_runs filename (oruns : oruns) : unit =
   let name = "message" in
+  let messages_are_code = messages_are_code filename in
   let open IL in
   let open ILConstruction in
   let default = {
@@ -295,6 +338,9 @@ let compile_runs filename (oruns : oruns) : unit =
   (* The default branch raises an exception, which can be caught by
      the user, who can then produce a generic error message. *)
   } in
+  let runs =
+    if messages_are_code then List.rev oruns.messages else oruns.messages
+  in
   let branches =
     List.fold_left (OrComment.fold (fun branches run ->
       (* Create an or-pattern for these states. *)
@@ -305,10 +351,16 @@ let compile_runs filename (oruns : oruns) : unit =
            let s = state target in
            pint (Lr1.encode s)
       in
+      let branchbody : expr =
+        if messages_are_code then
+          ETextual (Located.map (fun v -> "(" ^ v ^ ")") run.message)
+        else
+          EStringConst (Located.value run.message)
+      in
       (* Map all these states to this message. *)
       { branchpat = POr states;
-        branchbody = EStringConst run.message } :: branches
-    )) [ default ] oruns
+        branchbody } :: branches
+    )) [ default ] runs
   in
   let messagedef =
     def name @@
@@ -317,6 +369,7 @@ let compile_runs filename (oruns : oruns) : unit =
   let program = [
     SIComment (sprintf
       "This file was auto-generated based on \"%s\"." filename);
+    SIFragment oruns.header;
     SIComment (sprintf
       "Please note that the function [%s] can raise [Not_found]." name);
     SIValDefs (false,
@@ -327,7 +380,7 @@ let compile_runs filename (oruns : oruns) : unit =
 
   let module P = ILPrinter.Make (struct
     let f = stdout
-    let print_line_directives = None
+    let print_line_directives = if messages_are_code then Some filename else None
     include X
   end) in
   P.program program
@@ -399,7 +452,8 @@ let compare_errors filename1 filename2 : unit =
      different messages. *)
 
   | sentence2, message2 ->
-      if message1 <> R.default_message && message1 <> message2 then
+      if Located.value message1 <> R.default_message
+      && Located.value message1 <> Located.value message2 then
         let ranges1 = ranges sentence1
         and ranges2 = ranges sentence2 in
         Report.warning c (ranges1 @ ranges2)
@@ -410,21 +464,6 @@ let compare_errors filename1 filename2 : unit =
 (* --------------------------------------------------------------------------- *)
 
 (* Auxiliary functions for [merge_errors]. *)
-
-(* [is_blank c] determines whether the comment [c] is blank. *)
-
-let is_blank_char c =
-  match c with
-  | ' ' | '\n' | '\r' | '\t' ->
-      true
-  | _ ->
-      false
-
-let rec is_blank c i n =
-  i = n || is_blank_char c.[i] && is_blank c (i+1) n
-
-let is_blank c =
-  is_blank c 0 (String.length c)
 
 (* [remove_leading_blank_comment] removes a leading blank comment
    from a list. *)
@@ -476,7 +515,7 @@ let toplevel_comment filename =
    additionally tests whether the sentence's target state satisfies [p]. *)
 
 let is_default_run (p : Lr1.node -> bool) (run : run) =
-  run.message = R.default_message &&
+  Located.value run.message = R.default_message &&
   let sentences : targeted_sentence list =
     List.fold_left (OrComment.fold (fun xs x -> x :: xs)) [] run.elements
   in
@@ -487,28 +526,31 @@ let is_default_run (p : Lr1.node -> bool) (run : run) =
   | _ ->
       false
 
-(* [remove_default_runs] removes from the list [oruns] the default runs
+(* [remove_default_runs] removes from [oruns] the default runs
    whose target state satisfies [p]. *)
 
 (* We make the assumption that a default run does not contain interesting
    comments, so it is not a problem to lose these comments when the run
    is removed. *)
 
-let rec remove_default_runs p (oruns : oruns) : oruns =
-  match oruns with
-  | [] ->
-      []
-  | Comment c :: oruns ->
-      Comment c :: remove_default_runs p oruns
-  | Thing run :: oruns ->
-      if is_default_run p run then
-        remove_default_runs p (remove_leading_blank_comment oruns)
-      else
-        Thing run :: remove_default_runs p oruns
+let remove_default_runs p (oruns : oruns) : oruns =
+  let rec loop messages =
+    match messages with
+    | [] ->
+        []
+    | Comment c :: messages ->
+        Comment c :: loop messages
+    | Thing run :: messages ->
+        if is_default_run p run then
+          loop (remove_leading_blank_comment messages)
+        else
+          Thing run :: loop messages
+  in
+  { oruns with messages = loop oruns.messages }
 
 (* [keep_default_runs] keeps from the list [oruns] just the default runs. *)
 
-let keep_default_runs (oruns : oruns) : oruns =
+let keep_default_runs (oruns : orun list) : orun list =
   List.flatten (List.map (function
   | Comment _ ->
       []
@@ -530,7 +572,7 @@ let targets (run : run) : Lr1.NodeSet.t =
    the list [oruns] at appropriate points that are determined by the target
    states. *)
 
-let insert_runs (inserts : oruns Lr1.NodeMap.t) (oruns : oruns) : oruns =
+let insert_runs (inserts : orun list Lr1.NodeMap.t) (oruns : orun list) : orun list =
   let emit, emitted = Q.create() in
   let () =
     oruns |> List.iter @@ function
@@ -614,8 +656,8 @@ let merge_errors filename1 filename2 =
 
   (* The default runs that remain on either side are unique. Set them aside,
      to be copied at the end. *)
-  let default1 = keep_default_runs oruns1
-  and default2 = keep_default_runs oruns2
+  let default1 = keep_default_runs oruns1.messages
+  and default2 = keep_default_runs oruns2.messages
   and oruns1 = remove_default_runs (fun _ -> true) oruns1
   and oruns2 = remove_default_runs (fun _ -> true) oruns2 in
 
@@ -623,14 +665,14 @@ let merge_errors filename1 filename2 =
   let (append : orun -> unit), appended = Q.create() in
 
   (* Use [insert] when a run must be inserted at a specific point. *)
-  let inserts : oruns Lr1.NodeMap.t ref = ref Lr1.NodeMap.empty in
+  let inserts : orun list Lr1.NodeMap.t ref = ref Lr1.NodeMap.empty in
 
-  let insert (s : Lr1.node) (newer : oruns) =
+  let insert (s : Lr1.node) (newer : orun list) =
     let earlier =  try Lr1.NodeMap.find s !inserts with Not_found -> [] in
     inserts := Lr1.NodeMap.add s (earlier @ newer) !inserts
   in
 
-  oruns1 |> List.iter begin fun entry ->
+  oruns1.messages |> List.iter begin fun entry ->
   match entry with
 
   | Comment c ->
@@ -648,7 +690,7 @@ let merge_errors filename1 filename2 =
   | Thing run1 ->
 
       let message1 = run1.message in
-      assert (message1 <> R.default_message);
+      assert (Located.value message1 <> R.default_message);
 
       (* The sentences in the queue [retained] are to be associated with
          [message1], forming a run, which is to be inserted at the end. *)
@@ -681,8 +723,8 @@ let merge_errors filename1 filename2 =
               List.iter retain comments
 
           | _sentence2, message2 ->
-              assert (message2 <> R.default_message);
-              if message1 <> message2 then
+              assert (Located.value message2 <> R.default_message);
+              if Located.value message1 <> Located.value message2 then
 
                 (* This sentence exists on the right-hand side, with a different
                    message, so this sentence and message must be inserted in the
@@ -717,7 +759,7 @@ let merge_errors filename1 filename2 =
   let oruns =
     (* The non-default runs in [oruns2], into which we insert some runs
        from [orun1]. *)
-    insert_runs !inserts oruns2 @
+    insert_runs !inserts oruns2.messages @
     (* The non-default runs from [oruns1] that we have decided to append
        at the end. *)
     appended() @
@@ -728,6 +770,11 @@ let merge_errors filename1 filename2 =
 
   (* Print. *)
 
+  let header1 = List.map Located.value oruns1.header
+  and header2 = List.map Located.value oruns2.header in
+  List.iter print_endline header1;
+  if header1 <> header2 then
+    List.iter print_endline header2;
   List.iter write_run (space oruns)
 
 (* --------------------------------------------------------------------------- *)
@@ -749,7 +796,8 @@ let update_errors filename : unit =
   let oruns : oruns = read_messages `SignalIsWarning filename in
   (* Write a new [.messages] file to the standard output channel,
      with new auto-generated comments. *)
-  List.iter write_run oruns
+  List.iter (fun h -> print_endline (Located.value h)) oruns.header;
+  List.iter write_run oruns.messages
 
 (* --------------------------------------------------------------------------- *)
 
