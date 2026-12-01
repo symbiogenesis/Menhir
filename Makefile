@@ -88,9 +88,10 @@ houblix:
 
 # This requires appropriate opam switches to exist. A missing switch
 # can be created like this:
-#   opam switch create 4.03.0
+#   opam switch create 5.5.2
 #   eval $(opam env)
-#   opam install dune ppx_sexp_conv sexplib
+#   opam install dune fix ppx_sexp_conv sexplib
+# The historical 4.09.1+bytecode-only compiler is in opam-repository-archive.
 
 # Because MenhirCST requires OCaml 4.08, we split the version check
 # in two parts.
@@ -98,19 +99,19 @@ houblix:
 OLD_VERSIONS := \
   4.08.1 \
   4.09.1 \
-  4.09.0+bytecode-only \
-  4.10.0 \
-  4.11.1 \
+  4.09.1+bytecode-only \
+  4.10.2 \
+  4.11.2 \
 
 NEW_VERSIONS := \
-  4.12.0 \
+  4.12.1 \
   4.13.1 \
-  4.14.2 \
+  4.14.5 \
   5.0.0 \
-  5.1.0 \
-  5.2.0 \
+  5.1.1 \
+  5.2.1 \
   5.3.0 \
-  5.4.0 \
+  5.4.1 \
   5.5.2 \
 
 .PHONY: old_versions new_versions versions

@@ -19,6 +19,9 @@ depends: [
   "menhirSdk" {= version}
   "menhirCST" {= version}
   "menhirGLR" {= version}
+  "fix" {with-test}
+  "ppx_sexp_conv" {with-test}
+  "sexplib" {with-test}
 ]
 synopsis: "An LR(1) parser generator"
 x-maintenance-intent: ["(latest)"]
