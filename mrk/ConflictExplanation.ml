@@ -479,10 +479,13 @@ let if_plural ts text =
    symbol in the set [ts]. Nevertheless, to avoid drowning the user with
    information, we prefer to focus on a single arbitrary symbol in [ts]. *)
 
+module Partial =
+  LR1Partial.Make(A)
+
 let try_explain out node ts =
 
   (* Construct a partial canonical automaton. *)
-  let module P = LR1Partial.Run(A)(struct
+  let module P = Partial.Run(struct
     let goal = node
     let conflicts = ts
   end) in

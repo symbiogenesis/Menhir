@@ -12,23 +12,9 @@ open MrkAPI
 
 exception Oops
 
-module Run (A : LR1_AUTOMATON)
-(X : sig
-open A.Lr0.G
-
-  (**A goal node in the LR(1) automaton. *)
-  val goal: A.node
-
-  (**A nonempty set of terminal symbols such that in the node [goal]
-     there is a conflict on every terminal symbol in this set. *)
-  val conflicts: TerminalSet.t
-
-end) = struct
+module Make (A : LR1_AUTOMATON) = struct
 open A.Lr0.G
 module Lr0 = A.Lr0
-
-let () =
-  assert (not (TerminalSet.is_empty X.conflicts))
 
 (* -------------------------------------------------------------------------- *)
 
@@ -46,6 +32,38 @@ let start2item (node : A.node) : Item.t =
 
 (* -------------------------------------------------------------------------- *)
 
+(* The predecessor relation of the automaton [A] does not depend on the goal
+   node. It is computed here, at most once, as opposed to once per goal node.
+   Its construction requires time and space O(n), where n is the size of the
+   automaton [A], so, when there are many conflicts to explain, performing
+   this computation again for each conflict would dominate everything else.
+   It is computed on demand, so it costs nothing if [Run] is never applied. *)
+
+let predecessors : (A.node -> A.node list) Lazy.t =
+  lazy (
+    let module P = Predecessors.Make(A) in
+    P.predecessors
+  )
+
+(* -------------------------------------------------------------------------- *)
+
+module Run
+(X : sig
+
+  (**A goal node in the LR(1) automaton. *)
+  val goal: A.node
+
+  (**A nonempty set of terminal symbols such that in the node [goal]
+     there is a conflict on every terminal symbol in this set. *)
+  val conflicts: TerminalSet.t
+
+end) = struct
+
+let () =
+  assert (not (TerminalSet.is_empty X.conflicts))
+
+(* -------------------------------------------------------------------------- *)
+
 (* First, we restrict our interest to the nodes of the LR(1) automaton that
    can reach the goal node. Some experiments show that this can involve one
    tenth to one half of all nodes. This optimization is minor, but is easy
@@ -54,17 +72,15 @@ let start2item (node : A.node) : Item.t =
 (* A backward traversal of the LR(1) automaton, starting at the goal node,
    is used. *)
 
-module P =
-  Predecessors.Make(A)
-
 let relevant : A.node -> bool =
+  let predecessors = Lazy.force predecessors in
   let module G = struct
     type node = A.node
     type label = unit
     let foreach_root yield =
       yield X.goal
     let foreach_outgoing_edge node yield =
-      P.predecessors node |> List.iter (yield ())
+      predecessors node |> List.iter (yield ())
   end in
   let module M = DFS.MarkArray(A) in
   let module D = struct
@@ -293,3 +309,19 @@ let goal : Lr0.CLR1.t =
 (* -------------------------------------------------------------------------- *)
 
 end (* Run *)
+
+end (* Make *)
+
+(* -------------------------------------------------------------------------- *)
+
+(* [Run(A)(X)] is a one-shot version of [Make(A).Run(X)]. *)
+
+module Run (A : LR1_AUTOMATON)
+(X : sig
+open A.Lr0.G
+  val goal: A.node
+  val conflicts: TerminalSet.t
+end) = struct
+  module M = Make(A)
+  include M.Run(X)
+end
