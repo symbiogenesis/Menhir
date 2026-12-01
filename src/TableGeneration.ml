@@ -190,8 +190,7 @@ let compress =
 
 (* 1D array: accessor function [x : int -> int]. *)
 
-let marshal_1D_array name x (a : int array) =
-  let (bits : int), (text : string) = PackedIntArray.pack a in
+let marshal_packed_1D_array name x (bits, text) =
   [
     (* Define a table [x]. *)
     measure name @@ def x @@ (EStringConst text);
@@ -204,14 +203,20 @@ let marshal_1D_array name x (a : int array) =
     )
   ]
 
+let marshal_1D_array name x (a : int array) =
+  marshal_packed_1D_array name x (PackedIntArray.pack a)
+
 (* 2D matrix: accessor function [x : int -> int -> int]. *)
 
-let marshal_2D_matrix name x (m : int matrix) =
-  (* View the table as a one-dimensional array, and marshal it. *)
-  let n = matrix_width m in
-  marshal_1D_array name x (flatten m) @
-  (* Use the table width [n] in the definition of an accessor function. *)
-  [ def_inline x @@ unflatten n x ]
+let prepare_2D_matrix name x (m : int matrix) =
+  let width = matrix_width m in
+  let packed = PackedIntArray.pack (flatten m) in
+  fun () ->
+    marshal_packed_1D_array name x packed @
+    [ def_inline x @@ unflatten width x ]
+
+let marshal_2D_matrix name x m =
+  prepare_2D_matrix name x m ()
 
 (* 2D sparse matrix: accessor function [x : int -> int -> int]. *)
 

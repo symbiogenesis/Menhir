@@ -393,16 +393,6 @@ let goto node nt =
   with Not_found ->
     encode_NoGoto
 
-(* The error bitmap reflects which entries in the action table are
-   [Fail]. Like the action table, it is not accessed when [node] has a
-   default reduction. *)
-
-let error node t =
-  if action node t = encode_Fail then
-    encode_Error
-  else
-    encode_NoError
-
 (* The default reductions table. *)
 
 let default_reduction node =
@@ -414,12 +404,19 @@ let default_reduction node =
 
 (* Generate the table definitions. *)
 
-let action =
+let action, marshal_error =
+  let matrix = Lr1.init (fun node -> Terminal.initx (action node)) in
   let insignificant entry = (entry = encode_Fail) in
-  marshal_2D_sparse_matrix "action" "action" insignificant @@
-  Lr1.init @@ fun node ->
-  Terminal.initx @@ fun t ->
-  action node t
+  let action = marshal_2D_sparse_matrix "action" "action" insignificant matrix in
+  (* Every failing action is an error. Neither table is accessed in a state
+     with a default reduction. The packed action table no longer needs the
+     matrix, so reuse it for the error bitmap. *)
+  Array.iter (fun row ->
+    for j = 0 to Array.length row - 1 do
+      row.(j) <- if row.(j) = encode_Fail then encode_Error else encode_NoError
+    done
+  ) matrix;
+  action, prepare_2D_matrix "error" "error" matrix
 
 let goto =
   let insignificant entry = (entry = encode_NoGoto) in
@@ -429,10 +426,7 @@ let goto =
   goto node nt
 
 let error =
-  marshal_2D_matrix "error" "error" @@
-  Lr1.init @@ fun node ->
-  Terminal.initx @@ fun t ->
-  error node t
+  marshal_error ()
 
 let default_reduction =
   marshal_1D_array "default reduction" "default_reduction" @@

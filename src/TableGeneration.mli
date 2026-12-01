@@ -65,6 +65,11 @@ val marshal_irregular_3D_array: string -> var -> int array matrix -> valdefs
    function [x : int -> int -> int]. *)
 val marshal_2D_matrix: string -> var -> int matrix -> valdefs
 
+(**[prepare_2D_matrix] packs an integer matrix immediately, but delays
+   reporting its size and producing its definitions until called. The
+   returned function only retains the packed representation and metadata. *)
+val prepare_2D_matrix: string -> var -> int matrix -> unit -> valdefs
+
 (**[marshal_2D_sparse_matrix] marshals a sparse 2D matrix. In a sparse matrix,
    some entries are considered insignificant: the user promises to never
    access these entries, so it permitted to overlap them with other entries.
