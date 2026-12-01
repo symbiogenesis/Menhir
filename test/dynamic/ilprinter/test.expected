@@ -1,0 +1,4012 @@
+
+==== expressions, as strings ====
+[x]
+[()]
+[0]
+[123456]
+[(-5)]
+[""]
+["plain text"]
+["quote\" backslash\\ newline\n tab\t return\r backspace\b bell\007 del\127 high\200\255 nul\000"]
+[None]
+[x]
+[(x, y, z)]
+[{
+  a = x;
+  b = f x;
+}]
+[x.field]
+[[|
+  1;
+  (-2);
+  f x;
+|]]
+[[|
+  
+|]]
+[x.(3)]
+[(x : int)]
+[f]
+[. (* a dead branch *)]
+[(let rec diverge() = diverge() in diverge())]
+[(raw + code)]
+[f x]
+[f x (f y) (-1) (x, y)]
+[x + y]
+[x * y + f z]
+[(::) x y z]
+[x#meth]
+[(f x)#meth]
+[raise Not_found]
+[raise (Failure "oops")]
+[Obj.magic x]
+[Obj.repr (f x)]
+[Some x]
+[Some (Some x)]
+[x :: (y :: [])]
+[Node (x, f y, Leaf)]
+[x.field <- f y]
+[x.a.b <- (f x;
+y)]
+[(f x).field]
+[(f x).(y + 1)]
+[(f x : int -> int)]
+[if x then
+  f y]
+[if x then
+  (f y;
+  f z)]
+[if x then
+  y
+else
+  z]
+[if f x then
+  (if y then
+    z)
+else
+  if x then
+    y
+  else
+    z]
+[if x then
+  let a = y in
+  a
+else
+  match z with
+  | _ ->
+      ()]
+[fun a ->
+  f a]
+[fun a (b, c) () ->
+  a]
+[fun a : (int list) ->
+  f a]
+[fun ->
+  x]
+[match x with
+| None ->
+    y]
+[match x with
+| Some a ->
+    f a
+| None ->
+    (match y with
+    | _ ->
+        z
+    | () ->
+        . (* a dead branch *))
+| _ ->
+    fun u ->
+      u]
+[try
+  f x
+with
+| Not_found ->
+    y]
+[try
+  f x
+with
+| Not_found ->
+    (try
+      y
+    with
+    | _ ->
+        z)
+| Exit ->
+    raise Exit]
+[x]
+[let a = x in
+a]
+[f x;
+f y;
+z]
+[let a : type  t u. t -> u = x in
+a]
+[let a : 't = x in
+a]
+[let g a b = 
+  f a b in
+
+g x y]
+[let (a, b) =
+  let c = x in
+  (c, c)
+in
+a]
+[let Some a = x in
+let _ = y in
+let b c = 
+  c in
+
+a]
+[f (let a = x in
+a) (fun a ->
+  a) (if x then
+  y
+else
+  z)]
+[((let a = x in
+a), (match x with
+| _ ->
+    y), f x)]
+[{
+  a = (fun u ->
+    u);
+  b = (if x then
+    y);
+  c = (x, y);
+}]
+[[|
+  (fun u ->
+    u);
+  (x;
+  y);
+  Some x;
+|]]
+[f x]
+[let a = x in
+a]
+[(match x with
+| _ ->
+    ());
+if y then
+  raise z]
+[match (x, y) with
+| (0, _) ->
+    f x;
+    f y
+| (1, a) | (a, 1) ->
+    a
+| {
+  l = l;
+  r = _;
+} ->
+    {
+      l = l;
+      r = ();
+    }]
+[(x : int)]
+[(x : 'a)]
+[(x : _)]
+[(x : 'a list)]
+[(x : (int, int list) Map.t)]
+[(x : int)]
+[(x : int * 'b * int list)]
+[(x : int -> int * int -> int)]
+[(x : (int -> int) -> (int -> int) list)]
+[(x : _ list as 'c)]
+[(x : ((int * string) option))]
+[(x : (int -> int) * (int * int))]
+[(x : (int * int, int -> int) t)]
+[fun _ ->
+  match x with
+  | _ ->
+      y
+  | _ ->
+      z]
+[fun x ->
+  match x with
+  | x ->
+      y
+  | _ ->
+      z]
+[fun () ->
+  match x with
+  | () ->
+      y
+  | _ ->
+      z]
+[fun 42 ->
+  match x with
+  | 42 ->
+      y
+  | _ ->
+      z]
+[fun (-7) ->
+  match x with
+  | (-7) ->
+      y
+  | _ ->
+      z]
+[fun None ->
+  match x with
+  | None ->
+      y
+  | _ ->
+      z]
+[fun (Some x) ->
+  match x with
+  | Some x ->
+      y
+  | _ ->
+      z]
+[fun (Some (Some x)) ->
+  match x with
+  | Some (Some x) ->
+      y
+  | _ ->
+      z]
+[fun (x :: xs) ->
+  match x with
+  | x :: xs ->
+      y
+  | _ ->
+      z]
+[fun ((A x) :: (y :: _)) ->
+  match x with
+  | (A x) :: (y :: _) ->
+      y
+  | _ ->
+      z]
+[fun (Node (l, 0, Leaf)) ->
+  match x with
+  | Node (l, 0, Leaf) ->
+      y
+  | _ ->
+      z]
+[fun x ->
+  match x with
+  | x ->
+      y
+  | _ ->
+      z]
+[fun (x, _, Some ()) ->
+  match x with
+  | (x, _, Some ()) ->
+      y
+  | _ ->
+      z]
+[fun {
+  field1 = x;
+  field2 = _;
+  field3 = (a, b);
+} ->
+  match x with
+  | {
+    field1 = x;
+    field2 = _;
+    field3 = (a, b);
+  } ->
+      y
+  | _ ->
+      z]
+[fun (1 | 2 | A x) ->
+  match x with
+  | 1 | 2 | A x ->
+      y
+  | _ ->
+      z]
+[fun (Some (1 | 2)) ->
+  match x with
+  | Some (1 | 2) ->
+      y
+  | _ ->
+      z]
+[fun (x : int list) ->
+  match x with
+  | (x : int list) ->
+      y
+  | _ ->
+      z]
+[fun ((x : int), (y | z)) ->
+  match x with
+  | ((x : int), (y | z)) ->
+      y
+  | _ ->
+      z]
+[let _ = x in
+y]
+[let x = x in
+y]
+[x;
+y]
+[let 42 = x in
+y]
+[let (-7) = x in
+y]
+[let None = x in
+y]
+[let Some x = x in
+y]
+[let Some (Some x) = x in
+y]
+[let x :: xs = x in
+y]
+[let (A x) :: (y :: _) = x in
+y]
+[let Node (l, 0, Leaf) = x in
+y]
+[let x = x in
+y]
+[let (x, _, Some ()) = x in
+y]
+[let {
+  field1 = x;
+  field2 = _;
+  field3 = (a, b);
+} = x in
+y]
+[let 1 | 2 | A x = x in
+y]
+[let Some (1 | 2) = x in
+y]
+[let (x : int list) = x in
+y]
+[let ((x : int), (y | z)) = x in
+y]
+
+==== expressions, to a channel ====
+<x>
+<()>
+<0>
+<123456>
+<(-5)>
+<"">
+<"plain text">
+<"quote\" backslash\\ newline\n tab\t return\r backspace\b bell\007 del\127 high\200\255 nul\000">
+<None>
+<x>
+<(x, y, z)>
+<{
+  a = x;
+  b = f x;
+}>
+<x.field>
+<[|
+  1;
+  (-2);
+  f x;
+|]>
+<[|
+  
+|]>
+<x.(3)>
+<(x : int)>
+<f>
+<. (* a dead branch *)>
+<(let rec diverge() = diverge() in diverge())>
+<(raw + code)>
+<f x>
+<f x (f y) (-1) (x, y)>
+<x + y>
+<x * y + f z>
+<(::) x y z>
+<x#meth>
+<(f x)#meth>
+<raise Not_found>
+<raise (Failure "oops")>
+<Obj.magic x>
+<Obj.repr (f x)>
+<Some x>
+<Some (Some x)>
+<x :: (y :: [])>
+<Node (x, f y, Leaf)>
+<x.field <- f y>
+<x.a.b <- (f x;
+y)>
+<(f x).field>
+<(f x).(y + 1)>
+<(f x : int -> int)>
+<if x then
+  f y>
+<if x then
+  (f y;
+  f z)>
+<if x then
+  y
+else
+  z>
+<if f x then
+  (if y then
+    z)
+else
+  if x then
+    y
+  else
+    z>
+<if x then
+  let a = y in
+  a
+else
+  match z with
+  | _ ->
+      ()>
+<fun a ->
+  f a>
+<fun a (b, c) () ->
+  a>
+<fun a : (int list) ->
+  f a>
+<fun ->
+  x>
+<match x with
+| None ->
+    y>
+<match x with
+| Some a ->
+    f a
+| None ->
+    (match y with
+    | _ ->
+        z
+    | () ->
+        . (* a dead branch *))
+| _ ->
+    fun u ->
+      u>
+<try
+  f x
+with
+| Not_found ->
+    y>
+<try
+  f x
+with
+| Not_found ->
+    (try
+      y
+    with
+    | _ ->
+        z)
+| Exit ->
+    raise Exit>
+<x>
+<let a = x in
+a>
+<f x;
+f y;
+z>
+<let a : type  t u. t -> u = x in
+a>
+<let a : 't = x in
+a>
+<let g a b = 
+  f a b in
+
+g x y>
+<let (a, b) =
+  let c = x in
+  (c, c)
+in
+a>
+<let Some a = x in
+let _ = y in
+let b c = 
+  c in
+
+a>
+<f (let a = x in
+a) (fun a ->
+  a) (if x then
+  y
+else
+  z)>
+<((let a = x in
+a), (match x with
+| _ ->
+    y), f x)>
+<{
+  a = (fun u ->
+    u);
+  b = (if x then
+    y);
+  c = (x, y);
+}>
+<[|
+  (fun u ->
+    u);
+  (x;
+  y);
+  Some x;
+|]>
+<f x>
+<let a = x in
+a>
+<(match x with
+| _ ->
+    ());
+if y then
+  raise z>
+<match (x, y) with
+| (0, _) ->
+    f x;
+    f y
+| (1, a) | (a, 1) ->
+    a
+| {
+  l = l;
+  r = _;
+} ->
+    {
+      l = l;
+      r = ();
+    }>
+<(x : int)>
+<(x : 'a)>
+<(x : _)>
+<(x : 'a list)>
+<(x : (int, int list) Map.t)>
+<(x : int)>
+<(x : int * 'b * int list)>
+<(x : int -> int * int -> int)>
+<(x : (int -> int) -> (int -> int) list)>
+<(x : _ list as 'c)>
+<(x : ((int * string) option))>
+<(x : (int -> int) * (int * int))>
+<(x : (int * int, int -> int) t)>
+<fun _ ->
+  match x with
+  | _ ->
+      y
+  | _ ->
+      z>
+<fun x ->
+  match x with
+  | x ->
+      y
+  | _ ->
+      z>
+<fun () ->
+  match x with
+  | () ->
+      y
+  | _ ->
+      z>
+<fun 42 ->
+  match x with
+  | 42 ->
+      y
+  | _ ->
+      z>
+<fun (-7) ->
+  match x with
+  | (-7) ->
+      y
+  | _ ->
+      z>
+<fun None ->
+  match x with
+  | None ->
+      y
+  | _ ->
+      z>
+<fun (Some x) ->
+  match x with
+  | Some x ->
+      y
+  | _ ->
+      z>
+<fun (Some (Some x)) ->
+  match x with
+  | Some (Some x) ->
+      y
+  | _ ->
+      z>
+<fun (x :: xs) ->
+  match x with
+  | x :: xs ->
+      y
+  | _ ->
+      z>
+<fun ((A x) :: (y :: _)) ->
+  match x with
+  | (A x) :: (y :: _) ->
+      y
+  | _ ->
+      z>
+<fun (Node (l, 0, Leaf)) ->
+  match x with
+  | Node (l, 0, Leaf) ->
+      y
+  | _ ->
+      z>
+<fun x ->
+  match x with
+  | x ->
+      y
+  | _ ->
+      z>
+<fun (x, _, Some ()) ->
+  match x with
+  | (x, _, Some ()) ->
+      y
+  | _ ->
+      z>
+<fun {
+  field1 = x;
+  field2 = _;
+  field3 = (a, b);
+} ->
+  match x with
+  | {
+    field1 = x;
+    field2 = _;
+    field3 = (a, b);
+  } ->
+      y
+  | _ ->
+      z>
+<fun (1 | 2 | A x) ->
+  match x with
+  | 1 | 2 | A x ->
+      y
+  | _ ->
+      z>
+<fun (Some (1 | 2)) ->
+  match x with
+  | Some (1 | 2) ->
+      y
+  | _ ->
+      z>
+<fun (x : int list) ->
+  match x with
+  | (x : int list) ->
+      y
+  | _ ->
+      z>
+<fun ((x : int), (y | z)) ->
+  match x with
+  | ((x : int), (y | z)) ->
+      y
+  | _ ->
+      z>
+<let _ = x in
+y>
+<let x = x in
+y>
+<x;
+y>
+<let 42 = x in
+y>
+<let (-7) = x in
+y>
+<let None = x in
+y>
+<let Some x = x in
+y>
+<let Some (Some x) = x in
+y>
+<let x :: xs = x in
+y>
+<let (A x) :: (y :: _) = x in
+y>
+<let Node (l, 0, Leaf) = x in
+y>
+<let x = x in
+y>
+<let (x, _, Some ()) = x in
+y>
+<let {
+  field1 = x;
+  field2 = _;
+  field3 = (a, b);
+} = x in
+y>
+<let 1 | 2 | A x = x in
+y>
+<let Some (1 | 2) = x in
+y>
+<let (x : int list) = x in
+y>
+<let ((x : int), (y | z)) = x in
+y>
+
+==== no line directives, no comments: program ====
+
+(* a comment *)
+
+[@@@ocaml.warning "-4-39"]
+open Lexinglet helper x = x + 1
+exception E0
+
+exception E1 of int * (int -> int)
+
+exception E2 = Not_found
+
+type t
+
+and 'a u = 'a list
+
+and ('a, _) v = 
+  | A
+  | B of int * (int -> int)
+    (** a comment
+on two lines *)
+
+  | C of 'a
+constraint 'a = int
+
+and _ g = 
+  | G0 : int g
+  | G1 : int * int list -> (int * int) g
+
+and w = 
+  | W of int [@@unboxed]
+
+and empty
+
+and r = {
+  f1: int;
+  mutable f2: 'a -> 'a
+}
+
+type nonrec t
+
+let[@inline] v0 =
+  x
+
+and v1 =
+  ()
+
+and v2 =
+  0
+
+and[@inline] v3 =
+  123456
+
+and v4 =
+  (-5)
+
+and v5 =
+  ""
+
+and[@inline] v6 =
+  "plain text"
+
+and v7 =
+  "quote\" backslash\\ newline\n tab\t return\r backspace\b bell\007 del\127 high\200\255 nul\000"
+
+and v8 =
+  None
+
+and[@inline] v9 =
+  x
+
+and v10 =
+  (x, y, z)
+
+and v11 =
+  {
+    a = x;
+    b = f x;
+  }
+
+and[@inline] v12 =
+  x.field
+
+and v13 =
+  [|
+    1;
+    (-2);
+    f x;
+  |]
+
+and v14 =
+  [|
+    
+  |]
+
+and[@inline] v15 =
+  x.(3)
+
+and v16 : int =
+  x
+
+and v17 =
+  f
+
+and[@inline] v18 =
+  . (* a dead branch *)
+
+and v19 =
+  (let rec diverge() = diverge() in diverge())
+
+and v20 =
+  (raw + code)
+
+let rec[@inline] v0 =
+  f x
+
+and v1 =
+  f x (f y) (-1) (x, y)
+
+and v2 =
+  x + y
+
+and[@inline] v3 =
+  x * y + f z
+
+and v4 =
+  (::) x y z
+
+and v5 =
+  x#meth
+
+and[@inline] v6 =
+  (f x)#meth
+
+and v7 =
+  raise Not_found
+
+and v8 =
+  raise (Failure "oops")
+
+and[@inline] v9 =
+  Obj.magic x
+
+and v10 =
+  Obj.repr (f x)
+
+and v11 =
+  Some x
+
+and[@inline] v12 =
+  Some (Some x)
+
+and v13 =
+  x :: (y :: [])
+
+and v14 =
+  Node (x, f y, Leaf)
+
+and[@inline] v15 =
+  x.field <- f y
+
+and v16 =
+  x.a.b <- (f x;
+  y)
+
+and v17 =
+  (f x).field
+
+and[@inline] v18 =
+  (f x).(y + 1)
+
+and v19 : int -> int =
+  f x
+
+and v20 =
+  if x then
+    f y
+
+and[@inline] v21 =
+  if x then
+    (f y;
+    f z)
+
+and v22 =
+  if x then
+    y
+  else
+    z
+
+and v23 =
+  if f x then
+    (if y then
+      z)
+  else
+    if x then
+      y
+    else
+      z
+
+and[@inline] v24 =
+  if x then
+    let a = y in
+    a
+  else
+    match z with
+    | _ ->
+        ()
+
+and v25 =
+  fun a ->
+    f a
+
+and v26 =
+  fun a (b, c) () ->
+    a
+
+and[@inline] v27 =
+  fun a : (int list) ->
+    f a
+
+and v28 =
+  fun ->
+    x
+
+and v29 =
+  match x with
+  | None ->
+      y
+
+and[@inline] v30 =
+  match x with
+  | Some a ->
+      f a
+  | None ->
+      (match y with
+      | _ ->
+          z
+      | () ->
+          . (* a dead branch *))
+  | _ ->
+      fun u ->
+        u
+
+and v31 =
+  try
+    f x
+  with
+  | Not_found ->
+      y
+
+and v32 =
+  try
+    f x
+  with
+  | Not_found ->
+      (try
+        y
+      with
+      | _ ->
+          z)
+  | Exit ->
+      raise Exit
+
+and[@inline] v33 =
+  x
+
+and v34 =
+  let a = x in
+  a
+
+and v35 =
+  f x;
+  f y;
+  z
+
+and[@inline] v36 =
+  let a : type  t u. t -> u = x in
+  a
+
+and v37 =
+  let a : 't = x in
+  a
+
+and v38 =
+  let g a b = 
+    f a b in
+  
+  g x y
+
+and[@inline] v39 =
+  let (a, b) =
+    let c = x in
+    (c, c)
+  in
+  a
+
+and v40 =
+  let Some a = x in
+  let _ = y in
+  let b c = 
+    c in
+  
+  a
+
+and v41 =
+  f (let a = x in
+  a) (fun a ->
+    a) (if x then
+    y
+  else
+    z)
+
+and[@inline] v42 =
+  ((let a = x in
+  a), (match x with
+  | _ ->
+      y), f x)
+
+and v43 =
+  {
+    a = (fun u ->
+      u);
+    b = (if x then
+      y);
+    c = (x, y);
+  }
+
+and v44 =
+  [|
+    (fun u ->
+      u);
+    (x;
+    y);
+    Some x;
+  |]
+
+and[@inline] v45 =
+  f x
+
+and v46 =
+  let a = x in
+  a
+
+and v47 =
+  (match x with
+  | _ ->
+      ());
+  if y then
+    raise z
+
+and[@inline] v48 =
+  match (x, y) with
+  | (0, _) ->
+      f x;
+      f y
+  | (1, a) | (a, 1) ->
+      a
+  | {
+    l = l;
+    r = _;
+  } ->
+      {
+        l = l;
+        r = ();
+      }
+
+let annotated : type  a. a =
+  x
+
+and (p, q) =
+  (x, y)
+
+and action =
+  (fun x ->
+      x + 1)
+
+and located =
+  (x : (int list))
+
+module M = N
+
+module F = G (H (struct
+  
+  let v1 =
+    x
+  
+end))
+
+include struct
+  
+  (* inner *)
+  
+  let v2 =
+    y
+  
+end
+
+class virtual ['a, 'b] c1 = object (self : 'self)
+  
+  (* a method *)
+  
+  method m1 = fun a ->
+    a
+  
+  method private m2 = ()
+  
+  method virtual m3 : int -> int
+  
+end
+
+class c2 = object (self)
+  
+end
+
+(* no functor *)
+
+module Make
+(X : sig type t end)
+(Y : sig end)
+= struct
+  
+  let[@inline] v0 =
+    fun _ ->
+      x
+  
+  and v1 =
+    fun x ->
+      x
+  
+  and v2 =
+    fun () ->
+      x
+  
+  and[@inline] v3 =
+    fun 42 ->
+      x
+  
+  and v4 =
+    fun (-7) ->
+      x
+  
+  and v5 =
+    fun None ->
+      x
+  
+  and[@inline] v6 =
+    fun (Some x) ->
+      x
+  
+  and v7 =
+    fun (Some (Some x)) ->
+      x
+  
+  and v8 =
+    fun (x :: xs) ->
+      x
+  
+  and[@inline] v9 =
+    fun ((A x) :: (y :: _)) ->
+      x
+  
+  and v10 =
+    fun (Node (l, 0, Leaf)) ->
+      x
+  
+  and v11 =
+    fun x ->
+      x
+  
+  and[@inline] v12 =
+    fun (x, _, Some ()) ->
+      x
+  
+  and v13 =
+    fun {
+      field1 = x;
+      field2 = _;
+      field3 = (a, b);
+    } ->
+      x
+  
+  and v14 =
+    fun (1 | 2 | A x) ->
+      x
+  
+  and[@inline] v15 =
+    fun (Some (1 | 2)) ->
+      x
+  
+  and v16 =
+    fun (x : int list) ->
+      x
+  
+  and v17 =
+    fun ((x : int), (y | z)) ->
+      x
+  
+end
+
+==== no line directives, no comments: interface ====
+
+(* a comment *)
+
+exception E0
+
+exception E1 of int * (int -> int)
+
+exception E2 of int
+
+type t
+
+and 'a u = 'a list
+
+and ('a, _) v = 
+  | A
+  | B of int * (int -> int)
+    (** a comment
+on two lines *)
+
+  | C of 'a
+constraint 'a = int
+
+and _ g = 
+  | G0 : int g
+  | G1 : int * int list -> (int * int) g
+
+and w = 
+  | W of int [@@unboxed]
+
+and empty
+
+and r = {
+  f1: int;
+  mutable f2: 'a -> 'a
+}
+
+type nonrec t
+
+val v0: int
+
+val v1: 'a
+
+val v2: _
+
+val v3: 'a list
+
+val v4: (int, int list) Map.t
+
+val v5: int
+
+val v6: int * 'b * int list
+
+val v7: int -> int * int -> int
+
+val v8: (int -> int) -> (int -> int) list
+
+val v9: _ list as 'c
+
+val v10: ((int * string) option)
+
+val v11: (int -> int) * (int * int)
+
+val v12: (int * int, int -> int) t
+
+include S
+
+include S
+  with type ('a, 'b) t = ('a, 'b) Map.t
+
+module M : S
+  with type t := int
+
+module N : sig
+  
+  val x: int
+  
+  (* inner *)
+  
+end
+
+class virtual ['a] c1 : object ('self)
+  
+  (* a method *)
+  
+  method m1 : int -> int
+  
+  method virtual m2 : 'b
+  
+end
+
+class c2 : object
+  
+end
+
+(* no functor *)
+
+module Make
+(X : sig type t end)
+: sig
+  
+  val y: 'a
+  
+end
+
+==== no line directives, no comments: expressions ====
+x
+--
+()
+--
+0
+--
+123456
+--
+(-5)
+--
+""
+--
+"plain text"
+--
+"quote\" backslash\\ newline\n tab\t return\r backspace\b bell\007 del\127 high\200\255 nul\000"
+--
+None
+--
+x
+--
+(x, y, z)
+--
+{
+  a = x;
+  b = f x;
+}
+--
+x.field
+--
+[|
+  1;
+  (-2);
+  f x;
+|]
+--
+[|
+  
+|]
+--
+x.(3)
+--
+(x : int)
+--
+f
+--
+. (* a dead branch *)
+--
+(let rec diverge() = diverge() in diverge())
+--
+(raw + code)
+--
+f x
+--
+f x (f y) (-1) (x, y)
+--
+x + y
+--
+x * y + f z
+--
+(::) x y z
+--
+x#meth
+--
+(f x)#meth
+--
+raise Not_found
+--
+raise (Failure "oops")
+--
+Obj.magic x
+--
+Obj.repr (f x)
+--
+Some x
+--
+Some (Some x)
+--
+x :: (y :: [])
+--
+Node (x, f y, Leaf)
+--
+x.field <- f y
+--
+x.a.b <- (f x;
+y)
+--
+(f x).field
+--
+(f x).(y + 1)
+--
+(f x : int -> int)
+--
+if x then
+  f y
+--
+if x then
+  (f y;
+  f z)
+--
+if x then
+  y
+else
+  z
+--
+if f x then
+  (if y then
+    z)
+else
+  if x then
+    y
+  else
+    z
+--
+if x then
+  let a = y in
+  a
+else
+  match z with
+  | _ ->
+      ()
+--
+fun a ->
+  f a
+--
+fun a (b, c) () ->
+  a
+--
+fun a : (int list) ->
+  f a
+--
+fun ->
+  x
+--
+match x with
+| None ->
+    y
+--
+match x with
+| Some a ->
+    f a
+| None ->
+    (match y with
+    | _ ->
+        z
+    | () ->
+        . (* a dead branch *))
+| _ ->
+    fun u ->
+      u
+--
+try
+  f x
+with
+| Not_found ->
+    y
+--
+try
+  f x
+with
+| Not_found ->
+    (try
+      y
+    with
+    | _ ->
+        z)
+| Exit ->
+    raise Exit
+--
+x
+--
+let a = x in
+a
+--
+f x;
+f y;
+z
+--
+let a : type  t u. t -> u = x in
+a
+--
+let a : 't = x in
+a
+--
+let g a b = 
+  f a b in
+
+g x y
+--
+let (a, b) =
+  let c = x in
+  (c, c)
+in
+a
+--
+let Some a = x in
+let _ = y in
+let b c = 
+  c in
+
+a
+--
+f (let a = x in
+a) (fun a ->
+  a) (if x then
+  y
+else
+  z)
+--
+((let a = x in
+a), (match x with
+| _ ->
+    y), f x)
+--
+{
+  a = (fun u ->
+    u);
+  b = (if x then
+    y);
+  c = (x, y);
+}
+--
+[|
+  (fun u ->
+    u);
+  (x;
+  y);
+  Some x;
+|]
+--
+f x
+--
+let a = x in
+a
+--
+(match x with
+| _ ->
+    ());
+if y then
+  raise z
+--
+match (x, y) with
+| (0, _) ->
+    f x;
+    f y
+| (1, a) | (a, 1) ->
+    a
+| {
+  l = l;
+  r = _;
+} ->
+    {
+      l = l;
+      r = ();
+    }
+--
+(x : int)
+--
+(x : 'a)
+--
+(x : _)
+--
+(x : 'a list)
+--
+(x : (int, int list) Map.t)
+--
+(x : int)
+--
+(x : int * 'b * int list)
+--
+(x : int -> int * int -> int)
+--
+(x : (int -> int) -> (int -> int) list)
+--
+(x : _ list as 'c)
+--
+(x : ((int * string) option))
+--
+(x : (int -> int) * (int * int))
+--
+(x : (int * int, int -> int) t)
+--
+fun _ ->
+  match x with
+  | _ ->
+      y
+  | _ ->
+      z
+--
+fun x ->
+  match x with
+  | x ->
+      y
+  | _ ->
+      z
+--
+fun () ->
+  match x with
+  | () ->
+      y
+  | _ ->
+      z
+--
+fun 42 ->
+  match x with
+  | 42 ->
+      y
+  | _ ->
+      z
+--
+fun (-7) ->
+  match x with
+  | (-7) ->
+      y
+  | _ ->
+      z
+--
+fun None ->
+  match x with
+  | None ->
+      y
+  | _ ->
+      z
+--
+fun (Some x) ->
+  match x with
+  | Some x ->
+      y
+  | _ ->
+      z
+--
+fun (Some (Some x)) ->
+  match x with
+  | Some (Some x) ->
+      y
+  | _ ->
+      z
+--
+fun (x :: xs) ->
+  match x with
+  | x :: xs ->
+      y
+  | _ ->
+      z
+--
+fun ((A x) :: (y :: _)) ->
+  match x with
+  | (A x) :: (y :: _) ->
+      y
+  | _ ->
+      z
+--
+fun (Node (l, 0, Leaf)) ->
+  match x with
+  | Node (l, 0, Leaf) ->
+      y
+  | _ ->
+      z
+--
+fun x ->
+  match x with
+  | x ->
+      y
+  | _ ->
+      z
+--
+fun (x, _, Some ()) ->
+  match x with
+  | (x, _, Some ()) ->
+      y
+  | _ ->
+      z
+--
+fun {
+  field1 = x;
+  field2 = _;
+  field3 = (a, b);
+} ->
+  match x with
+  | {
+    field1 = x;
+    field2 = _;
+    field3 = (a, b);
+  } ->
+      y
+  | _ ->
+      z
+--
+fun (1 | 2 | A x) ->
+  match x with
+  | 1 | 2 | A x ->
+      y
+  | _ ->
+      z
+--
+fun (Some (1 | 2)) ->
+  match x with
+  | Some (1 | 2) ->
+      y
+  | _ ->
+      z
+--
+fun (x : int list) ->
+  match x with
+  | (x : int list) ->
+      y
+  | _ ->
+      z
+--
+fun ((x : int), (y | z)) ->
+  match x with
+  | ((x : int), (y | z)) ->
+      y
+  | _ ->
+      z
+--
+let _ = x in
+y
+--
+let x = x in
+y
+--
+x;
+y
+--
+let 42 = x in
+y
+--
+let (-7) = x in
+y
+--
+let None = x in
+y
+--
+let Some x = x in
+y
+--
+let Some (Some x) = x in
+y
+--
+let x :: xs = x in
+y
+--
+let (A x) :: (y :: _) = x in
+y
+--
+let Node (l, 0, Leaf) = x in
+y
+--
+let x = x in
+y
+--
+let (x, _, Some ()) = x in
+y
+--
+let {
+  field1 = x;
+  field2 = _;
+  field3 = (a, b);
+} = x in
+y
+--
+let 1 | 2 | A x = x in
+y
+--
+let Some (1 | 2) = x in
+y
+--
+let (x : int list) = x in
+y
+--
+let ((x : int), (y | z)) = x in
+y
+--
+
+==== no line directives, comments: program ====
+
+(* a comment *)
+
+[@@@ocaml.warning "-4-39"]
+open Lexinglet helper x = x + 1
+exception E0
+
+exception E1 of int * (int -> int)
+
+exception E2 = Not_found
+
+type t
+
+and 'a u = 'a list
+
+and ('a, _) v = 
+  | A
+  | B of int * (int -> int)
+    (** a comment
+on two lines *)
+
+  | C of 'a
+constraint 'a = int
+
+and _ g = 
+  | G0 : int g
+  | G1 : int * int list -> (int * int) g
+
+and w = 
+  | W of int [@@unboxed]
+
+and empty
+
+and r = {
+  f1: int;
+  mutable f2: 'a -> 'a
+}
+
+type nonrec t
+
+let[@inline] v0 =
+  x
+
+and v1 =
+  ()
+
+and v2 =
+  0
+
+and[@inline] v3 =
+  123456
+
+and v4 =
+  (-5)
+
+and v5 =
+  ""
+
+and[@inline] v6 =
+  "plain text"
+
+and v7 =
+  "quote\" backslash\\ newline\n tab\t return\r backspace\b bell\007 del\127 high\200\255 nul\000"
+
+and v8 =
+  None
+
+and[@inline] v9 =
+  x
+
+and v10 =
+  (x, y, z)
+
+and v11 =
+  {
+    a = x;
+    b = f x;
+  }
+
+and[@inline] v12 =
+  x.field
+
+and v13 =
+  [|
+    1;
+    (-2);
+    f x;
+  |]
+
+and v14 =
+  [|
+    
+  |]
+
+and[@inline] v15 =
+  x.(3)
+
+and v16 : int =
+  x
+
+and v17 =
+  f
+
+and[@inline] v18 =
+  . (* a dead branch *)
+
+and v19 =
+  (let rec diverge() = diverge() in diverge())
+
+and v20 =
+  (raw + code)
+
+let rec[@inline] v0 =
+  f x
+
+and v1 =
+  f x (f y) (-1) (x, y)
+
+and v2 =
+  x + y
+
+and[@inline] v3 =
+  x * y + f z
+
+and v4 =
+  (::) x y z
+
+and v5 =
+  x#meth
+
+and[@inline] v6 =
+  (f x)#meth
+
+and v7 =
+  raise Not_found
+
+and v8 =
+  raise (Failure "oops")
+
+and[@inline] v9 =
+  Obj.magic x
+
+and v10 =
+  Obj.repr (f x)
+
+and v11 =
+  Some x
+
+and[@inline] v12 =
+  Some (Some x)
+
+and v13 =
+  x :: (y :: [])
+
+and v14 =
+  Node (x, f y, Leaf)
+
+and[@inline] v15 =
+  x.field <- f y
+
+and v16 =
+  x.a.b <- (f x;
+  y)
+
+and v17 =
+  (f x).field
+
+and[@inline] v18 =
+  (f x).(y + 1)
+
+and v19 : int -> int =
+  f x
+
+and v20 =
+  if x then
+    f y
+
+and[@inline] v21 =
+  if x then
+    (f y;
+    f z)
+
+and v22 =
+  if x then
+    y
+  else
+    z
+
+and v23 =
+  if f x then
+    (if y then
+      z)
+  else
+    if x then
+      y
+    else
+      z
+
+and[@inline] v24 =
+  if x then
+    let a = y in
+    a
+  else
+    match z with
+    | _ ->
+        ()
+
+and v25 =
+  fun a ->
+    f a
+
+and v26 =
+  fun a (b, c) () ->
+    a
+
+and[@inline] v27 =
+  fun a : (int list) ->
+    f a
+
+and v28 =
+  fun ->
+    x
+
+and v29 =
+  match x with
+  | None ->
+      y
+
+and[@inline] v30 =
+  match x with
+  | Some a ->
+      f a
+  | None ->
+      (match y with
+      | _ ->
+          z
+      | () ->
+          . (* a dead branch *))
+  | _ ->
+      fun u ->
+        u
+
+and v31 =
+  try
+    f x
+  with
+  | Not_found ->
+      y
+
+and v32 =
+  try
+    f x
+  with
+  | Not_found ->
+      (try
+        y
+      with
+      | _ ->
+          z)
+  | Exit ->
+      raise Exit
+
+and[@inline] v33 =
+  x
+
+and v34 =
+  let a = x in
+  a
+
+and v35 =
+  f x;
+  f y;
+  z
+
+and[@inline] v36 =
+  let a : type  t u. t -> u = x in
+  a
+
+and v37 =
+  let a : 't = x in
+  a
+
+and v38 =
+  let g a b = 
+    f a b in
+  
+  g x y
+
+and[@inline] v39 =
+  let (a, b) =
+    let c = x in
+    (c, c)
+  in
+  a
+
+and v40 =
+  let Some a = x in
+  let _ = y in
+  let b c = 
+    c in
+  
+  a
+
+and v41 =
+  f (let a = x in
+  a) (fun a ->
+    a) (if x then
+    y
+  else
+    z)
+
+and[@inline] v42 =
+  ((let a = x in
+  a), (match x with
+  | _ ->
+      y), f x)
+
+and v43 =
+  {
+    a = (fun u ->
+      u);
+    b = (if x then
+      y);
+    c = (x, y);
+  }
+
+and v44 =
+  [|
+    (fun u ->
+      u);
+    (x;
+    y);
+    Some x;
+  |]
+
+and[@inline] v45 =
+  (* a comment *)
+  f x
+
+and v46 =
+  (* a comment
+that spans
+three lines *)
+  let a = x in
+  (* inner *)
+  a
+
+and v47 =
+  (match x with
+  | _ ->
+      ());
+  if y then
+    raise z
+
+and[@inline] v48 =
+  match (x, y) with
+  | (0, _) ->
+      f x;
+      f y
+  | (1, a) | (a, 1) ->
+      a
+  | {
+    l = l;
+    r = _;
+  } ->
+      {
+        l = l;
+        r = ();
+      }
+
+let annotated : type  a. a =
+  x
+
+and (p, q) =
+  (x, y)
+
+and action =
+  (fun x ->
+      x + 1)
+
+and located =
+  (x : (int list))
+
+module M = N
+
+module F = G (H (struct
+  
+  let v1 =
+    x
+  
+end))
+
+include struct
+  
+  (* inner *)
+  
+  let v2 =
+    y
+  
+end
+
+class virtual ['a, 'b] c1 = object (self : 'self)
+  
+  (* a method *)
+  
+  method m1 = fun a ->
+    a
+  
+  method private m2 = ()
+  
+  method virtual m3 : int -> int
+  
+end
+
+class c2 = object (self)
+  
+end
+
+(* no functor *)
+
+module Make
+(X : sig type t end)
+(Y : sig end)
+= struct
+  
+  let[@inline] v0 =
+    fun _ ->
+      x
+  
+  and v1 =
+    fun x ->
+      x
+  
+  and v2 =
+    fun () ->
+      x
+  
+  and[@inline] v3 =
+    fun 42 ->
+      x
+  
+  and v4 =
+    fun (-7) ->
+      x
+  
+  and v5 =
+    fun None ->
+      x
+  
+  and[@inline] v6 =
+    fun (Some x) ->
+      x
+  
+  and v7 =
+    fun (Some (Some x)) ->
+      x
+  
+  and v8 =
+    fun (x :: xs) ->
+      x
+  
+  and[@inline] v9 =
+    fun ((A x) :: (y :: _)) ->
+      x
+  
+  and v10 =
+    fun (Node (l, 0, Leaf)) ->
+      x
+  
+  and v11 =
+    fun x ->
+      x
+  
+  and[@inline] v12 =
+    fun (x, _, Some ()) ->
+      x
+  
+  and v13 =
+    fun {
+      field1 = x;
+      field2 = _;
+      field3 = (a, b);
+    } ->
+      x
+  
+  and v14 =
+    fun (1 | 2 | A x) ->
+      x
+  
+  and[@inline] v15 =
+    fun (Some (1 | 2)) ->
+      x
+  
+  and v16 =
+    fun (x : int list) ->
+      x
+  
+  and v17 =
+    fun ((x : int), (y | z)) ->
+      x
+  
+end
+
+==== no line directives, comments: interface ====
+
+(* a comment *)
+
+exception E0
+
+exception E1 of int * (int -> int)
+
+exception E2 of int
+
+type t
+
+and 'a u = 'a list
+
+and ('a, _) v = 
+  | A
+  | B of int * (int -> int)
+    (** a comment
+on two lines *)
+
+  | C of 'a
+constraint 'a = int
+
+and _ g = 
+  | G0 : int g
+  | G1 : int * int list -> (int * int) g
+
+and w = 
+  | W of int [@@unboxed]
+
+and empty
+
+and r = {
+  f1: int;
+  mutable f2: 'a -> 'a
+}
+
+type nonrec t
+
+val v0: int
+
+val v1: 'a
+
+val v2: _
+
+val v3: 'a list
+
+val v4: (int, int list) Map.t
+
+val v5: int
+
+val v6: int * 'b * int list
+
+val v7: int -> int * int -> int
+
+val v8: (int -> int) -> (int -> int) list
+
+val v9: _ list as 'c
+
+val v10: ((int * string) option)
+
+val v11: (int -> int) * (int * int)
+
+val v12: (int * int, int -> int) t
+
+include S
+
+include S
+  with type ('a, 'b) t = ('a, 'b) Map.t
+
+module M : S
+  with type t := int
+
+module N : sig
+  
+  val x: int
+  
+  (* inner *)
+  
+end
+
+class virtual ['a] c1 : object ('self)
+  
+  (* a method *)
+  
+  method m1 : int -> int
+  
+  method virtual m2 : 'b
+  
+end
+
+class c2 : object
+  
+end
+
+(* no functor *)
+
+module Make
+(X : sig type t end)
+: sig
+  
+  val y: 'a
+  
+end
+
+==== no line directives, comments: expressions ====
+x
+--
+()
+--
+0
+--
+123456
+--
+(-5)
+--
+""
+--
+"plain text"
+--
+"quote\" backslash\\ newline\n tab\t return\r backspace\b bell\007 del\127 high\200\255 nul\000"
+--
+None
+--
+x
+--
+(x, y, z)
+--
+{
+  a = x;
+  b = f x;
+}
+--
+x.field
+--
+[|
+  1;
+  (-2);
+  f x;
+|]
+--
+[|
+  
+|]
+--
+x.(3)
+--
+(x : int)
+--
+f
+--
+. (* a dead branch *)
+--
+(let rec diverge() = diverge() in diverge())
+--
+(raw + code)
+--
+f x
+--
+f x (f y) (-1) (x, y)
+--
+x + y
+--
+x * y + f z
+--
+(::) x y z
+--
+x#meth
+--
+(f x)#meth
+--
+raise Not_found
+--
+raise (Failure "oops")
+--
+Obj.magic x
+--
+Obj.repr (f x)
+--
+Some x
+--
+Some (Some x)
+--
+x :: (y :: [])
+--
+Node (x, f y, Leaf)
+--
+x.field <- f y
+--
+x.a.b <- (f x;
+y)
+--
+(f x).field
+--
+(f x).(y + 1)
+--
+(f x : int -> int)
+--
+if x then
+  f y
+--
+if x then
+  (f y;
+  f z)
+--
+if x then
+  y
+else
+  z
+--
+if f x then
+  (if y then
+    z)
+else
+  if x then
+    y
+  else
+    z
+--
+if x then
+  let a = y in
+  a
+else
+  match z with
+  | _ ->
+      ()
+--
+fun a ->
+  f a
+--
+fun a (b, c) () ->
+  a
+--
+fun a : (int list) ->
+  f a
+--
+fun ->
+  x
+--
+match x with
+| None ->
+    y
+--
+match x with
+| Some a ->
+    f a
+| None ->
+    (match y with
+    | _ ->
+        z
+    | () ->
+        . (* a dead branch *))
+| _ ->
+    fun u ->
+      u
+--
+try
+  f x
+with
+| Not_found ->
+    y
+--
+try
+  f x
+with
+| Not_found ->
+    (try
+      y
+    with
+    | _ ->
+        z)
+| Exit ->
+    raise Exit
+--
+x
+--
+let a = x in
+a
+--
+f x;
+f y;
+z
+--
+let a : type  t u. t -> u = x in
+a
+--
+let a : 't = x in
+a
+--
+let g a b = 
+  f a b in
+
+g x y
+--
+let (a, b) =
+  let c = x in
+  (c, c)
+in
+a
+--
+let Some a = x in
+let _ = y in
+let b c = 
+  c in
+
+a
+--
+f (let a = x in
+a) (fun a ->
+  a) (if x then
+  y
+else
+  z)
+--
+((let a = x in
+a), (match x with
+| _ ->
+    y), f x)
+--
+{
+  a = (fun u ->
+    u);
+  b = (if x then
+    y);
+  c = (x, y);
+}
+--
+[|
+  (fun u ->
+    u);
+  (x;
+  y);
+  Some x;
+|]
+--
+(* a comment *)
+f x
+--
+(* a comment
+that spans
+three lines *)
+let a = x in
+(* inner *)
+a
+--
+(match x with
+| _ ->
+    ());
+if y then
+  raise z
+--
+match (x, y) with
+| (0, _) ->
+    f x;
+    f y
+| (1, a) | (a, 1) ->
+    a
+| {
+  l = l;
+  r = _;
+} ->
+    {
+      l = l;
+      r = ();
+    }
+--
+(x : int)
+--
+(x : 'a)
+--
+(x : _)
+--
+(x : 'a list)
+--
+(x : (int, int list) Map.t)
+--
+(x : int)
+--
+(x : int * 'b * int list)
+--
+(x : int -> int * int -> int)
+--
+(x : (int -> int) -> (int -> int) list)
+--
+(x : _ list as 'c)
+--
+(x : ((int * string) option))
+--
+(x : (int -> int) * (int * int))
+--
+(x : (int * int, int -> int) t)
+--
+fun _ ->
+  match x with
+  | _ ->
+      y
+  | _ ->
+      z
+--
+fun x ->
+  match x with
+  | x ->
+      y
+  | _ ->
+      z
+--
+fun () ->
+  match x with
+  | () ->
+      y
+  | _ ->
+      z
+--
+fun 42 ->
+  match x with
+  | 42 ->
+      y
+  | _ ->
+      z
+--
+fun (-7) ->
+  match x with
+  | (-7) ->
+      y
+  | _ ->
+      z
+--
+fun None ->
+  match x with
+  | None ->
+      y
+  | _ ->
+      z
+--
+fun (Some x) ->
+  match x with
+  | Some x ->
+      y
+  | _ ->
+      z
+--
+fun (Some (Some x)) ->
+  match x with
+  | Some (Some x) ->
+      y
+  | _ ->
+      z
+--
+fun (x :: xs) ->
+  match x with
+  | x :: xs ->
+      y
+  | _ ->
+      z
+--
+fun ((A x) :: (y :: _)) ->
+  match x with
+  | (A x) :: (y :: _) ->
+      y
+  | _ ->
+      z
+--
+fun (Node (l, 0, Leaf)) ->
+  match x with
+  | Node (l, 0, Leaf) ->
+      y
+  | _ ->
+      z
+--
+fun x ->
+  match x with
+  | x ->
+      y
+  | _ ->
+      z
+--
+fun (x, _, Some ()) ->
+  match x with
+  | (x, _, Some ()) ->
+      y
+  | _ ->
+      z
+--
+fun {
+  field1 = x;
+  field2 = _;
+  field3 = (a, b);
+} ->
+  match x with
+  | {
+    field1 = x;
+    field2 = _;
+    field3 = (a, b);
+  } ->
+      y
+  | _ ->
+      z
+--
+fun (1 | 2 | A x) ->
+  match x with
+  | 1 | 2 | A x ->
+      y
+  | _ ->
+      z
+--
+fun (Some (1 | 2)) ->
+  match x with
+  | Some (1 | 2) ->
+      y
+  | _ ->
+      z
+--
+fun (x : int list) ->
+  match x with
+  | (x : int list) ->
+      y
+  | _ ->
+      z
+--
+fun ((x : int), (y | z)) ->
+  match x with
+  | ((x : int), (y | z)) ->
+      y
+  | _ ->
+      z
+--
+let _ = x in
+y
+--
+let x = x in
+y
+--
+x;
+y
+--
+let 42 = x in
+y
+--
+let (-7) = x in
+y
+--
+let None = x in
+y
+--
+let Some x = x in
+y
+--
+let Some (Some x) = x in
+y
+--
+let x :: xs = x in
+y
+--
+let (A x) :: (y :: _) = x in
+y
+--
+let Node (l, 0, Leaf) = x in
+y
+--
+let x = x in
+y
+--
+let (x, _, Some ()) = x in
+y
+--
+let {
+  field1 = x;
+  field2 = _;
+  field3 = (a, b);
+} = x in
+y
+--
+let 1 | 2 | A x = x in
+y
+--
+let Some (1 | 2) = x in
+y
+--
+let (x : int list) = x in
+y
+--
+let ((x : int), (y | z)) = x in
+y
+--
+
+==== line directives, comments: program ====
+
+(* a comment *)
+
+[@@@ocaml.warning "-4-39"]
+
+# 3 "input.mly"
+    open Lexing
+# 9 "output.ml"
+
+# 5 "input.mly"
+let helper x = x + 1
+# 13 "output.ml"
+
+exception E0
+
+exception E1 of int * (int -> int)
+
+exception E2 = Not_found
+
+type t
+
+and 'a u = 'a list
+
+and ('a, _) v = 
+  | A
+  | B of int * (int -> int)
+    (** a comment
+on two lines *)
+
+  | C of 'a
+constraint 'a = int
+
+and _ g = 
+  | G0 : int g
+  | G1 : int * int list -> (int * int) g
+
+and w = 
+  | W of int [@@unboxed]
+
+and empty
+
+and r = {
+  f1: int;
+  mutable f2: 'a -> 'a
+}
+
+type nonrec t
+
+let[@inline] v0 =
+  x
+
+and v1 =
+  ()
+
+and v2 =
+  0
+
+and[@inline] v3 =
+  123456
+
+and v4 =
+  (-5)
+
+and v5 =
+  ""
+
+and[@inline] v6 =
+  "plain text"
+
+and v7 =
+  "quote\" backslash\\ newline\n tab\t return\r backspace\b bell\007 del\127 high\200\255 nul\000"
+
+and v8 =
+  None
+
+and[@inline] v9 =
+  x
+
+and v10 =
+  (x, y, z)
+
+and v11 =
+  {
+    a = x;
+    b = f x;
+  }
+
+and[@inline] v12 =
+  x.field
+
+and v13 =
+  [|
+    1;
+    (-2);
+    f x;
+  |]
+
+and v14 =
+  [|
+    
+  |]
+
+and[@inline] v15 =
+  x.(3)
+
+and v16 : int =
+  x
+
+and v17 =
+  f
+
+and[@inline] v18 =
+  . (* a dead branch *)
+
+and v19 =
+  (let rec diverge() = diverge() in diverge())
+
+and v20 =
+  
+# 2 "input.mly"
+  (raw + code)
+# 123 "output.ml"
+  
+
+let rec[@inline] v0 =
+  f x
+
+and v1 =
+  f x (f y) (-1) (x, y)
+
+and v2 =
+  x + y
+
+and[@inline] v3 =
+  x * y + f z
+
+and v4 =
+  (::) x y z
+
+and v5 =
+  x#meth
+
+and[@inline] v6 =
+  (f x)#meth
+
+and v7 =
+  raise Not_found
+
+and v8 =
+  raise (Failure "oops")
+
+and[@inline] v9 =
+  Obj.magic x
+
+and v10 =
+  Obj.repr (f x)
+
+and v11 =
+  Some x
+
+and[@inline] v12 =
+  Some (Some x)
+
+and v13 =
+  x :: (y :: [])
+
+and v14 =
+  Node (x, f y, Leaf)
+
+and[@inline] v15 =
+  x.field <- f y
+
+and v16 =
+  x.a.b <- (f x;
+  y)
+
+and v17 =
+  (f x).field
+
+and[@inline] v18 =
+  (f x).(y + 1)
+
+and v19 : int -> int =
+  f x
+
+and v20 =
+  if x then
+    f y
+
+and[@inline] v21 =
+  if x then
+    (f y;
+    f z)
+
+and v22 =
+  if x then
+    y
+  else
+    z
+
+and v23 =
+  if f x then
+    (if y then
+      z)
+  else
+    if x then
+      y
+    else
+      z
+
+and[@inline] v24 =
+  if x then
+    let a = y in
+    a
+  else
+    match z with
+    | _ ->
+        ()
+
+and v25 =
+  fun a ->
+    f a
+
+and v26 =
+  fun a (b, c) () ->
+    a
+
+and[@inline] v27 =
+  fun a : (int list) ->
+    f a
+
+and v28 =
+  fun ->
+    x
+
+and v29 =
+  match x with
+  | None ->
+      y
+
+and[@inline] v30 =
+  match x with
+  | Some a ->
+      f a
+  | None ->
+      (match y with
+      | _ ->
+          z
+      | () ->
+          . (* a dead branch *))
+  | _ ->
+      fun u ->
+        u
+
+and v31 =
+  try
+    f x
+  with
+  | Not_found ->
+      y
+
+and v32 =
+  try
+    f x
+  with
+  | Not_found ->
+      (try
+        y
+      with
+      | _ ->
+          z)
+  | Exit ->
+      raise Exit
+
+and[@inline] v33 =
+  x
+
+and v34 =
+  let a = x in
+  a
+
+and v35 =
+  f x;
+  f y;
+  z
+
+and[@inline] v36 =
+  let a : type  t u. t -> u = x in
+  a
+
+and v37 =
+  let a : 't = x in
+  a
+
+and v38 =
+  let g a b = 
+    f a b in
+  
+  g x y
+
+and[@inline] v39 =
+  let (a, b) =
+    let c = x in
+    (c, c)
+  in
+  a
+
+and v40 =
+  let Some a = x in
+  let _ = y in
+  let b c = 
+    c in
+  
+  a
+
+and v41 =
+  f (let a = x in
+  a) (fun a ->
+    a) (if x then
+    y
+  else
+    z)
+
+and[@inline] v42 =
+  ((let a = x in
+  a), (match x with
+  | _ ->
+      y), f x)
+
+and v43 =
+  {
+    a = (fun u ->
+      u);
+    b = (if x then
+      y);
+    c = (x, y);
+  }
+
+and v44 =
+  [|
+    (fun u ->
+      u);
+    (x;
+    y);
+    Some x;
+  |]
+
+and[@inline] v45 =
+  (* a comment *)
+  f x
+
+and v46 =
+  (* a comment
+that spans
+three lines *)
+  let a = x in
+  (* inner *)
+  a
+
+and v47 =
+  (match x with
+  | _ ->
+      ());
+  if y then
+    raise z
+
+and[@inline] v48 =
+  match (x, y) with
+  | (0, _) ->
+      f x;
+      f y
+  | (1, a) | (a, 1) ->
+      a
+  | {
+    l = l;
+    r = _;
+  } ->
+      {
+        l = l;
+        r = ();
+      }
+
+let annotated : type  a. a =
+  x
+
+and (p, q) =
+  (x, y)
+
+and action =
+  
+# 7 "input.mly"
+      (fun x ->
+      x + 1)
+# 394 "output.ml"
+  
+
+and 
+# 9 "input.mly"
+  located
+# 400 "output.ml"
+ =
+  (x : 
+# 10 "input.mly"
+       (int list)
+# 405 "output.ml"
+  )
+
+module M = N
+
+module F = G (H (struct
+  
+  let v1 =
+    x
+  
+end))
+
+include struct
+  
+  (* inner *)
+  
+  let v2 =
+    y
+  
+end
+
+class virtual ['a, 'b] c1 = object (self : 'self)
+  
+  (* a method *)
+  
+  method m1 = fun a ->
+    a
+  
+  method private m2 = ()
+  
+  method virtual m3 : int -> int
+  
+end
+
+class c2 = object (self)
+  
+end
+
+(* no functor *)
+
+module Make
+
+# 12 "input.mly"
+(X : sig type t end)
+# 449 "output.ml"
+
+
+# 13 "input.mly"
+ (Y : sig end)
+# 454 "output.ml"
+
+= struct
+  
+  let[@inline] v0 =
+    fun _ ->
+      x
+  
+  and v1 =
+    fun x ->
+      x
+  
+  and v2 =
+    fun () ->
+      x
+  
+  and[@inline] v3 =
+    fun 42 ->
+      x
+  
+  and v4 =
+    fun (-7) ->
+      x
+  
+  and v5 =
+    fun None ->
+      x
+  
+  and[@inline] v6 =
+    fun (Some x) ->
+      x
+  
+  and v7 =
+    fun (Some (Some x)) ->
+      x
+  
+  and v8 =
+    fun (x :: xs) ->
+      x
+  
+  and[@inline] v9 =
+    fun ((A x) :: (y :: _)) ->
+      x
+  
+  and v10 =
+    fun (Node (l, 0, Leaf)) ->
+      x
+  
+  and v11 =
+    fun x ->
+      x
+  
+  and[@inline] v12 =
+    fun (x, _, Some ()) ->
+      x
+  
+  and v13 =
+    fun {
+      field1 = x;
+      field2 = _;
+      field3 = (a, b);
+    } ->
+      x
+  
+  and v14 =
+    fun (1 | 2 | A x) ->
+      x
+  
+  and[@inline] v15 =
+    fun (Some (1 | 2)) ->
+      x
+  
+  and v16 =
+    fun (x : int list) ->
+      x
+  
+  and v17 =
+    fun ((x : int), (y | z)) ->
+      x
+  
+end
+
+==== line directives, comments: interface ====
+
+(* a comment *)
+
+exception E0
+
+exception E1 of int * (int -> int)
+
+exception E2 of int
+
+type t
+
+and 'a u = 'a list
+
+and ('a, _) v = 
+  | A
+  | B of int * (int -> int)
+    (** a comment
+on two lines *)
+
+  | C of 'a
+constraint 'a = int
+
+and _ g = 
+  | G0 : int g
+  | G1 : int * int list -> (int * int) g
+
+and w = 
+  | W of int [@@unboxed]
+
+and empty
+
+and r = {
+  f1: int;
+  mutable f2: 'a -> 'a
+}
+
+type nonrec t
+
+val v0: int
+
+val v1: 'a
+
+val v2: _
+
+val v3: 'a list
+
+val v4: (int, int list) Map.t
+
+val v5: int
+
+val v6: int * 'b * int list
+
+val v7: int -> int * int -> int
+
+val v8: (int -> int) -> (int -> int) list
+
+val v9: _ list as 'c
+
+val v10: ((int * string) option)
+
+val v11: (int -> int) * (int * int)
+
+val v12: (int * int, int -> int) t
+
+include S
+
+include S
+  with type ('a, 'b) t = ('a, 'b) Map.t
+
+module M : S
+  with type t := int
+
+module N : sig
+  
+  val x: int
+  
+  (* inner *)
+  
+end
+
+class virtual ['a] c1 : object ('self)
+  
+  (* a method *)
+  
+  method m1 : int -> int
+  
+  method virtual m2 : 'b
+  
+end
+
+class c2 : object
+  
+end
+
+(* no functor *)
+
+module Make
+
+# 12 "input.mly"
+(X : sig type t end)
+# 635 "output.ml"
+
+: sig
+  
+  val y: 'a
+  
+end
+
+==== line directives, comments: expressions ====
+x
+--
+()
+--
+0
+--
+123456
+--
+(-5)
+--
+""
+--
+"plain text"
+--
+"quote\" backslash\\ newline\n tab\t return\r backspace\b bell\007 del\127 high\200\255 nul\000"
+--
+None
+--
+x
+--
+(x, y, z)
+--
+{
+  a = x;
+  b = f x;
+}
+--
+x.field
+--
+[|
+  1;
+  (-2);
+  f x;
+|]
+--
+[|
+  
+|]
+--
+x.(3)
+--
+(x : int)
+--
+f
+--
+. (* a dead branch *)
+--
+(let rec diverge() = diverge() in diverge())
+--
+
+# 2 "input.mly"
+  (raw + code)
+# 654 "output.ml"
+
+--
+f x
+--
+f x (f y) (-1) (x, y)
+--
+x + y
+--
+x * y + f z
+--
+(::) x y z
+--
+x#meth
+--
+(f x)#meth
+--
+raise Not_found
+--
+raise (Failure "oops")
+--
+Obj.magic x
+--
+Obj.repr (f x)
+--
+Some x
+--
+Some (Some x)
+--
+x :: (y :: [])
+--
+Node (x, f y, Leaf)
+--
+x.field <- f y
+--
+x.a.b <- (f x;
+y)
+--
+(f x).field
+--
+(f x).(y + 1)
+--
+(f x : int -> int)
+--
+if x then
+  f y
+--
+if x then
+  (f y;
+  f z)
+--
+if x then
+  y
+else
+  z
+--
+if f x then
+  (if y then
+    z)
+else
+  if x then
+    y
+  else
+    z
+--
+if x then
+  let a = y in
+  a
+else
+  match z with
+  | _ ->
+      ()
+--
+fun a ->
+  f a
+--
+fun a (b, c) () ->
+  a
+--
+fun a : (int list) ->
+  f a
+--
+fun ->
+  x
+--
+match x with
+| None ->
+    y
+--
+match x with
+| Some a ->
+    f a
+| None ->
+    (match y with
+    | _ ->
+        z
+    | () ->
+        . (* a dead branch *))
+| _ ->
+    fun u ->
+      u
+--
+try
+  f x
+with
+| Not_found ->
+    y
+--
+try
+  f x
+with
+| Not_found ->
+    (try
+      y
+    with
+    | _ ->
+        z)
+| Exit ->
+    raise Exit
+--
+x
+--
+let a = x in
+a
+--
+f x;
+f y;
+z
+--
+let a : type  t u. t -> u = x in
+a
+--
+let a : 't = x in
+a
+--
+let g a b = 
+  f a b in
+
+g x y
+--
+let (a, b) =
+  let c = x in
+  (c, c)
+in
+a
+--
+let Some a = x in
+let _ = y in
+let b c = 
+  c in
+
+a
+--
+f (let a = x in
+a) (fun a ->
+  a) (if x then
+  y
+else
+  z)
+--
+((let a = x in
+a), (match x with
+| _ ->
+    y), f x)
+--
+{
+  a = (fun u ->
+    u);
+  b = (if x then
+    y);
+  c = (x, y);
+}
+--
+[|
+  (fun u ->
+    u);
+  (x;
+  y);
+  Some x;
+|]
+--
+(* a comment *)
+f x
+--
+(* a comment
+that spans
+three lines *)
+let a = x in
+(* inner *)
+a
+--
+(match x with
+| _ ->
+    ());
+if y then
+  raise z
+--
+match (x, y) with
+| (0, _) ->
+    f x;
+    f y
+| (1, a) | (a, 1) ->
+    a
+| {
+  l = l;
+  r = _;
+} ->
+    {
+      l = l;
+      r = ();
+    }
+--
+(x : int)
+--
+(x : 'a)
+--
+(x : _)
+--
+(x : 'a list)
+--
+(x : (int, int list) Map.t)
+--
+(x : int)
+--
+(x : int * 'b * int list)
+--
+(x : int -> int * int -> int)
+--
+(x : (int -> int) -> (int -> int) list)
+--
+(x : _ list as 'c)
+--
+(x : ((int * string) option))
+--
+(x : (int -> int) * (int * int))
+--
+(x : (int * int, int -> int) t)
+--
+fun _ ->
+  match x with
+  | _ ->
+      y
+  | _ ->
+      z
+--
+fun x ->
+  match x with
+  | x ->
+      y
+  | _ ->
+      z
+--
+fun () ->
+  match x with
+  | () ->
+      y
+  | _ ->
+      z
+--
+fun 42 ->
+  match x with
+  | 42 ->
+      y
+  | _ ->
+      z
+--
+fun (-7) ->
+  match x with
+  | (-7) ->
+      y
+  | _ ->
+      z
+--
+fun None ->
+  match x with
+  | None ->
+      y
+  | _ ->
+      z
+--
+fun (Some x) ->
+  match x with
+  | Some x ->
+      y
+  | _ ->
+      z
+--
+fun (Some (Some x)) ->
+  match x with
+  | Some (Some x) ->
+      y
+  | _ ->
+      z
+--
+fun (x :: xs) ->
+  match x with
+  | x :: xs ->
+      y
+  | _ ->
+      z
+--
+fun ((A x) :: (y :: _)) ->
+  match x with
+  | (A x) :: (y :: _) ->
+      y
+  | _ ->
+      z
+--
+fun (Node (l, 0, Leaf)) ->
+  match x with
+  | Node (l, 0, Leaf) ->
+      y
+  | _ ->
+      z
+--
+fun x ->
+  match x with
+  | x ->
+      y
+  | _ ->
+      z
+--
+fun (x, _, Some ()) ->
+  match x with
+  | (x, _, Some ()) ->
+      y
+  | _ ->
+      z
+--
+fun {
+  field1 = x;
+  field2 = _;
+  field3 = (a, b);
+} ->
+  match x with
+  | {
+    field1 = x;
+    field2 = _;
+    field3 = (a, b);
+  } ->
+      y
+  | _ ->
+      z
+--
+fun (1 | 2 | A x) ->
+  match x with
+  | 1 | 2 | A x ->
+      y
+  | _ ->
+      z
+--
+fun (Some (1 | 2)) ->
+  match x with
+  | Some (1 | 2) ->
+      y
+  | _ ->
+      z
+--
+fun (x : int list) ->
+  match x with
+  | (x : int list) ->
+      y
+  | _ ->
+      z
+--
+fun ((x : int), (y | z)) ->
+  match x with
+  | ((x : int), (y | z)) ->
+      y
+  | _ ->
+      z
+--
+let _ = x in
+y
+--
+let x = x in
+y
+--
+x;
+y
+--
+let 42 = x in
+y
+--
+let (-7) = x in
+y
+--
+let None = x in
+y
+--
+let Some x = x in
+y
+--
+let Some (Some x) = x in
+y
+--
+let x :: xs = x in
+y
+--
+let (A x) :: (y :: _) = x in
+y
+--
+let Node (l, 0, Leaf) = x in
+y
+--
+let x = x in
+y
+--
+let (x, _, Some ()) = x in
+y
+--
+let {
+  field1 = x;
+  field2 = _;
+  field3 = (a, b);
+} = x in
+y
+--
+let 1 | 2 | A x = x in
+y
+--
+let Some (1 | 2) = x in
+y
+--
+let (x : int list) = x in
+y
+--
+let ((x : int), (y | z)) = x in
+y
+--
+
+==== long output ====
+4fb85975983cea27487f74b55764eabc
