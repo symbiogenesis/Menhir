@@ -67,13 +67,29 @@ Fixpoint first_word_set (word:list symbol) :=
   end.
 
 (** Small helper for finding the part of an item that is after the dot. **)
+Local Fixpoint drop_symbols (n : nat) (lst : list symbol) : list symbol :=
+  match n, lst with
+  | O, _ => lst
+  | S _, [] => []
+  | S x, _ :: q => drop_symbols x q
+  end.
+
+Local Lemma drop_symbols_S x lst :
+  drop_symbols (S x) lst =
+  match drop_symbols x lst with
+  | [] => []
+  | _ :: q => q
+  end.
+Proof.
+  induction x as [|x IH] in lst |- *; destruct lst as [|h q].
+  - reflexivity.
+  - reflexivity.
+  - reflexivity.
+  - apply IH.
+Qed.
+
 Definition future_of_prod prod dot_pos : list symbol :=
-  (fix loop n lst :=
-    match n with
-    | O => lst
-    | S x => match loop x lst with [] => [] | _::q => q end
-    end)
-  dot_pos (rev' (prod_rhs_rev prod)).
+  drop_symbols dot_pos (rev' (prod_rhs_rev prod)).
 
 (** We build a fast map to store all the items of all the states. **)
 Definition items_map (_:unit): StateProdPosMap.t TerminalSet.t :=
@@ -83,12 +99,10 @@ Definition items_map (_:unit): StateProdPosMap.t TerminalSet.t :=
         let data := fold_left (fun acc t => TerminalSet.add t acc)
           (lookaheads_item item) TerminalSet.empty
         in
-        let old :=
-          match StateProdPosMap.find key acc with
-          | Some x => x | None => TerminalSet.empty
-          end
-        in
-        StateProdPosMap.add key (TerminalSet.union data old) acc
+        match StateProdPosMap.find key acc with
+        | Some x => StateProdPosMap.add key (TerminalSet.union data x) acc
+        | None => StateProdPosMap.add key data acc
+        end
     ) (items_of_state state) acc
   ) all_list (StateProdPosMap.empty TerminalSet.t).
 
@@ -236,7 +250,7 @@ Proof.
     + apply IH.
   - destruct future_of_prod eqn:EQ. by eapply Hval1; eauto.
     eapply Hval2 with (pos := pos); eauto; [].
-    revert EQ. unfold future_of_prod=>-> //.
+    unfold future_of_prod in *. rewrite drop_symbols_S EQ //.
 Qed.
 (* We need a hint to explicitly instantiate b1 and b2 with lambdas. *)
 Global Hint Extern 0 (IsValidator
@@ -539,10 +553,278 @@ Qed.
 
 Local Hint Resolve is_validator_non_terminal_closed : typeclass_instances.
 
-Derive is_complete_0
-SuchThat (forall im, IsItemsMap im -> IsValidator complete (is_complete_0 im))
-As complete_0_is_validator.
-Proof. intros im. subst is_complete_0. instantiate (1:=fun im => _). apply _. Qed.
+Local Definition first_nterm_map (_ : unit) : ProductionMap.t TerminalSet.t :=
+  fold_left (fun acc nt => ProductionMap.add nt (first_nterm_set nt) acc)
+    all_list (ProductionMap.empty TerminalSet.t).
+
+Local Definition find_first_nterm (fmap : ProductionMap.t TerminalSet.t) nt : TerminalSet.t :=
+  match ProductionMap.find nt fmap with
+  | Some s => s
+  | None => TerminalSet.empty
+  end.
+
+Local Lemma first_nterm_map_find_in nts acc nt :
+  (In nt nts \/ ProductionMap.find nt acc = Some (first_nterm_set nt)) ->
+  ProductionMap.find nt
+    (fold_left (fun m n => ProductionMap.add n (first_nterm_set n) m) nts acc) =
+  Some (first_nterm_set nt).
+Proof.
+  induction nts as [|n nts IH] in acc |- *; intros [H|H]; try contradiction; simpl.
+  - exact H.
+  - apply IH. destruct (NonterminalOrderedType.eq_dec n nt) as [Heq|Hne].
+    + right. rewrite ProductionMapFacts.add_eq_o //. apply compare_eq in Heq; subst; reflexivity.
+    + destruct H as [<-|Hin]; [exfalso; apply Hne; apply NonterminalOrderedType.eq_refl|left; exact Hin].
+  - apply IH. destruct (NonterminalOrderedType.eq_dec n nt) as [Heq|Hne].
+    + right. rewrite ProductionMapFacts.add_eq_o //. apply compare_eq in Heq; subst; reflexivity.
+    + right. rewrite ProductionMapFacts.add_neq_o // H //.
+Qed.
+
+Local Lemma find_first_nterm_correct nt :
+  find_first_nterm (first_nterm_map tt) nt = first_nterm_set nt.
+Proof.
+  unfold find_first_nterm, first_nterm_map.
+  rewrite first_nterm_map_find_in; [left; apply all_list_forall|reflexivity].
+Qed.
+
+Local Fixpoint first_word_set_fast (fmap : ProductionMap.t TerminalSet.t) (word : list symbol) :=
+  match word with
+  | [] => TerminalSet.empty
+  | t :: q =>
+    let s := match t with
+             | NT nt => find_first_nterm fmap nt
+             | T term => TerminalSet.singleton term
+             end in
+    if nullable_symb t then TerminalSet.union s (first_word_set_fast fmap q)
+    else s
+  end.
+
+Local Lemma first_word_set_fast_correct word :
+  first_word_set_fast (first_nterm_map tt) word = first_word_set word.
+Proof.
+  induction word as [|s q IH]; [reflexivity|].
+  cbn [first_word_set_fast first_word_set].
+  have Hs : match s with NT nt => find_first_nterm (first_nterm_map tt) nt | T t => TerminalSet.singleton t end = first_symb_set s.
+  { destruct s as [t|nt]; [reflexivity|apply find_first_nterm_correct]. }
+  rewrite Hs IH //.
+Qed.
+
+Local Definition check_closed_nonterminal_item_fast index fmap im st nt fut lset :=
+  match fut with
+  | [] =>
+    forallb (fun p =>
+      TerminalSet.subset lset (find_items_map im st p 0))
+      (find_productions index nt)
+  | T t :: _ =>
+    forallb (fun p =>
+      TerminalSet.mem t (find_items_map im st p 0))
+      (find_productions index nt)
+  | NT _ :: _ =>
+    let nullable := nullable_word fut in
+    let first := first_word_set_fast fmap fut in
+    forallb (fun p =>
+      let expected := find_items_map im st p 0 in
+      ((if nullable then TerminalSet.subset lset expected else true) &&
+       TerminalSet.subset first expected)%bool)
+      (find_productions index nt)
+  end.
+
+Local Lemma forallb_items_find im P st prod pos lset :
+  forallb_items im P = true ->
+  StateProdPosMap.find (st, prod, pos) im = Some lset ->
+  P st prod pos lset = true.
+Proof.
+  unfold forallb_items. rewrite StateProdPosMap.fold_1.
+  intros Val Hfind.
+  apply StateProdPosMap.find_2, StateProdPosMap.elements_1 in Hfind.
+  revert Val. generalize true at 1.
+  induction Hfind as [[? ?] l [?%compare_eq ?]|??? IH] => ? Val.
+  - simpl in *; subst.
+    match goal with |- ?X = true => destruct X eqn:HX end; [reflexivity|].
+    rewrite Bool.andb_false_r in Val. clear -Val.
+    induction l as [|[[[??]?]?] l IH]; [discriminate|exact (IH Val)].
+  - exact (IH _ Val).
+Qed.
+
+Local Definition check_item im index fmap st prod pos lset : bool :=
+  match future_of_prod prod pos with
+  | [] =>
+    match action_table st with
+    | Default_reduce_act p => compare_eqb p prod
+    | Lookahead_act awt =>
+      TerminalSet.fold (fun lookahead acc =>
+        if acc then
+          match awt lookahead with
+          | Reduce_act p => compare_eqb p prod
+          | _ => false
+          end
+        else false) lset true
+    end
+  | T t :: _ =>
+    match action_table st with
+    | Lookahead_act awp =>
+      match awp t with
+      | Shift_act s2 _ => TerminalSet.subset lset (find_items_map im s2 prod (S pos))
+      | _ => false
+      end
+    | _ => false
+    end
+  | NT nt :: fut =>
+    (match goto_table st nt with
+     | Some (exist _ s2 _) => TerminalSet.subset lset (find_items_map im s2 prod (S pos))
+     | None => false
+     end &&
+     check_closed_nonterminal_item_fast index fmap im st nt fut lset)%bool
+  end.
+
+Local Definition check_nullable_stable (_ : unit) : bool :=
+  forallb (fun p =>
+    if nullable_word (prod_rhs_rev p) then nullable_nterm (prod_lhs p) else true)
+    all_list.
+
+Local Definition check_first_stable fmap : bool :=
+  forallb (fun p =>
+    TerminalSet.subset
+      (first_word_set_fast fmap (rev' (prod_rhs_rev p)))
+      (find_first_nterm fmap (prod_lhs p)))
+    all_list.
+
+Local Definition check_start_future im : bool :=
+  forallb (fun (init : initstate) =>
+    forallb (fun p =>
+      if compare_eqb (prod_lhs p) (start_nt init) then
+        let lookaheads := find_items_map im (Init init) p 0 in
+        forallb (fun t => TerminalSet.mem t lookaheads) all_list
+      else true) all_list) all_list.
+
+Local Definition check_start_goto (_ : unit) : bool :=
+  forallb (fun (init : initstate) =>
+    match goto_table init (start_nt init) with
+    | None => true
+    | Some _ => false
+    end) all_list.
+
+Definition is_complete_0 (im : StateProdPosMap.t TerminalSet.t) : bool :=
+  let fmap := first_nterm_map tt in
+  let index := production_index tt in
+  (check_nullable_stable tt &&
+   check_first_stable fmap &&
+   check_start_future im &&
+   check_start_goto tt &&
+   forallb_items im (check_item im index fmap))%bool.
+
+Lemma complete_0_is_validator :
+  forall im, IsItemsMap im -> IsValidator complete (is_complete_0 im).
+Proof.
+  intros im Him Hcomp.
+  unfold is_complete_0 in Hcomp.
+  move: Hcomp => /andb_prop [/andb_prop [/andb_prop [/andb_prop [Hnull Hfirst] Hstartf] Hstartg] Hitems].
+  have H_null : nullable_stable.
+  { unfold nullable_stable, check_nullable_stable in *.
+    move: Hnull => /forallb_forall Hforall p.
+    specialize (Hforall p (all_list_forall _)).
+    by destruct (nullable_word (prod_rhs_rev p)). }
+  have H_first : first_stable.
+  { unfold first_stable, check_first_stable in *.
+    move: Hfirst => /forallb_forall Hforall p.
+    specialize (Hforall p (all_list_forall _)).
+    rewrite first_word_set_fast_correct find_first_nterm_correct in Hforall.
+    by apply TerminalSet.subset_2. }
+  have H_startf : start_future.
+  { unfold start_future, check_start_future in *.
+    move: Hstartf => /forallb_forall Hfor1 init p Hlhs t.
+    specialize (Hfor1 init (all_list_forall _)).
+    move: Hfor1 => /forallb_forall Hfor2.
+    specialize (Hfor2 p (all_list_forall _)).
+    rewrite Hlhs /compare_eqb compare_refl in Hfor2.
+    move: Hfor2 => /forallb_forall Hfor3.
+    specialize (Hfor3 t (all_list_forall _)).
+    exists 0. split; [reflexivity|]. rewrite -Him. by apply TerminalSet.mem_2. }
+  have H_startg : start_goto.
+  { unfold start_goto, check_start_goto in *.
+    move: Hstartg => /forallb_forall Hforall init.
+    specialize (Hforall init (all_list_forall _)).
+    by destruct (goto_table init (start_nt init)). }
+  have Hfind_item :
+    forall st prod pos lookahead,
+      TerminalSet.In lookahead (find_items_map im st prod pos) ->
+      exists lset,
+        StateProdPosMap.find (st, prod, pos) im = Some lset /\
+        TerminalSet.In lookahead lset /\
+        check_item im (production_index tt) (first_nterm_map tt) st prod pos lset = true.
+  { intros st prod pos lookahead Hlook.
+    unfold find_items_map in Hlook.
+    destruct (StateProdPosMap.find (st, prod, pos) im) as [lset|] eqn:Hfind;
+      [|by edestruct TerminalSet.empty_1; eauto].
+    exists lset. repeat split; [exact Hlook|].
+    exact (forallb_items_find _ _ _ _ _ _ Hitems Hfind). }
+  have H_shift : terminal_shift.
+  { intros s1 prod fut lookahead (pos & -> & Hlook).
+    rewrite -Him in Hlook.
+    destruct (Hfind_item s1 prod pos lookahead Hlook) as (lset & _ & Hin & Hchk).
+    unfold check_item in Hchk.
+    destruct (future_of_prod prod pos) as [|[t|nt] fut'] eqn:EQ => //=.
+    destruct (action_table s1) as [p|awp] => //=.
+    destruct (awp t) as [s2 H2|p|] => //=.
+    apply TerminalSet.subset_2 in Hchk.
+    exists (S pos). split.
+    - unfold future_of_prod in *. rewrite drop_symbols_S EQ //.
+    - rewrite -Him. exact (Hchk _ Hin). }
+  have H_reduce : end_reduce.
+  { intros s prod fut lookahead (pos & -> & Hlook).
+    rewrite -Him in Hlook.
+    destruct (Hfind_item s prod pos lookahead Hlook) as (lset & _ & Hin & Hchk).
+    unfold check_item in Hchk.
+    destruct (future_of_prod prod pos) eqn:EQ => //=.
+    destruct (action_table s) as [p|awt] => //=.
+    - by apply compare_eqb_iff.
+    - eapply (is_validator_iterate_lset _ (fun l => match awt l with Reduce_act p => compare_eqb p prod | _ => false end) _ _ Hin);
+        [|exact Hchk].
+      intros Hv. destruct (awt lookahead) as [s2 H2|p|] => //=. by apply compare_eqb_iff. }
+  have H_goto : non_terminal_goto.
+  { intros s1 prod fut lookahead (pos & -> & Hlook).
+    rewrite -Him in Hlook.
+    destruct (Hfind_item s1 prod pos lookahead Hlook) as (lset & _ & Hin & Hchk).
+    unfold check_item in Hchk.
+    destruct (future_of_prod prod pos) as [|[t|nt] fut'] eqn:EQ => //=.
+    move: Hchk => /andb_prop [Hgoto_b _].
+    destruct (goto_table s1 nt) as [[s2 H2]|] => //=.
+    apply TerminalSet.subset_2 in Hgoto_b.
+    exists (S pos). split.
+    - unfold future_of_prod in *. rewrite drop_symbols_S EQ //.
+    - rewrite -Him. exact (Hgoto_b _ Hin). }
+  have H_closed : non_terminal_closed.
+  { intros s1 prod fut lookahead (pos & -> & Hlook).
+    rewrite -Him in Hlook.
+    destruct (Hfind_item s1 prod pos lookahead Hlook) as (lset & _ & Hin & Hchk).
+    unfold check_item in Hchk.
+    destruct (future_of_prod prod pos) as [|[t|nt] fut'] eqn:EQ => //=.
+    move: Hchk => /andb_prop [_ Hcl].
+    unfold check_closed_nonterminal_item_fast in Hcl.
+    intros p Hlhs.
+    have Hpin : In p (find_productions (production_index tt) nt) by apply production_index_covers_every_production.
+    destruct fut' as [|[t2|nt2] fut2].
+    - cbn [check_closed_nonterminal_item_fast] in Hcl.
+      move: Hcl => /forallb_forall Hforall. specialize (Hforall p Hpin).
+      apply TerminalSet.subset_2 in Hforall. split.
+      + exists 0. split; [reflexivity|]. rewrite -Him. exact (Hforall _ Hin).
+      + intros look2 Hempty. exfalso. by eapply TerminalSet.empty_1; eauto.
+    - cbn [check_closed_nonterminal_item_fast] in Hcl.
+      move: Hcl => /forallb_forall Hforall. specialize (Hforall p Hpin).
+      apply TerminalSet.mem_2 in Hforall. split; [exact I|].
+      intros look2 Hsing. apply TerminalSet.singleton_1 in Hsing.
+      apply compare_eq in Hsing. subst look2.
+      exists 0. split; [reflexivity|]. rewrite -Him. exact Hforall.
+    - cbn [check_closed_nonterminal_item_fast] in Hcl.
+      rewrite first_word_set_fast_correct in Hcl.
+      move: Hcl => /forallb_forall Hforall. specialize (Hforall p Hpin).
+      move: Hforall => /andb_prop [Hnul Hfst].
+      split.
+      + destruct (nullable_word (NT nt2 :: fut2)) in Hnul |- *; [|exact I].
+        apply TerminalSet.subset_2 in Hnul. exists 0. split; [reflexivity|]. rewrite -Him. exact (Hnul _ Hin).
+      + intros look2 Hlook2.
+        apply TerminalSet.subset_2 in Hfst. exists 0. split; [reflexivity|]. rewrite -Him. exact (Hfst _ Hlook2). }
+  unfold complete. repeat split; assumption.
+Qed.
 
 Definition is_complete (_:unit) := is_complete_0 (items_map ()).
 Lemma complete_is_validator : IsValidator complete (is_complete ()).
@@ -553,9 +835,10 @@ Definition lookahead_set (lookaheads : list terminal) : TerminalSet.t :=
 
 Local Definition add_item acc st prod pos data :=
   let key := (st, prod, pos) in
-  let old := match StateProdPosMap.find key acc with
-             | Some x => x | None => TerminalSet.empty end in
-  StateProdPosMap.add key (TerminalSet.union data old) acc.
+  match StateProdPosMap.find key acc with
+  | Some x => StateProdPosMap.add key (TerminalSet.union data x) acc
+  | None => StateProdPosMap.add key data acc
+  end.
 
 (** Generated completeness proofs can share the terminal set for each lookahead list. *)
 Definition expand_item (lookaheads : positive -> list terminal) (item : (production * nat * positive)%type) :=
