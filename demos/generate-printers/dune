@@ -9,17 +9,25 @@
 
 (copy_files ../calc/parser.mly)
 
+;; The files parser.mly and parser.cmly are passed to Menhir and to the
+;; generator under their plain names, as opposed to %{deps} or %{dep:...},
+;; whose expansion is spelled ./parser.mly by Dune 3.24 and newer. Menhir
+;; records the name of the grammar in the .cmly file, and the generator
+;; derives a module name from the name of the .cmly file, which appears in
+;; the expected output.
+
 (rule
   (target parser.cmly)
   (deps parser.mly)
-  (action (run menhir --cmly %{deps}))
+  (action (run menhir --cmly parser.mly))
 )
 
 (rule
   (alias test)
+  (deps parser.cmly)
   (action
     (with-stdout-to parser.out
-      (run ./generate.exe %{dep:parser.cmly})
+      (run ./generate.exe parser.cmly)
     )
   )
 )
