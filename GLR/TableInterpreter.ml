@@ -59,9 +59,22 @@ module[@inline] Make (T : TABLES) = struct
     let[@inline] decode_DefRed c = c lsr 2
     let dr_NoDefRed = 0
 
-    (* Decoding the shift bitmap. *)
+    (* Decoding the unique action bitmap. A bit is set where the unique
+       action table has a significant entry. *)
 
-    let sb_DoNotFail = 0
+    let uab_Fail = 0
+
+    (* Decoding the unique action table. *)
+
+    let ua_ReduceOpcode = 0b01
+    let ua_ShiftOpcode = 0b10
+    let ua_Fork = 0b11
+    let ua_Fail = 0b00
+
+    (* Decoding the shift bitmap. A bit is set where the shift table has a
+       significant entry. *)
+
+    let sb_DoNotFail = 1
 
     (* Decoding the shift table. *)
 
@@ -89,9 +102,21 @@ module[@inline] Make (T : TABLES) = struct
       if c <> dr_NoDefRed then yield (decode_DefRed c) else
       (* There is no default reduction. Request the lookahead symbol. *)
       let t = Input.lookahead_terminal input T.token2terminal in
-      (* Consult the reductions table. *)
-      List.iter yield (T.reductions s t)
-
+      (* Consult the unique action bitmap and the unique action table. By
+         construction of the tables, if there is no action at all, or if the
+         unique action is a shift, then there is no reduction; and if the
+         unique action is the reduction of a production, then this production
+         is the only one that can be reduced. In these cases, which are by
+         far the most common, the reductions table is not needed, and no
+         list is allocated. *)
+      if T.unique_action_bitmap s t <> uab_Fail then begin
+        let action = T.unique_action s t in
+        if action land 0b11 = ua_ReduceOpcode then
+          yield (action lsr 2)
+        else if action = ua_Fork then
+          (* There are several actions. Consult the reductions table. *)
+          List.iter yield (T.reductions s t)
+      end
     (* Decoding the goto table. *)
 
     let encode_NoGoto = 0
@@ -107,16 +132,6 @@ module[@inline] Make (T : TABLES) = struct
       assert (c > encode_NoGoto);
       decode_Goto c
 
-    (* Decoding the unique action bitmap. *)
-
-    let uab_Fail = 1
-
-    (* Decoding the unique action table. *)
-
-    let ua_ReduceOpcode = 0b01
-    let ua_ShiftOpcode = 0b10
-    let ua_Fork = 0b11
-    let ua_Fail = 0b00
 
     let unique_action (s : state) input =
       (* First determine whether the state [s] has a default reduction. *)

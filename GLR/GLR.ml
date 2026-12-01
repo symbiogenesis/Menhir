@@ -1129,7 +1129,7 @@ let start state input =
   and ddepth = no_ddepth in
   let top = { state; date; edges; ddepth } in
   (* Allocate the top set and reduction queue when first entering GLR mode.
-     The top set's arrays are proportional to the size of the automaton. *)
+     A parse that remains deterministic never needs them. *)
   let work = lazy (
     let tops = Tops.create State.n in
     if debug then Tops.check tops;

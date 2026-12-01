@@ -420,7 +420,7 @@ module Tables = struct
       MenhirGLR.PackedIntArray.get4 default_reduction i
   
   let unique_action_bitmap =
-    "\241\248\252\127\248w\142\025\227\134x\225\1588g\254\025\255\166\127\192"
+    "\014\007\003\128\007\136q\230\028y\135\030a\199\152\001\230\000Y\128\000"
   
   let[@inline] unique_action_bitmap =
     fun i ->
@@ -450,7 +450,7 @@ module Tables = struct
       unique_action_data (k + j)
   
   let shift_bitmap =
-    "\241\248\252\127\248w\142\157\227\167x\233\222:w\254\157\255\166\127\192"
+    "\014\007\003\128\007\136qb\028X\135\022!\197\136\001b\000Y\128\000"
   
   let[@inline] shift_bitmap =
     fun i ->
@@ -479,27 +479,50 @@ module Tables = struct
       let k = MenhirGLR.RowDisplacementDecode.decode (shift_displacement i) in
       shift_data (k + j)
   
-  let reductions_data =
-    "fffDDDUUUwww\136\136\136"
+  let reductions_index_displacement =
+    "\003\003\003\000\003\003N\003>\003\030\003\014\000.\000\003\000"
   
-  let[@inline] reductions_data =
+  let[@inline] reductions_index_displacement =
     fun i ->
-      MenhirGLR.PackedIntArray.get4 reductions_data i
+      MenhirGLR.PackedIntArray.get8 reductions_index_displacement i
   
-  let reductions_entry =
-    "\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\001\002\003\004\004\004\005\006\006\006\006\006\006\006\006\006\006\006\007\b\t\n\n\n\011\012\012\012\012\012\012\012\012\012\012\012\r\014\015\016\016\016\017\018\018\018\018\018\018\018\018\018\018\018\019\020\021\022\022\022\023\024\024\024\024\024\024\024\024\024\024\024\025\026\027\028\028\028\029\030\030\030\030\030\030\030\030\030\030\030\030\030\030\030\030\030\030\030\030\030\030\030\030\030\030\030\030"
+  let reductions_index_data =
+    "\017\017\017\017UU\000UDD\000Dff\000f33\0003\"\"\000\""
   
-  let[@inline] reductions_entry =
+  let[@inline] reductions_index_data =
     fun i ->
-      MenhirGLR.PackedIntArray.get8 reductions_entry i
+      MenhirGLR.PackedIntArray.get4 reductions_index_data i
   
-  let[@inline] reductions =
-    fun i ->
-      MenhirGLR.LinearizedArray.read_row_via reductions_data reductions_entry i
-  
-  let[@inline] reductions =
+  let[@inline] reductions_index =
     fun i j ->
-      reductions (9 * i + j)
+      let k = MenhirGLR.RowDisplacementDecode.decode (reductions_index_displacement i) in
+      reductions_index_data (k + j)
+  
+  let reductions_pool_data =
+    "dW\128"
+  
+  let[@inline] reductions_pool_data =
+    fun i ->
+      MenhirGLR.PackedIntArray.get4 reductions_pool_data i
+  
+  let reductions_pool_entry =
+    "\000\001#E"
+  
+  let[@inline] reductions_pool_entry =
+    fun i ->
+      MenhirGLR.PackedIntArray.get4 reductions_pool_entry i
+  
+  let[@inline] reductions_pool =
+    fun i ->
+      MenhirGLR.LinearizedArray.read_row_via reductions_pool_data reductions_pool_entry i
+  
+  let reductions =
+    fun s t ->
+      match unique_action_bitmap s t with
+      | 0 ->
+          reductions_pool 0
+      | _ ->
+          reductions_pool (reductions_index s t)
   
   let goto_displacement =
     "0\160\006\b\004\002\000\000\000"
@@ -527,9 +550,9 @@ module Tables = struct
           let t = MenhirGLR.Input.lookahead_terminal input token2terminal in
           (match unique_action_bitmap s t with
           | 0 ->
-              unique_action s t
+              0
           | _ ->
-              0)
+              unique_action s t)
       | c ->
           c
   

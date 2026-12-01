@@ -276,10 +276,10 @@ let dr_DefRed prod =            (* prod | 01 *)
 let dr_NoDefRed =               (* 0 *)
   0
 
-(* Encodings of entries in the unique action bitmap. *)
+(* Encodings of entries in the unique action bitmap. A bit is set where the
+   unique action table has a significant entry. *)
 
-let uab_DoNotFail = 0
-let uab_Fail = 1
+let uab_Fail = 0
 
 (* Encodings of entries in the shift table. *)
 
@@ -289,10 +289,9 @@ let uab_Fail = 1
 let s_Shift s =                 (* 1 + s *)
   1 + Lr1.encode s
 
-(* Encodings of entries in the shift bitmap. *)
-
-let sb_DoNotFail = 0
-let sb_Fail = 1
+(* Encodings of entries in the shift bitmap. A bit is set, [sb_DoNotFail],
+   where the shift table has a significant entry; otherwise, [sb_Fail], the
+   bit is 0. *)
 
 (* Encodings of entries in the goto table. *)
 
@@ -366,19 +365,27 @@ let reductions node t : Production.t list =
    - [ua_Reduce prod] if there is no transition and one reduction;
    - [ua_Fork] if there are several actions. *)
 
-let unique_action_row node : row =
+(* [action_row node] is the list of the triples [(j, action, prods)] such
+   that the entry in column [j] of the row of the unique action table for the
+   state [node] is the significant value [action], and such that [prods] is
+   the list of the productions that can be reduced in this state when the
+   lookahead symbol is the terminal symbol whose code is [j]. This list is
+   sorted by increasing column. *)
+
+let action_row node : (int * int * Production.t list) list =
   if Lr1.has_default_reduction node then
     []
   else
     (* First, the columns where there is a transition. *)
     let row =
       fold_shifts (fun t target row ->
+        let prods = reductions node t in
         let action =
-          match reductions node t with
+          match prods with
           | [] -> ua_Shift target
           | _ :: _ -> ua_Fork
         in
-        (Terminal.encode t, action) :: row
+        (Terminal.encode t, action, prods) :: row
       ) node []
     in
     (* Then, the columns where there is no transition. *)
@@ -391,15 +398,22 @@ let unique_action_row node : row =
         else
           match prods with
           | [] -> row
-          | [prod] -> (Terminal.encode t, ua_Reduce prod) :: row
-          | _ :: _ :: _ -> (Terminal.encode t, ua_Fork) :: row
+          | [prod] -> (Terminal.encode t, ua_Reduce prod, prods) :: row
+          | _ :: _ :: _ -> (Terminal.encode t, ua_Fork, prods) :: row
       ) (Lr1.reductions node) row
     in
-    List.sort by_column row
+    List.sort (fun (j1, _, _) (j2, _, _) -> compare (j1 : int) j2) row
+
+let action_rows =
+  Lr1.init action_row
+
+let unique_action_rows : row array =
+  Array.map (List.map (fun (j, action, _prods) -> (j, action))) action_rows
 
 (* The unique action bitmap reflects which entries in the [unique_action]
-   table are [ua_Fail]. This justifies that the value [ua_Fail] in
-   the unique action table can then be considered insignificant. *)
+   table are significant: a bit is set if and only if the corresponding
+   entry is not [ua_Fail]. This justifies that the value [ua_Fail] in the
+   unique action table can be considered insignificant. *)
 
 (* The shift table. *)
 
@@ -416,37 +430,61 @@ let shift_row node : row =
     |> List.sort by_column
 
 (* The shift bitmap reflects which entries in the [shift] table are
-   [s_Fail]. *)
-
-(* [bitmap rows fail do_not_fail] is the dense bitmap that corresponds to
-   the sparse rows [rows]: the significant entries of [rows] are mapped to
-   [do_not_fail], and the others to [fail]. *)
-
-let bitmap (rows : row array) fail do_not_fail : int array array =
-  Array.map (fun row ->
-    let bits = Array.make width fail in
-    List.iter (fun (j, _) -> bits.(j) <- do_not_fail) row;
-    bits
-  ) rows
+   significant: a bit is set if and only if there is a transition. *)
 
 (* The reductions table. *)
 
-(* Each entry in this table is an array of reduction actions. *)
+(* This table maps a state and a terminal symbol to a list of productions.
+   Most of its entries are the empty list, and few distinct lists exist, so
+   this table is represented in two parts:
 
-(* If there is a default reduction, then this table entry is irrelevant.
-   We do not take advantage of this. We just consider this table entry
-   to contain an empty list in this case, so it occupies zero space in
-   the linearized table. *)
+   - the pool is an array of all distinct lists of productions;
+   - a sparse table, [reductions_index], maps a state and a terminal symbol to
+     an index into the pool. Its significant entries are those of the unique
+     action table: indeed, where there is no action at all, there is no
+     reduction. Thus, the unique action bitmap also tells which entries of
+     this table are significant.
 
-let reductions_row node : int array array =
-  let row = Array.make width [||] in
-  if not (Lr1.has_default_reduction node) then
-    TerminalMap.iter (fun t prods ->
-      if not (Terminal.equal t Terminal.sharp) then
-        row.(Terminal.encode t) <-
-          prods |> Array.of_list |> Array.map Production.encode
-    ) (Lr1.reductions node);
-  row
+   In the pool, the list at index 0 is empty. This index cannot appear in the
+   sparse table, where 0 denotes an insignificant entry; instead, the accessor
+   function [reductions], which is defined below, uses it when the bitmap
+   indicates that there is no action. The list at index 1 is empty as well;
+   it is used where there is an action, but no reduction. *)
+
+(* If there is a default reduction, then this table is not looked up; the
+   row of the unique action table is then empty, so an empty list is found. *)
+
+let reductions_index_rows, reductions_pool =
+  let pool = ref [ [||]; [||] ]
+  and size = ref 2
+  and indices : (int list, int) Hashtbl.t = Hashtbl.create 1023 in
+  (* The indices are assigned in the order in which the lists are discovered,
+     which is fixed by the numbering of the states and terminal symbols. *)
+  let index (prods : Production.t list) : int =
+    match prods with
+    | [] ->
+        1
+    | _ :: _ ->
+        let prods = List.map Production.encode prods in
+        try
+          Hashtbl.find indices prods
+        with Not_found ->
+          let i = !size in
+          size := i + 1;
+          pool := Array.of_list prods :: !pool;
+          Hashtbl.add indices prods i;
+          i
+  in
+  let rows = Array.make (Array.length action_rows) [] in
+  Array.iteri (fun i row ->
+    rows.(i) <-
+      List.rev (
+        List.fold_left (fun accu (j, _action, prods) ->
+          (j, index prods) :: accu
+        ) [] row
+      )
+  ) action_rows;
+  rows, Array.of_list (List.rev !pool)
 
 (* The goto table. *)
 
@@ -474,31 +512,50 @@ let default_reduction node =
 (* The order in which the tables are marshaled determines the order of the
    information messages about their sizes. *)
 
-let unique_action_bitmap, unique_action =
-  let rows = Lr1.init unique_action_row in
-  let bitmap =
-    marshal_2D_matrix "unique action bit" "unique_action_bitmap"
-      (bitmap rows uab_Fail uab_DoNotFail)
-  in
-  let table =
-    marshal_2D_sparse_rows "unique action" "unique_action" ~width rows
-  in
-  bitmap, table
+let unique_action_bitmap =
+  prepare_2D_bitmap "unique action bit" "unique_action_bitmap" ~width
+    unique_action_rows ()
+
+let unique_action =
+  marshal_2D_sparse_rows "unique action" "unique_action" ~width
+    unique_action_rows
 
 let shift_bitmap, shift =
   let rows = Lr1.init shift_row in
-  let bitmap =
-    marshal_2D_matrix "shift bit" "shift_bitmap"
-      (bitmap rows sb_Fail sb_DoNotFail)
-  in
-  let table =
-    marshal_2D_sparse_rows "shift" "shift" ~width rows
-  in
+  let bitmap = prepare_2D_bitmap "shift bit" "shift_bitmap" ~width rows () in
+  let table = marshal_2D_sparse_rows "shift" "shift" ~width rows in
   bitmap, table
 
+(* The accessor function for the reductions table is:
+
+     fun s t ->
+       match unique_action_bitmap s t with
+       | 0 -> reductions_pool 0
+       | _ -> reductions_pool (reductions_index s t)                          *)
+
 let reductions =
-  marshal_irregular_3D_array "reductions" "reductions" @@
-  Lr1.init reductions_row
+  let index =
+    marshal_2D_sparse_rows "reductions index" "reductions_index" ~width
+      reductions_index_rows
+  in
+  let pool =
+    marshal_irregular_2D_array "reductions" "reductions_pool" reductions_pool
+  in
+  let s, t = "s", "t" in
+  index @ pool @ [
+    def "reductions" @@
+    efun [ PVar s; PVar t ] @@
+    ematch (eapp (EVar "unique_action_bitmap") [ EVar s; EVar t ]) [
+      branch (PIntConst uab_Fail) (
+        eapp (EVar "reductions_pool") [ EIntConst 0 ]
+      );
+      branch PWildcard (
+        eapp (EVar "reductions_pool") [
+          eapp (EVar "reductions_index") [ EVar s; EVar t ]
+        ]
+      )
+    ]
+  ]
 
 let goto =
   marshal_2D_sparse_rows "goto" "goto" ~width:Nonterminal.n @@
@@ -548,8 +605,8 @@ let semantic_action =
        | 0 ->
            let t = Input.lookahead_terminal input token2terminal in
            begin match unique_action_bitmap s t with
-           | 0 -> unique_action s t
-           | _ -> 0
+           | 0 -> 0
+           | _ -> unique_action s t
            end
        | c ->
            c                                                                  *)
@@ -565,10 +622,10 @@ let unique_action_code =
         eapp (EVar lookahead_terminal) [ EVar input; EVar "token2terminal" ]
       ] @@
       ematch (eapp (EVar "unique_action_bitmap") [ EVar s; EVar t ]) [
-        branch (PIntConst uab_DoNotFail) (
+        branch (PIntConst uab_Fail) (EIntConst ua_Fail);
+        branch PWildcard (
           eapp (EVar "unique_action") [ EVar s; EVar t ]
-        );
-        branch PWildcard (EIntConst ua_Fail)
+        )
       ]
     );
     branch (PVar c) (EVar c)
