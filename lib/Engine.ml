@@ -552,46 +552,33 @@ module Make (T : TABLE) = struct
 
   (* ------------------------------------------------------------------------ *)
 
-  (* The main loop repeatedly handles intermediate checkpoints, until a final
-     checkpoint is obtained. This allows implementing the monolithic interface
-     ([entry]) in terms of the incremental interface ([start], [offer],
-     [handle], [reduce]). *)
+  (* Drive checkpoints to completion. Each intermediate checkpoint already
+     identifies the next engine operation, so we can call it directly.
+     The strategy is a plain argument throughout the loop. *)
 
-  (* By convention, acceptance is reported by returning a semantic value,
-     whereas rejection is reported by raising [Error]. *)
-
-  (* [loop] is polymorphic in ['a]. No cheating is involved in achieving this.
-     All of the cheating resides in the types assigned to [offer] and [handle]
-     above. *)
-
-  let rec loop : 'a . ?strategy:strategy -> supplier -> 'a checkpoint -> 'a =
-    fun ?(strategy=`Legacy) read checkpoint ->
-    match checkpoint with
-    | InputNeeded _ ->
-        (* The parser needs a token. Request one from the lexer,
-           and offer it to the parser, which will produce a new
-           checkpoint. Then, repeat. *)
-        let triple = read() in
-        let checkpoint = offer checkpoint triple in
-        loop ~strategy read checkpoint
-    | Shifting _
-    | AboutToReduce _
-    | HandlingError _ ->
-        (* The parser has suspended itself, but does not need
-           new input. Just resume the parser. Then, repeat. *)
-        let checkpoint = resume ~strategy checkpoint in
-        loop ~strategy read checkpoint
+  let rec run_to_completion strategy read = function
+    | InputNeeded env ->
+        run_to_completion strategy read (discard env (read ()))
+    | Shifting (_, env, please_discard) ->
+        run_to_completion strategy read (run env please_discard)
+    | AboutToReduce (env, prod) ->
+        run_to_completion strategy read (reduce env prod)
+    | HandlingError env ->
+        run_to_completion strategy read (error ~strategy env)
     | Accepted v ->
-        (* The parser has succeeded and produced a semantic value.
-           Return this semantic value to the user. *)
         v
     | Rejected ->
-        (* The parser rejects this input. Raise an exception. *)
         raise Error
+
+  let loop : 'a . ?strategy:strategy -> supplier -> 'a checkpoint -> 'a =
+    fun ?(strategy=`Legacy) read checkpoint ->
+      (* As with [offer] and [resume], the engine runs with [semantic_value].
+         Restore the input checkpoint's result type when it accepts. *)
+      Obj.magic (run_to_completion strategy read (Obj.magic checkpoint))
 
   let entry strategy (s : state) lexer lexbuf : semantic_value =
     let initial = lexbuf.Lexing.lex_curr_p in
-    loop ~strategy (lexer_lexbuf_to_supplier lexer lexbuf) (start s initial)
+    run_to_completion strategy (lexer_lexbuf_to_supplier lexer lexbuf) (start s initial)
 
   (* ------------------------------------------------------------------------ *)
 
