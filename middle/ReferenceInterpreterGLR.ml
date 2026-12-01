@@ -88,6 +88,9 @@ module Data = struct
       assert (match !p with Path.Empty _ -> true | Path.Edge _ -> false);
       CST.CstNonTerminal (prod, semvs)
 
+    let actions =
+      Array.init (Production.n - start) (fun i -> action (start + i))
+
   end
 
   module State = struct

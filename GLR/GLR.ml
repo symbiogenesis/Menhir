@@ -46,11 +46,43 @@ open D
 type node = (state, semv) GSS.node
 type path = (state, semv) Path.t
 
+(* The components of the structure [D] that the parser uses at every step are
+   bound here, once. Inside the functions that follow, a reference to one of
+   these variables is a single read, whereas a reference to a component of
+   [D] follows a path through this structure every time it is evaluated. *)
+
+let start : int =
+  (Production.start :> int)
+
+let length =
+  Production.length
+
+let token2value =
+  Semv.token2value
+
+let unique_action_code =
+  State.unique_action_code
+
+let goto_prod =
+  State.goto_prod
+
 (* [is_start prod] determines whether the production [prod] is a start
    production. It is defined in terms of [Production.start] as follows. *)
 
 let[@inline] is_start (prod : production) : bool =
-  (prod :> int) < (Production.start :> int)
+  (prod :> int) < start
+
+(* [action prod input path] executes the semantic action of the production
+   [prod], which must not be a start production. It fetches the semantic
+   action in the array [Production.actions], whose indexing is off by
+   [Production.start], and calls it; this is cheaper than a call to
+   [Production.action], which itself must call the semantic action. *)
+
+let actions =
+  Production.actions
+
+let[@inline] action (prod : production) input path =
+  actions.((prod :> int) - start) input path
 
 (* Somewhat remarkably, the fact that LR(1) states are integers in the range
    [\[0, n)] is exploited only inside [Tops]. In the present file, states are
@@ -574,7 +606,7 @@ and enqueue_paths_tree queue top prod n_minus_1 path
 let accumulate_reduction_paths'' input queue top edge =
   if debug then assert (has_edge top edge);
   State.foreach_reduction top.state input @@ fun prod ->
-  let n = Production.length prod in
+  let n = length prod in
   if 0 < n then
     let path = Path.grow edge (Path.empty top) in
     enqueue_paths queue top prod edge.node (n-1) path
@@ -585,7 +617,7 @@ let accumulate_reduction_paths'' input queue top edge =
 
 let accumulate_reduction_paths' input queue top =
   State.foreach_reduction top.state input @@ fun prod ->
-  let n = Production.length prod in
+  let n = length prod in
   let path = Path.empty top in
   enqueue_paths queue top prod top n path
 
@@ -621,13 +653,13 @@ let reduce input queue tops prod path =
   (* Execute the semantic action. Give it access to the path [path] so it can
      extract semantic values out of the path's edges. The semantic action can
      raise [Reject] to cancel this reduction. *)
-  match Production.action prod input path with
+  match action prod input path with
   | exception Reject -> ()
   | semv ->
 
   (* Determine the target state of the goto transition that we want to take. *)
   let left = Path.leftmost path in
-  let state = State.goto_prod left.state prod in
+  let state = goto_prod left.state prod in
 
   (* Test whether a top node for this state already exists. *)
   let right = Tops.find_or_sentinel tops state in
@@ -796,7 +828,7 @@ and perform_shifts input ({ queue; tops } as work) =
   if verbose then show_tops tops;
   let date = Tops.date tops in
   (* Before consuming the next input symbol, retrieve its semantic value. *)
-  let semv = Semv.token2value (Input.lookahead input) in
+  let semv = token2value (Input.lookahead input) in
   (* Increment the date. The set [tops] becomes empty and ready to be
      populated with the top nodes of the new generation. *)
   Tops.bump tops;
@@ -924,13 +956,13 @@ and normal_mode input ({ queue; tops } as work) =
 
 and deterministic_mode work input top =
   assert (top.ddepth <> no_ddepth);
-  let code = State.unique_action_code top.state input in
+  let code = unique_action_code top.state input in
   let opcode = code land 0b11 in
   if opcode = 0b10 then begin
       let state : state = Obj.magic (code lsr 2) in
       let node = top in
       (* Construct an edge and a new node. *)
-      let semv = Semv.token2value (Input.lookahead input) in
+      let semv = token2value (Input.lookahead input) in
       let edge = { node; semv; locked = true } in
       let date = node.date + 1
       and edges = singleton edge
@@ -946,7 +978,7 @@ and deterministic_mode work input top =
       let prod : production = Obj.magic (code lsr 2) in
       (* Test whether we can remain in deterministic mode. This is the case if
          the deterministic depth of the current node is large enough. *)
-      let n = Production.length prod in
+      let n = length prod in
       if top.ddepth < n then begin
         if verbose then eprintf
             "Unable to reduce down to depth %d in deterministic mode.\n" n;
@@ -962,12 +994,12 @@ and deterministic_mode work input top =
           (* Lock the edges of this path. *)
           if debug then Path.lock path;
           (* Execute the semantic action. *)
-          match Production.action prod input path with
+          match action prod input path with
           | exception Reject -> raise (Error [top])
           | semv ->
           (* Take a goto transition. *)
           let left = Path.leftmost path in
-          let state = State.goto_prod left.state prod in
+          let state = goto_prod left.state prod in
           (* Create a new edge and a new node. *)
           let node = left in
           let edge = { node; semv; locked = false } in

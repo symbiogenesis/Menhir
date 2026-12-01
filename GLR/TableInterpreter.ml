@@ -42,6 +42,8 @@ module[@inline] Make (T : TABLES) = struct
          because the start productions do not have entries in this array. *)
       T.semantic_action.(prod - T.start) input path
 
+    let actions = T.semantic_action
+
     let print _prod =
       "<cannot show production>"
 

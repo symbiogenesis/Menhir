@@ -79,6 +79,12 @@ module type DATA = sig
        dates to positions. *)
     val action : production -> token input -> (state, semv) Path.t -> semv
 
+    (**[actions] is the array of the semantic actions of the productions
+       that are not start productions: [actions.(prod - start) input path]
+       is equivalent to [action prod input path]. The engine uses this array
+       so as to reach a semantic action in one indirect call. *)
+    val actions : (token input -> (state, semv) Path.t -> semv) array
+
     (**[print prod] converts the production [prod] to a string. It is
        used for debugging only. *)
     val print: production -> string
