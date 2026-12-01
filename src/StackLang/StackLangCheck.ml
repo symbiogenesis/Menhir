@@ -531,6 +531,35 @@ let wt_similar env expected actual =
   else
     expected
 
+(* [compatible sh1 sh2] determines whether the meet of the shapes [sh1] and
+   [sh2] exists. It is equivalent to [meet sh1 sh2 <> None], but allocates no
+   memory. By definition of [meet], this is the case if and only if [sh1] and
+   [sh2] are pointwise similar on a suffix whose length is the length of the
+   shortest shape. The index [i] is a depth: depth 1 is the top of the stack. *)
+
+let compatible sh1 sh2 =
+  let n1, n2 = length sh1, length sh2 in
+  let n = if n1 < n2 then n1 else n2 in
+  let rec loop i =
+    n < i ||
+    similar (get sh1 (n1 - i)) (get sh2 (n2 - i)) && loop (i + 1)
+  in
+  loop 1
+
+(* [wt_dead lower final bty] determines whether a branch in a [casetag]
+   instruction is provably dead. [lower] is the part of the current stack with
+   which the [state] register is in sync; [final] is the current final type;
+   [bty] is the block type associated with the tag that guards this branch.
+   The branch is provably dead if and only if one of [meet lower bty.stack]
+   and [Final.lub final bty.final] is undefined. This function allocates no
+   memory; it is used to examine the (many) implicit branches of a [casetag]
+   instruction. Its agreement with [meet] and [Final.lub] is verified by an
+   assertion in [wt_casetag_branch] every time an explicit branch is
+   examined. *)
+
+let wt_dead lower final bty =
+  not (compatible lower bty.stack && Final.compatible final bty.final)
+
 (* [wt_block env block] type-checks the block [block]. It returns a new block,
    where provably dead branches in [casetag] instructions have been removed. *)
 
@@ -589,21 +618,7 @@ let rec wt_block env block : block =
 
   | ICaseTag (r, branches) ->
       assert (r = state);
-      (* The tags that are not covered by [branches] correspond to implicit
-         branches whose body is [IDead `Dynamic]. We now make these branches
-         explicit, so they are examined by [wt_casetag], allowing it to prove
-         some of these branches dead, in which case their body is replaced
-         with [IDead `Static]. Once this is done, [trim] makes all branches
-         whose body is [IDead `Dynamic] implicit again, for the sake of
-         compactness. *)
-      (* This examination of all implicit branches is costly, but it seems
-         difficult to avoid it, because the OCaml type-checker is really fussy
-         about provably dead branches. It wants us to prove that we know what
-         we are doing. *)
-      let branches = complete env.program branches in
-      let branches = wt_casetag env branches in
-      let branches = trim branches in
-      ICaseTag (r, branches)
+      ICaseTag (r, wt_casetag env branches)
 
   | IPrim (p, prim, block) ->
       assert (not (Pattern.occurs state [p]));
@@ -671,7 +686,55 @@ and wt_casetag env branches : tagbranch list =
          often 0, but could be 1, for instance, if we push a cell
          onto the stack before inspecting the current state in a
          [goto] function. *)
-      List.map (wt_casetag_branch env k) branches
+
+      (* We must compute the evolution of [env.current] as we discover that
+         the current state is [tag], under the assumption that this state is
+         in sync with the stack at depth [k]. The upper part of the stack,
+         that is to say, the top [k] stack cells, is unchanged. The lower
+         part of the stack is refined in each branch. *)
+      let { stack; final } = env.current in
+      assert (k <= length stack);
+      let lower, upper = split stack k in
+
+      (* Check the explicit branches. A branch whose body is [IDead `Dynamic]
+         after this check is made implicit, for the sake of compactness. *)
+      let explicit =
+        trim (List.map (wt_casetag_branch env lower upper final) branches)
+      in
+
+      (* The tags that are not covered by [branches] correspond to implicit
+         branches whose body is [IDead `Dynamic]. Each of these branches must
+         be examined as well: if it is provably dead, then it must be made
+         explicit, and its body must be [IDead `Static]; otherwise, it remains
+         implicit. This examination of all implicit branches seems difficult
+         to avoid, because the OCaml type-checker is really fussy about
+         provably dead branches. It wants us to prove that we know what we
+         are doing. *)
+
+      (* Because this loop is executed once per tag and per [casetag]
+         instruction, it is kept cheap: an implicit branch is examined by
+         [wt_dead], which allocates no memory, and the covered tags are
+         recognized by walking the sorted list [covered] in step with the
+         traversal of [env.program.states], which enumerates the tags in
+         increasing order. (A covered tag necessarily appears in the map
+         [env.program.states]; otherwise, [wt_casetag_branch] would have
+         failed above.) *)
+
+      (* The new explicit branches are inserted in front of the list, in
+         decreasing order of tags. *)
+
+      let covered = ref (Tag.Set.elements (covered branches)) in
+      Tag.Map.fold (fun tag bty accu ->
+        match !covered with
+        | tag' :: rest when Tag.compare tag tag' = 0 ->
+            covered := rest;
+            accu
+        | _ ->
+            if wt_dead lower final bty then
+              (TagSingle tag, IDead `Static) :: accu
+            else
+              accu
+      ) env.program.states explicit
 
   | Constant tag ->
       (* This [ICaseTag] instruction inspects the [state] register,
@@ -682,27 +745,19 @@ and wt_casetag env branches : tagbranch list =
   | Unknown ->
       wt_fail env "Case analysis on an unknown and unsynced state.\n"
 
-(* [wt_casetag_branch] checks one branch in an [ICaseTag] instruction. The
-   parameter [k] indicates that [env.sync] is [Synced k]. [tag] is the tag
-   of interest. [block] is the block that must be checked under a refined
-   environment. *)
+(* [wt_casetag_branch] checks one explicit branch in an [ICaseTag]
+   instruction. The current stack is [append lower upper], where [upper]
+   represents the top [k] stack cells, and where [env.sync] is [Synced k].
+   [final] is the current final type. [tag] is the tag of interest. [block]
+   is the block that must be checked under a refined environment. *)
 
-and wt_casetag_branch env k (tagpat, block) : tagbranch =
-  let { stack; final } = env.current in
-  assert (k <= length stack);
+and wt_casetag_branch env lower upper final (tagpat, block) : tagbranch =
 
-  (* We must compute the evolution of [env.current] as we discover that the
-     current state is [tag], under the assumption that this state is in sync
-     with the stack at depth [k]. Both the stack type and the final type may
-     be refined. *)
-
-  (* The upper part of the stack, that is to say, the top [k] stack cells,
-     is unchanged. The lower part of the stack is refined: we can take the
-     meet (the conjunction) of the previous lower part (which remains valid)
-     and of the stack type associated with the state [tag]. If the meet is
-     inconsistent (bottom), then the branch is provably dead. *)
-
-  let lower, upper = split stack k in
+  (* Both the stack type and the final type may be refined. The lower part
+     of the stack is refined: we can take the meet (the conjunction) of the
+     previous lower part (which remains valid) and of the stack type
+     associated with the state [tag]. If the meet is inconsistent (bottom),
+     then the branch is provably dead. *)
 
   let TagSingle tag = tagpat in
   let bty = invariant env.program tag in
@@ -713,8 +768,11 @@ and wt_casetag_branch env k (tagpat, block) : tagbranch =
       (* A provably dead tag, due either to a mismatch of the stack shapes
          or a mismatch of the final types. Replace the body of this branch
          with a DEAD instruction. *)
+      assert (wt_dead lower final bty);
       IDead `Static
-  | Some lower, Some final ->
+  | Some lower', Some final' ->
+      assert (not (wt_dead lower final bty));
+      let lower, final = lower', final' in
       (* A live branch. *)
       let stack = append lower upper in
       let current = { stack; final } in

@@ -19,3 +19,8 @@ val sub : final -> final -> bool
    The least upper bound does not always exist: [lub (Some nt1) (Some nt2)]
    is defined only when the equality [nt1 = nt2] holds. *)
 val lub : final -> final -> final option
+
+(**[compatible final1 final2] determines whether the least upper bound of
+   [final1] and [final2] exists. It is equivalent to
+   [lub final1 final2 <> None]. *)
+val compatible : final -> final -> bool
