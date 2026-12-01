@@ -6,7 +6,7 @@
 (rule (target a-rule-is-expected.out) (deps a-rule-is-expected.mly)
   (action
     (with-outputs-to a-rule-is-expected.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir a-rule-is-expected.mly)))))
 
 (rule (alias test)
   (action (diff a-rule-is-expected.exp a-rule-is-expected.out)))
@@ -14,14 +14,14 @@
 (rule (target actuals.out) (deps actuals.mly)
   (action
     (with-outputs-to actuals.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir actuals.mly)))))
 
 (rule (alias test) (action (diff actuals.exp actuals.out)))
 
 (rule (target after-a-semicolon.out) (deps after-a-semicolon.mly)
   (action
     (with-outputs-to after-a-semicolon.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir after-a-semicolon.mly)))))
 
 (rule (alias test)
   (action (diff after-a-semicolon.exp after-a-semicolon.out)))
@@ -30,7 +30,8 @@
   (deps another-rule-is-expected.mly)
   (action
     (with-outputs-to another-rule-is-expected.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0)
+        (run menhir another-rule-is-expected.mly)))))
 
 (rule (alias test)
   (action (diff another-rule-is-expected.exp another-rule-is-expected.out)))
@@ -38,49 +39,49 @@
 (rule (target arity-error.out) (deps arity-error.mly)
   (action
     (with-outputs-to arity-error.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir arity-error.mly)))))
 
 (rule (alias test) (action (diff arity-error.exp arity-error.out)))
 
 (rule (target arity-self.out) (deps arity-self.mly)
   (action
     (with-outputs-to arity-self.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir arity-self.mly)))))
 
 (rule (alias test) (action (diff arity-self.exp arity-self.out)))
 
 (rule (target arity-split.out) (deps arity-split.mly)
   (action
     (with-outputs-to arity-split.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir arity-split.mly)))))
 
 (rule (alias test) (action (diff arity-split.exp arity-split.out)))
 
 (rule (target bad-arity.out) (deps bad-arity.mly)
   (action
     (with-outputs-to bad-arity.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir bad-arity.mly)))))
 
 (rule (alias test) (action (diff bad-arity.exp bad-arity.out)))
 
 (rule (target bad-dollar.out) (deps bad-dollar.mly)
   (action
     (with-outputs-to bad-dollar.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir bad-dollar.mly)))))
 
 (rule (alias test) (action (diff bad-dollar.exp bad-dollar.out)))
 
 (rule (target bad_obc.out) (deps bad_obc.mly)
   (action
     (with-outputs-to bad_obc.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir bad_obc.mly)))))
 
 (rule (alias test) (action (diff bad_obc.exp bad_obc.out)))
 
 (rule (target bad_uppercase.out) (deps bad_uppercase.mly)
   (action
     (with-outputs-to bad_uppercase.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir bad_uppercase.mly)))))
 
 (rule (alias test) (action (diff bad_uppercase.exp bad_uppercase.out)))
 
@@ -88,7 +89,8 @@
   (action
     (with-outputs-to boris-mini-strict.out
       (with-accepted-exit-codes (not 0)
-        (run menhir %{read-lines:boris-mini-strict.flags} %{deps})))))
+        (run menhir %{read-lines:boris-mini-strict.flags}
+          boris-mini-strict.mly)))))
 
 (rule (alias test)
   (action (diff boris-mini-strict.exp boris-mini-strict.out)))
@@ -97,14 +99,14 @@
   (action
     (with-outputs-to calc-no-dollars.out
       (with-accepted-exit-codes (not 0)
-        (run menhir %{read-lines:calc-no-dollars.flags} %{deps})))))
+        (run menhir %{read-lines:calc-no-dollars.flags} calc-no-dollars.mly)))))
 
 (rule (alias test) (action (diff calc-no-dollars.exp calc-no-dollars.out)))
 
 (rule (target choice-expression.out) (deps choice-expression.mly)
   (action
     (with-outputs-to choice-expression.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir choice-expression.mly)))))
 
 (rule (alias test)
   (action (diff choice-expression.exp choice-expression.out)))
@@ -112,7 +114,8 @@
 (rule (target closing-paren-expected.out) (deps closing-paren-expected.mly)
   (action
     (with-outputs-to closing-paren-expected.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0)
+        (run menhir closing-paren-expected.mly)))))
 
 (rule (alias test)
   (action (diff closing-paren-expected.exp closing-paren-expected.out)))
@@ -120,7 +123,7 @@
 (rule (target colon.out) (deps colon.mly)
   (action
     (with-outputs-to colon.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir colon.mly)))))
 
 (rule (alias test) (action (diff colon.exp colon.out)))
 
@@ -128,7 +131,8 @@
   (deps comma-delimited-list-expected.mly)
   (action
     (with-outputs-to comma-delimited-list-expected.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0)
+        (run menhir comma-delimited-list-expected.mly)))))
 
 (rule (alias test)
   (action
@@ -138,7 +142,7 @@
 (rule (target commabar.out) (deps commabar.mly)
   (action
     (with-outputs-to commabar.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir commabar.mly)))))
 
 (rule (alias test) (action (diff commabar.exp commabar.out)))
 
@@ -148,7 +152,9 @@
   (action
     (with-outputs-to constant-arity-in-multiple-def-1.out
       (with-accepted-exit-codes (not 0)
-        (run menhir --base constant-arity-in-multiple-def-1 %{deps})))))
+        (run menhir --base constant-arity-in-multiple-def-1
+          constant-arity-in-multiple-def-1.mly
+          constant-arity-in-multiple-def-2.mly)))))
 
 (rule (alias test)
   (action
@@ -161,7 +167,9 @@
   (action
     (with-outputs-to constant-inline-in-multiple-def-1.out
       (with-accepted-exit-codes (not 0)
-        (run menhir --base constant-inline-in-multiple-def-1 %{deps})))))
+        (run menhir --base constant-inline-in-multiple-def-1
+          constant-inline-in-multiple-def-1.mly
+          constant-inline-in-multiple-def-2.mly)))))
 
 (rule (alias test)
   (action
@@ -171,7 +179,8 @@
 (rule (target crazy_long_production.out) (deps crazy_long_production.mly)
   (action
     (with-outputs-to crazy_long_production.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0)
+        (run menhir crazy_long_production.mly)))))
 
 (rule (alias test)
   (action (diff crazy_long_production.exp crazy_long_production.out)))
@@ -179,14 +188,14 @@
 (rule (target cycle-length-one.out) (deps cycle-length-one.mly)
   (action
     (with-outputs-to cycle-length-one.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir cycle-length-one.mly)))))
 
 (rule (alias test) (action (diff cycle-length-one.exp cycle-length-one.out)))
 
 (rule (target cycle-length-three.out) (deps cycle-length-three.mly)
   (action
     (with-outputs-to cycle-length-three.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir cycle-length-three.mly)))))
 
 (rule (alias test)
   (action (diff cycle-length-three.exp cycle-length-three.out)))
@@ -194,7 +203,7 @@
 (rule (target cycle-length-two.out) (deps cycle-length-two.mly)
   (action
     (with-outputs-to cycle-length-two.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir cycle-length-two.mly)))))
 
 (rule (alias test) (action (diff cycle-length-two.exp cycle-length-two.out)))
 
@@ -202,7 +211,8 @@
   (deps cyclic-parameterized-definition.mly)
   (action
     (with-outputs-to cyclic-parameterized-definition.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0)
+        (run menhir cyclic-parameterized-definition.mly)))))
 
 (rule (alias test)
   (action
@@ -212,7 +222,7 @@
 (rule (target declaration-error-a.out) (deps declaration-error-a.mly)
   (action
     (with-outputs-to declaration-error-a.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir declaration-error-a.mly)))))
 
 (rule (alias test)
   (action (diff declaration-error-a.exp declaration-error-a.out)))
@@ -220,7 +230,7 @@
 (rule (target declaration-error-b.out) (deps declaration-error-b.mly)
   (action
     (with-outputs-to declaration-error-b.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir declaration-error-b.mly)))))
 
 (rule (alias test)
   (action (diff declaration-error-b.exp declaration-error-b.out)))
@@ -229,7 +239,7 @@
   (action
     (with-outputs-to disallow_Error.out
       (with-accepted-exit-codes (not 0)
-        (run menhir %{read-lines:disallow_Error.flags} %{deps})))))
+        (run menhir %{read-lines:disallow_Error.flags} disallow_Error.mly)))))
 
 (rule (alias test) (action (diff disallow_Error.exp disallow_Error.out)))
 
@@ -238,7 +248,8 @@
   (action
     (with-outputs-to dont-use-private-symbol-1.out
       (with-accepted-exit-codes (not 0)
-        (run menhir --base dont-use-private-symbol-1 %{deps})))))
+        (run menhir --base dont-use-private-symbol-1
+          dont-use-private-symbol-1.mly dont-use-private-symbol-2.mly)))))
 
 (rule (alias test)
   (action (diff dont-use-private-symbol-1.exp dont-use-private-symbol-1.out)))
@@ -246,14 +257,14 @@
 (rule (target double-equals.out) (deps double-equals.mly)
   (action
     (with-outputs-to double-equals.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir double-equals.mly)))))
 
 (rule (alias test) (action (diff double-equals.exp double-equals.out)))
 
 (rule (target duplicate-formal.out) (deps duplicate-formal.mly)
   (action
     (with-outputs-to duplicate-formal.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir duplicate-formal.mly)))))
 
 (rule (alias test) (action (diff duplicate-formal.exp duplicate-formal.out)))
 
@@ -261,7 +272,8 @@
   (deps either-a-semantic-action.mly)
   (action
     (with-outputs-to either-a-semantic-action.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0)
+        (run menhir either-a-semantic-action.mly)))))
 
 (rule (alias test)
   (action (diff either-a-semantic-action.exp either-a-semantic-action.out)))
@@ -270,7 +282,8 @@
   (deps either-another-production.mly)
   (action
     (with-outputs-to either-another-production.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0)
+        (run menhir either-another-production.mly)))))
 
 (rule (alias test)
   (action (diff either-another-production.exp either-another-production.out)))
@@ -278,7 +291,7 @@
 (rule (target either-another-rule.out) (deps either-another-rule.mly)
   (action
     (with-outputs-to either-another-rule.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir either-another-rule.mly)))))
 
 (rule (alias test)
   (action (diff either-another-rule.exp either-another-rule.out)))
@@ -286,28 +299,28 @@
 (rule (target either-public.out) (deps either-public.mly)
   (action
     (with-outputs-to either-public.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir either-public.mly)))))
 
 (rule (alias test) (action (diff either-public.exp either-public.out)))
 
 (rule (target equals-expected.out) (deps equals-expected.mly)
   (action
     (with-outputs-to equals-expected.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir equals-expected.mly)))))
 
 (rule (alias test) (action (diff equals-expected.exp equals-expected.out)))
 
 (rule (target error-reserved.out) (deps error-reserved.mly)
   (action
     (with-outputs-to error-reserved.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir error-reserved.mly)))))
 
 (rule (alias test) (action (diff error-reserved.exp error-reserved.out)))
 
 (rule (target expansion-capture.out) (deps expansion-capture.mly)
   (action
     (with-outputs-to expansion-capture.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir expansion-capture.mly)))))
 
 (rule (alias test)
   (action (diff expansion-capture.exp expansion-capture.out)))
@@ -315,7 +328,7 @@
 (rule (target expansion_diverges.out) (deps expansion_diverges.mly)
   (action
     (with-outputs-to expansion_diverges.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir expansion_diverges.mly)))))
 
 (rule (alias test)
   (action (diff expansion_diverges.exp expansion_diverges.out)))
@@ -323,14 +336,14 @@
 (rule (target expression.out) (deps expression.mly)
   (action
     (with-outputs-to expression.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir expression.mly)))))
 
 (rule (alias test) (action (diff expression.exp expression.out)))
 
 (rule (target expression-expected.out) (deps expression-expected.mly)
   (action
     (with-outputs-to expression-expected.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir expression-expected.mly)))))
 
 (rule (alias test)
   (action (diff expression-expected.exp expression-expected.out)))
@@ -338,21 +351,22 @@
 (rule (target expressions.out) (deps expressions.mly)
   (action
     (with-outputs-to expressions.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir expressions.mly)))))
 
 (rule (alias test) (action (diff expressions.exp expressions.out)))
 
 (rule (target forbidden-dollar.out) (deps forbidden-dollar.mly)
   (action
     (with-outputs-to forbidden-dollar.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir forbidden-dollar.mly)))))
 
 (rule (alias test) (action (diff forbidden-dollar.exp forbidden-dollar.out)))
 
 (rule (target forbidden-dollar-bis.out) (deps forbidden-dollar-bis.mly)
   (action
     (with-outputs-to forbidden-dollar-bis.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0)
+        (run menhir forbidden-dollar-bis.mly)))))
 
 (rule (alias test)
   (action (diff forbidden-dollar-bis.exp forbidden-dollar-bis.out)))
@@ -360,7 +374,7 @@
 (rule (target forbidden-pos.out) (deps forbidden-pos.mly)
   (action
     (with-outputs-to forbidden-pos.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir forbidden-pos.mly)))))
 
 (rule (alias test) (action (diff forbidden-pos.exp forbidden-pos.out)))
 
@@ -368,7 +382,8 @@
   (deps hidden-left-recursion-one.mly)
   (action
     (with-outputs-to hidden-left-recursion-one.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0)
+        (run menhir hidden-left-recursion-one.mly)))))
 
 (rule (alias test)
   (action (diff hidden-left-recursion-one.exp hidden-left-recursion-one.out)))
@@ -377,7 +392,8 @@
   (deps hidden-left-recursion-two.mly)
   (action
     (with-outputs-to hidden-left-recursion-two.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0)
+        (run menhir hidden-left-recursion-two.mly)))))
 
 (rule (alias test)
   (action (diff hidden-left-recursion-two.exp hidden-left-recursion-two.out)))
@@ -385,7 +401,8 @@
 (rule (target ill-formed-attribute.out) (deps ill-formed-attribute.mly)
   (action
     (with-outputs-to ill-formed-attribute.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0)
+        (run menhir ill-formed-attribute.mly)))))
 
 (rule (alias test)
   (action (diff ill-formed-attribute.exp ill-formed-attribute.out)))
@@ -393,14 +410,15 @@
 (rule (target ill-formed-prec.out) (deps ill-formed-prec.mly)
   (action
     (with-outputs-to ill-formed-prec.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir ill-formed-prec.mly)))))
 
 (rule (alias test) (action (diff ill-formed-prec.exp ill-formed-prec.out)))
 
 (rule (target ill-sorted-attribute.out) (deps ill-sorted-attribute.mly)
   (action
     (with-outputs-to ill-sorted-attribute.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0)
+        (run menhir ill-sorted-attribute.mly)))))
 
 (rule (alias test)
   (action (diff ill-sorted-attribute.exp ill-sorted-attribute.out)))
@@ -408,7 +426,8 @@
 (rule (target inline-attribute-def.out) (deps inline-attribute-def.mly)
   (action
     (with-outputs-to inline-attribute-def.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0)
+        (run menhir inline-attribute-def.mly)))))
 
 (rule (alias test)
   (action (diff inline-attribute-def.exp inline-attribute-def.out)))
@@ -417,7 +436,8 @@
   (action
     (with-outputs-to inline-attribute-use.out
       (with-accepted-exit-codes (not 0)
-        (run menhir %{read-lines:inline-attribute-use.flags} %{deps})))))
+        (run menhir %{read-lines:inline-attribute-use.flags}
+          inline-attribute-use.mly)))))
 
 (rule (alias test)
   (action (diff inline-attribute-use.exp inline-attribute-use.out)))
@@ -425,14 +445,15 @@
 (rule (target inline-cycle.out) (deps inline-cycle.mly)
   (action
     (with-outputs-to inline-cycle.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir inline-cycle.mly)))))
 
 (rule (alias test) (action (diff inline-cycle.exp inline-cycle.out)))
 
 (rule (target inline-cycle-complex.out) (deps inline-cycle-complex.mly)
   (action
     (with-outputs-to inline-cycle-complex.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0)
+        (run menhir inline-cycle-complex.mly)))))
 
 (rule (alias test)
   (action (diff inline-cycle-complex.exp inline-cycle-complex.out)))
@@ -440,7 +461,7 @@
 (rule (target inline-cycle-long.out) (deps inline-cycle-long.mly)
   (action
     (with-outputs-to inline-cycle-long.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir inline-cycle-long.mly)))))
 
 (rule (alias test)
   (action (diff inline-cycle-long.exp inline-cycle-long.out)))
@@ -448,7 +469,8 @@
 (rule (target inline-minimal-cycle.out) (deps inline-minimal-cycle.mly)
   (action
     (with-outputs-to inline-minimal-cycle.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0)
+        (run menhir inline-minimal-cycle.mly)))))
 
 (rule (alias test)
   (action (diff inline-minimal-cycle.exp inline-minimal-cycle.out)))
@@ -459,7 +481,7 @@
     (with-outputs-to inline_rule_carries_merge_function.out
       (with-accepted-exit-codes (not 0)
         (run menhir %{read-lines:inline_rule_carries_merge_function.flags}
-          %{deps})))))
+          inline_rule_carries_merge_function.mly)))))
 
 (rule (alias test)
   (action
@@ -469,14 +491,15 @@
 (rule (target int-of-string.out) (deps int-of-string.mly)
   (action
     (with-outputs-to int-of-string.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir int-of-string.mly)))))
 
 (rule (alias test) (action (diff int-of-string.exp int-of-string.out)))
 
 (rule (target invalid-declarations-a.out) (deps invalid-declarations-a.mly)
   (action
     (with-outputs-to invalid-declarations-a.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0)
+        (run menhir invalid-declarations-a.mly)))))
 
 (rule (alias test)
   (action (diff invalid-declarations-a.exp invalid-declarations-a.out)))
@@ -484,7 +507,8 @@
 (rule (target invalid-declarations-b.out) (deps invalid-declarations-b.mly)
   (action
     (with-outputs-to invalid-declarations-b.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0)
+        (run menhir invalid-declarations-b.mly)))))
 
 (rule (alias test)
   (action (diff invalid-declarations-b.exp invalid-declarations-b.out)))
@@ -492,7 +516,8 @@
 (rule (target invalid-declarations-c.out) (deps invalid-declarations-c.mly)
   (action
     (with-outputs-to invalid-declarations-c.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0)
+        (run menhir invalid-declarations-c.mly)))))
 
 (rule (alias test)
   (action (diff invalid-declarations-c.exp invalid-declarations-c.out)))
@@ -500,7 +525,8 @@
 (rule (target invalid-declarations-d.out) (deps invalid-declarations-d.mly)
   (action
     (with-outputs-to invalid-declarations-d.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0)
+        (run menhir invalid-declarations-d.mly)))))
 
 (rule (alias test)
   (action (diff invalid-declarations-d.exp invalid-declarations-d.out)))
@@ -508,7 +534,8 @@
 (rule (target invalid-declarations-e.out) (deps invalid-declarations-e.mly)
   (action
     (with-outputs-to invalid-declarations-e.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0)
+        (run menhir invalid-declarations-e.mly)))))
 
 (rule (alias test)
   (action (diff invalid-declarations-e.exp invalid-declarations-e.out)))
@@ -517,7 +544,8 @@
   (deps invalid-parameter-declaration.mly)
   (action
     (with-outputs-to invalid-parameter-declaration.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0)
+        (run menhir invalid-parameter-declaration.mly)))))
 
 (rule (alias test)
   (action
@@ -528,7 +556,8 @@
   (deps invalid-point-free-action.mly)
   (action
     (with-outputs-to invalid-point-free-action.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0)
+        (run menhir invalid-point-free-action.mly)))))
 
 (rule (alias test)
   (action (diff invalid-point-free-action.exp invalid-point-free-action.out)))
@@ -536,7 +565,8 @@
 (rule (target invalid-token-in-prec.out) (deps invalid-token-in-prec.mly)
   (action
     (with-outputs-to invalid-token-in-prec.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0)
+        (run menhir invalid-token-in-prec.mly)))))
 
 (rule (alias test)
   (action (diff invalid-token-in-prec.exp invalid-token-in-prec.out)))
@@ -544,21 +574,21 @@
 (rule (target jh.out) (deps jh.mly)
   (action
     (with-outputs-to jh.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir jh.mly)))))
 
 (rule (alias test) (action (diff jh.exp jh.out)))
 
 (rule (target jh-three.out) (deps jh-three.mly)
   (action
     (with-outputs-to jh-three.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir jh-three.mly)))))
 
 (rule (alias test) (action (diff jh-three.exp jh-three.out)))
 
 (rule (target jh-two.out) (deps jh-two.mly)
   (action
     (with-outputs-to jh-two.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir jh-two.mly)))))
 
 (rule (alias test) (action (diff jh-two.exp jh-two.out)))
 
@@ -566,21 +596,21 @@
   (action
     (with-outputs-to join-param-1.out
       (with-accepted-exit-codes (not 0)
-        (run menhir --base join-param-1 %{deps})))))
+        (run menhir --base join-param-1 join-param-1.mly join-param-2.mly)))))
 
 (rule (alias test) (action (diff join-param-1.exp join-param-1.out)))
 
 (rule (target keyword.out) (deps keyword.mly)
   (action
     (with-outputs-to keyword.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir keyword.mly)))))
 
 (rule (alias test) (action (diff keyword.exp keyword.out)))
 
 (rule (target keyword-in-header.out) (deps keyword-in-header.mly)
   (action
     (with-outputs-to keyword-in-header.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir keyword-in-header.mly)))))
 
 (rule (alias test)
   (action (diff keyword-in-header.exp keyword-in-header.out)))
@@ -588,14 +618,14 @@
 (rule (target let-comma.out) (deps let-comma.mly)
   (action
     (with-outputs-to let-comma.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir let-comma.mly)))))
 
 (rule (alias test) (action (diff let-comma.exp let-comma.out)))
 
 (rule (target let-more.out) (deps let-more.mly)
   (action
     (with-outputs-to let-more.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir let-more.mly)))))
 
 (rule (alias test) (action (diff let-more.exp let-more.out)))
 
@@ -603,7 +633,8 @@
   (deps list-of-productions-expected.mly)
   (action
     (with-outputs-to list-of-productions-expected.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0)
+        (run menhir list-of-productions-expected.mly)))))
 
 (rule (alias test)
   (action
@@ -612,7 +643,8 @@
 (rule (target location-keyword-errors.out) (deps location-keyword-errors.mly)
   (action
     (with-outputs-to location-keyword-errors.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0)
+        (run menhir location-keyword-errors.mly)))))
 
 (rule (alias test)
   (action (diff location-keyword-errors.exp location-keyword-errors.out)))
@@ -620,28 +652,28 @@
 (rule (target lots-of-errors-a.out) (deps lots-of-errors-a.mly)
   (action
     (with-outputs-to lots-of-errors-a.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir lots-of-errors-a.mly)))))
 
 (rule (alias test) (action (diff lots-of-errors-a.exp lots-of-errors-a.out)))
 
 (rule (target lots-of-errors-b.out) (deps lots-of-errors-b.mly)
   (action
     (with-outputs-to lots-of-errors-b.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir lots-of-errors-b.mly)))))
 
 (rule (alias test) (action (diff lots-of-errors-b.exp lots-of-errors-b.out)))
 
 (rule (target lots-of-errors-c.out) (deps lots-of-errors-c.mly)
   (action
     (with-outputs-to lots-of-errors-c.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir lots-of-errors-c.mly)))))
 
 (rule (alias test) (action (diff lots-of-errors-c.exp lots-of-errors-c.out)))
 
 (rule (target lowercase-token.out) (deps lowercase-token.mly)
   (action
     (with-outputs-to lowercase-token.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir lowercase-token.mly)))))
 
 (rule (alias test) (action (diff lowercase-token.exp lowercase-token.out)))
 
@@ -650,7 +682,8 @@
   (action
     (with-outputs-to merge_function_uses_keyword.out
       (with-accepted-exit-codes (not 0)
-        (run menhir %{read-lines:merge_function_uses_keyword.flags} %{deps})))))
+        (run menhir %{read-lines:merge_function_uses_keyword.flags}
+          merge_function_uses_keyword.mly)))))
 
 (rule (alias test)
   (action
@@ -660,7 +693,8 @@
   (deps misplaced_merge_function.mly)
   (action
     (with-outputs-to misplaced_merge_function.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0)
+        (run menhir misplaced_merge_function.mly)))))
 
 (rule (alias test)
   (action (diff misplaced_merge_function.exp misplaced_merge_function.out)))
@@ -668,7 +702,8 @@
 (rule (target missing-percentpercent.out) (deps missing-percentpercent.mly)
   (action
     (with-outputs-to missing-percentpercent.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0)
+        (run menhir missing-percentpercent.mly)))))
 
 (rule (alias test)
   (action (diff missing-percentpercent.exp missing-percentpercent.out)))
@@ -677,7 +712,8 @@
   (deps missing_default_merge_function.mly)
   (action
     (with-outputs-to missing_default_merge_function.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0)
+        (run menhir missing_default_merge_function.mly)))))
 
 (rule (alias test)
   (action
@@ -687,7 +723,8 @@
 (rule (target missing_merge_function.out) (deps missing_merge_function.mly)
   (action
     (with-outputs-to missing_merge_function.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0)
+        (run menhir missing_merge_function.mly)))))
 
 (rule (alias test)
   (action (diff missing_merge_function.exp missing_merge_function.out)))
@@ -696,7 +733,8 @@
   (action
     (with-outputs-to missing_token_alias.out
       (with-accepted-exit-codes (not 0)
-        (run menhir %{read-lines:missing_token_alias.flags} %{deps})))))
+        (run menhir %{read-lines:missing_token_alias.flags}
+          missing_token_alias.mly)))))
 
 (rule (alias test)
   (action (diff missing_token_alias.exp missing_token_alias.out)))
@@ -704,21 +742,21 @@
 (rule (target mixed.out) (deps mixed.mly)
   (action
     (with-outputs-to mixed.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir mixed.mly)))))
 
 (rule (alias test) (action (diff mixed.exp mixed.out)))
 
 (rule (target modifier.out) (deps modifier.mly)
   (action
     (with-outputs-to modifier.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir modifier.mly)))))
 
 (rule (alias test) (action (diff modifier.exp modifier.out)))
 
 (rule (target multiple-precedence.out) (deps multiple-precedence.mly)
   (action
     (with-outputs-to multiple-precedence.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir multiple-precedence.mly)))))
 
 (rule (alias test)
   (action (diff multiple-precedence.exp multiple-precedence.out)))
@@ -727,7 +765,8 @@
   (deps multiple-producers-with-same-name.mly)
   (action
     (with-outputs-to multiple-producers-with-same-name.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0)
+        (run menhir multiple-producers-with-same-name.mly)))))
 
 (rule (alias test)
   (action
@@ -738,7 +777,8 @@
   (deps multiple-symbol-definition.mly)
   (action
     (with-outputs-to multiple-symbol-definition.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0)
+        (run menhir multiple-symbol-definition.mly)))))
 
 (rule (alias test)
   (action
@@ -747,7 +787,7 @@
 (rule (target multiple-token.out) (deps multiple-token.mly)
   (action
     (with-outputs-to multiple-token.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir multiple-token.mly)))))
 
 (rule (alias test) (action (diff multiple-token.exp multiple-token.out)))
 
@@ -755,7 +795,8 @@
   (deps multiple-type-definition.mly)
   (action
     (with-outputs-to multiple-type-definition.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0)
+        (run menhir multiple-type-definition.mly)))))
 
 (rule (alias test)
   (action (diff multiple-type-definition.exp multiple-type-definition.out)))
@@ -766,7 +807,9 @@
   (action
     (with-outputs-to multiple-type-definition-modules-1.out
       (with-accepted-exit-codes (not 0)
-        (run menhir --base multiple-type-definition-modules-1 %{deps})))))
+        (run menhir --base multiple-type-definition-modules-1
+          multiple-type-definition-modules-1.mly
+          multiple-type-definition-modules-2.mly)))))
 
 (rule (alias test)
   (action
@@ -779,7 +822,7 @@
     (with-outputs-to multiple_default_merge_function.out
       (with-accepted-exit-codes (not 0)
         (run menhir %{read-lines:multiple_default_merge_function.flags}
-          %{deps})))))
+          multiple_default_merge_function.mly)))))
 
 (rule (alias test)
   (action
@@ -789,7 +832,7 @@
 (rule (target multiple_problems.out) (deps multiple_problems.mly)
   (action
     (with-outputs-to multiple_problems.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir multiple_problems.mly)))))
 
 (rule (alias test)
   (action (diff multiple_problems.exp multiple_problems.out)))
@@ -797,7 +840,8 @@
 (rule (target new-syntax-parentheses.out) (deps new-syntax-parentheses.mly)
   (action
     (with-outputs-to new-syntax-parentheses.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0)
+        (run menhir new-syntax-parentheses.mly)))))
 
 (rule (alias test)
   (action (diff new-syntax-parentheses.exp new-syntax-parentheses.out)))
@@ -806,7 +850,8 @@
   (deps new-syntax-parentheses-bis.mly)
   (action
     (with-outputs-to new-syntax-parentheses-bis.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0)
+        (run menhir new-syntax-parentheses-bis.mly)))))
 
 (rule (alias test)
   (action
@@ -815,7 +860,7 @@
 (rule (target no-start-and-inline.out) (deps no-start-and-inline.mly)
   (action
     (with-outputs-to no-start-and-inline.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir no-start-and-inline.mly)))))
 
 (rule (alias test)
   (action (diff no-start-and-inline.exp no-start-and-inline.out)))
@@ -823,14 +868,14 @@
 (rule (target no-start-symbol.out) (deps no-start-symbol.mly)
   (action
     (with-outputs-to no-start-symbol.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir no-start-symbol.mly)))))
 
 (rule (alias test) (action (diff no-start-symbol.exp no-start-symbol.out)))
 
 (rule (target no-tokens.out) (deps no-tokens.mly)
   (action
     (with-outputs-to no-tokens.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir no-tokens.mly)))))
 
 (rule (alias test) (action (diff no-tokens.exp no-tokens.out)))
 
@@ -838,7 +883,8 @@
   (deps no_space_after_directive.mly)
   (action
     (with-outputs-to no_space_after_directive.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0)
+        (run menhir no_space_after_directive.mly)))))
 
 (rule (alias test)
   (action (diff no_space_after_directive.exp no_space_after_directive.out)))
@@ -847,7 +893,8 @@
   (deps non-terminal-is-expected.mly)
   (action
     (with-outputs-to non-terminal-is-expected.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0)
+        (run menhir non-terminal-is-expected.mly)))))
 
 (rule (alias test)
   (action (diff non-terminal-is-expected.exp non-terminal-is-expected.out)))
@@ -856,7 +903,8 @@
   (deps non-terminal-multiple-branch-groups.mly)
   (action
     (with-outputs-to non-terminal-multiple-branch-groups.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0)
+        (run menhir non-terminal-multiple-branch-groups.mly)))))
 
 (rule (alias test)
   (action
@@ -867,7 +915,8 @@
   (deps non-terminal-multiple-definitions.mly)
   (action
     (with-outputs-to non-terminal-multiple-definitions.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0)
+        (run menhir non-terminal-multiple-definitions.mly)))))
 
 (rule (alias test)
   (action
@@ -880,7 +929,9 @@
   (action
     (with-outputs-to non-terminals-tokens-overlap-1.out
       (with-accepted-exit-codes (not 0)
-        (run menhir --base non-terminals-tokens-overlap-1 %{deps})))))
+        (run menhir --base non-terminals-tokens-overlap-1
+          non-terminals-tokens-overlap-1.mly
+          non-terminals-tokens-overlap-2.mly)))))
 
 (rule (alias test)
   (action
@@ -893,7 +944,9 @@
   (action
     (with-outputs-to non-terminals-tokens-overlap-other-case-1.out
       (with-accepted-exit-codes (not 0)
-        (run menhir --base non-terminals-tokens-overlap-other-case-1 %{deps})))))
+        (run menhir --base non-terminals-tokens-overlap-other-case-1
+          non-terminals-tokens-overlap-other-case-1.mly
+          non-terminals-tokens-overlap-other-case-2.mly)))))
 
 (rule (alias test)
   (action
@@ -904,7 +957,8 @@
   (deps non-terminals-tokens-overlap-simple.mly)
   (action
     (with-outputs-to non-terminals-tokens-overlap-simple.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0)
+        (run menhir non-terminals-tokens-overlap-simple.mly)))))
 
 (rule (alias test)
   (action
@@ -914,7 +968,7 @@
 (rule (target nonlinear-pattern.out) (deps nonlinear-pattern.mly)
   (action
     (with-outputs-to nonlinear-pattern.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir nonlinear-pattern.mly)))))
 
 (rule (alias test)
   (action (diff nonlinear-pattern.exp nonlinear-pattern.out)))
@@ -922,7 +976,8 @@
 (rule (target nonlinear-pattern-pun.out) (deps nonlinear-pattern-pun.mly)
   (action
     (with-outputs-to nonlinear-pattern-pun.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0)
+        (run menhir nonlinear-pattern-pun.mly)))))
 
 (rule (alias test)
   (action (diff nonlinear-pattern-pun.exp nonlinear-pattern-pun.out)))
@@ -930,7 +985,8 @@
 (rule (target nonlinear-pattern-tuple.out) (deps nonlinear-pattern-tuple.mly)
   (action
     (with-outputs-to nonlinear-pattern-tuple.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0)
+        (run menhir nonlinear-pattern-tuple.mly)))))
 
 (rule (alias test)
   (action (diff nonlinear-pattern-tuple.exp nonlinear-pattern-tuple.out)))
@@ -938,14 +994,15 @@
 (rule (target nonsense.out) (deps nonsense.mly)
   (action
     (with-outputs-to nonsense.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir nonsense.mly)))))
 
 (rule (alias test) (action (diff nonsense.exp nonsense.out)))
 
 (rule (target not-well-founded-rec.out) (deps not-well-founded-rec.mly)
   (action
     (with-outputs-to not-well-founded-rec.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0)
+        (run menhir not-well-founded-rec.mly)))))
 
 (rule (alias test)
   (action (diff not-well-founded-rec.exp not-well-founded-rec.out)))
@@ -955,7 +1012,8 @@
   (action
     (with-outputs-to nullable_on_error_reduce.out
       (with-accepted-exit-codes (not 0)
-        (run menhir %{read-lines:nullable_on_error_reduce.flags} %{deps})))))
+        (run menhir %{read-lines:nullable_on_error_reduce.flags}
+          nullable_on_error_reduce.mly)))))
 
 (rule (alias test)
   (action (diff nullable_on_error_reduce.exp nullable_on_error_reduce.out)))
@@ -964,7 +1022,8 @@
   (action
     (with-outputs-to nullable_start_symbol.out
       (with-accepted-exit-codes (not 0)
-        (run menhir %{read-lines:nullable_start_symbol.flags} %{deps})))))
+        (run menhir %{read-lines:nullable_start_symbol.flags}
+          nullable_start_symbol.mly)))))
 
 (rule (alias test)
   (action (diff nullable_start_symbol.exp nullable_start_symbol.out)))
@@ -974,7 +1033,8 @@
   (action
     (with-outputs-to nullable_symbol_carries_prec.out
       (with-accepted-exit-codes (not 0)
-        (run menhir %{read-lines:nullable_symbol_carries_prec.flags} %{deps})))))
+        (run menhir %{read-lines:nullable_symbol_carries_prec.flags}
+          nullable_symbol_carries_prec.mly)))))
 
 (rule (alias test)
   (action
@@ -983,21 +1043,21 @@
 (rule (target obscene-dollar.out) (deps obscene-dollar.mly)
   (action
     (with-outputs-to obscene-dollar.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir obscene-dollar.mly)))))
 
 (rule (alias test) (action (diff obscene-dollar.exp obscene-dollar.out)))
 
 (rule (target ocaml-keyword.out) (deps ocaml-keyword.mly)
   (action
     (with-outputs-to ocaml-keyword.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir ocaml-keyword.mly)))))
 
 (rule (alias test) (action (diff ocaml-keyword.exp ocaml-keyword.out)))
 
 (rule (target occurs-check.out) (deps occurs-check.mly)
   (action
     (with-outputs-to occurs-check.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir occurs-check.mly)))))
 
 (rule (alias test) (action (diff occurs-check.exp occurs-check.out)))
 
@@ -1005,7 +1065,8 @@
   (deps on-error-reduce-ill-kinded.mly)
   (action
     (with-outputs-to on-error-reduce-ill-kinded.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0)
+        (run menhir on-error-reduce-ill-kinded.mly)))))
 
 (rule (alias test)
   (action
@@ -1015,7 +1076,8 @@
   (deps on-error-reduce-nonexistent.mly)
   (action
     (with-outputs-to on-error-reduce-nonexistent.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0)
+        (run menhir on-error-reduce-nonexistent.mly)))))
 
 (rule (alias test)
   (action
@@ -1025,7 +1087,8 @@
   (deps on-error-reduce-nonexistent-argument.mly)
   (action
     (with-outputs-to on-error-reduce-nonexistent-argument.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0)
+        (run menhir on-error-reduce-nonexistent-argument.mly)))))
 
 (rule (alias test)
   (action
@@ -1035,14 +1098,14 @@
 (rule (target option.out) (deps option.mly)
   (action
     (with-outputs-to option.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir option.mly)))))
 
 (rule (alias test) (action (diff option.exp option.out)))
 
 (rule (target parameterized-start.out) (deps parameterized-start.mly)
   (action
     (with-outputs-to parameterized-start.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir parameterized-start.mly)))))
 
 (rule (alias test)
   (action (diff parameterized-start.exp parameterized-start.out)))
@@ -1051,7 +1114,8 @@
   (deps parameterized-start-weird.mly)
   (action
     (with-outputs-to parameterized-start-weird.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0)
+        (run menhir parameterized-start-weird.mly)))))
 
 (rule (alias test)
   (action (diff parameterized-start-weird.exp parameterized-start-weird.out)))
@@ -1059,14 +1123,14 @@
 (rule (target parentheses.out) (deps parentheses.mly)
   (action
     (with-outputs-to parentheses.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir parentheses.mly)))))
 
 (rule (alias test) (action (diff parentheses.exp parentheses.out)))
 
 (rule (target pattern.out) (deps pattern.mly)
   (action
     (with-outputs-to pattern.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir pattern.mly)))))
 
 (rule (alias test) (action (diff pattern.exp pattern.out)))
 
@@ -1074,7 +1138,8 @@
   (deps positional-identifier-clash.mly)
   (action
     (with-outputs-to positional-identifier-clash.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0)
+        (run menhir positional-identifier-clash.mly)))))
 
 (rule (alias test)
   (action
@@ -1083,7 +1148,8 @@
 (rule (target prec-inline-non-tail.out) (deps prec-inline-non-tail.mly)
   (action
     (with-outputs-to prec-inline-non-tail.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0)
+        (run menhir prec-inline-non-tail.mly)))))
 
 (rule (alias test)
   (action (diff prec-inline-non-tail.exp prec-inline-non-tail.out)))
@@ -1091,7 +1157,7 @@
 (rule (target prec-inline-prec.out) (deps prec-inline-prec.mly)
   (action
     (with-outputs-to prec-inline-prec.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir prec-inline-prec.mly)))))
 
 (rule (alias test) (action (diff prec-inline-prec.exp prec-inline-prec.out)))
 
@@ -1099,7 +1165,8 @@
   (deps producer-with-a-positional-name.mly)
   (action
     (with-outputs-to producer-with-a-positional-name.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0)
+        (run menhir producer-with-a-positional-name.mly)))))
 
 (rule (alias test)
   (action
@@ -1109,7 +1176,7 @@
 (rule (target production-expected.out) (deps production-expected.mly)
   (action
     (with-outputs-to production-expected.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir production-expected.mly)))))
 
 (rule (alias test)
   (action (diff production-expected.exp production-expected.out)))
@@ -1117,7 +1184,7 @@
 (rule (target production-group.out) (deps production-group.mly)
   (action
     (with-outputs-to production-group.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir production-group.mly)))))
 
 (rule (alias test) (action (diff production-group.exp production-group.out)))
 
@@ -1125,7 +1192,8 @@
   (action
     (with-outputs-to production_name_clashes.out
       (with-accepted-exit-codes (not 0)
-        (run menhir %{read-lines:production_name_clashes.flags} %{deps})))))
+        (run menhir %{read-lines:production_name_clashes.flags}
+          production_name_clashes.mly)))))
 
 (rule (alias test)
   (action (diff production_name_clashes.exp production_name_clashes.out)))
@@ -1133,7 +1201,8 @@
 (rule (target production_name_invalid.out) (deps production_name_invalid.mly)
   (action
     (with-outputs-to production_name_invalid.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0)
+        (run menhir production_name_invalid.mly)))))
 
 (rule (alias test)
   (action (diff production_name_invalid.exp production_name_invalid.out)))
@@ -1141,7 +1210,7 @@
 (rule (target recursive-recognize.out) (deps recursive-recognize.mly)
   (action
     (with-outputs-to recursive-recognize.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir recursive-recognize.mly)))))
 
 (rule (alias test)
   (action (diff recursive-recognize.exp recursive-recognize.out)))
@@ -1150,7 +1219,8 @@
   (deps reference-to-pseudo-token.mly)
   (action
     (with-outputs-to reference-to-pseudo-token.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0)
+        (run menhir reference-to-pseudo-token.mly)))))
 
 (rule (alias test)
   (action (diff reference-to-pseudo-token.exp reference-to-pseudo-token.out)))
@@ -1158,7 +1228,8 @@
 (rule (target resync-on-action-prec.out) (deps resync-on-action-prec.mly)
   (action
     (with-outputs-to resync-on-action-prec.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0)
+        (run menhir resync-on-action-prec.mly)))))
 
 (rule (alias test)
   (action (diff resync-on-action-prec.exp resync-on-action-prec.out)))
@@ -1169,7 +1240,8 @@
     (with-outputs-to right_nullable_production_carries_prec.out
       (with-accepted-exit-codes (not 0)
         (run menhir
-          %{read-lines:right_nullable_production_carries_prec.flags} %{deps})))))
+          %{read-lines:right_nullable_production_carries_prec.flags}
+          right_nullable_production_carries_prec.mly)))))
 
 (rule (alias test)
   (action
@@ -1179,35 +1251,35 @@
 (rule (target rule-error.out) (deps rule-error.mly)
   (action
     (with-outputs-to rule-error.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir rule-error.mly)))))
 
 (rule (alias test) (action (diff rule-error.exp rule-error.out)))
 
 (rule (target semantic.out) (deps semantic.mly)
   (action
     (with-outputs-to semantic.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir semantic.mly)))))
 
 (rule (alias test) (action (diff semantic.exp semantic.out)))
 
 (rule (target semibar.out) (deps semibar.mly)
   (action
     (with-outputs-to semibar.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir semibar.mly)))))
 
 (rule (alias test) (action (diff semibar.exp semibar.out)))
 
 (rule (target semibarcomma.out) (deps semibarcomma.mly)
   (action
     (with-outputs-to semibarcomma.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir semibarcomma.mly)))))
 
 (rule (alias test) (action (diff semibarcomma.exp semibarcomma.out)))
 
 (rule (target semicolon.out) (deps semicolon.mly)
   (action
     (with-outputs-to semicolon.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir semicolon.mly)))))
 
 (rule (alias test) (action (diff semicolon.exp semicolon.out)))
 
@@ -1216,7 +1288,8 @@
   (action
     (with-outputs-to several_merge_functions1.out
       (with-accepted-exit-codes (not 0)
-        (run menhir --base several_merge_functions1 %{deps})))))
+        (run menhir --base several_merge_functions1
+          several_merge_functions1.mly several_merge_functions2.mly)))))
 
 (rule (alias test)
   (action (diff several_merge_functions1.exp several_merge_functions1.out)))
@@ -1224,14 +1297,14 @@
 (rule (target sloc-with-param.out) (deps sloc-with-param.mly)
   (action
     (with-outputs-to sloc-with-param.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir sloc-with-param.mly)))))
 
 (rule (alias test) (action (diff sloc-with-param.exp sloc-with-param.out)))
 
 (rule (target symbol-expected.out) (deps symbol-expected.mly)
   (action
     (with-outputs-to symbol-expected.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir symbol-expected.mly)))))
 
 (rule (alias test) (action (diff symbol-expected.exp symbol-expected.out)))
 
@@ -1239,7 +1312,8 @@
   (deps symbolstartpos-with-param.mly)
   (action
     (with-outputs-to symbolstartpos-with-param.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0)
+        (run menhir symbolstartpos-with-param.mly)))))
 
 (rule (alias test)
   (action (diff symbolstartpos-with-param.exp symbolstartpos-with-param.out)))
@@ -1247,21 +1321,21 @@
 (rule (target syntax-let.out) (deps syntax-let.mly)
   (action
     (with-outputs-to syntax-let.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir syntax-let.mly)))))
 
 (rule (alias test) (action (diff syntax-let.exp syntax-let.out)))
 
 (rule (target syntax-let-foo.out) (deps syntax-let-foo.mly)
   (action
     (with-outputs-to syntax-let-foo.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir syntax-let-foo.mly)))))
 
 (rule (alias test) (action (diff syntax-let-foo.exp syntax-let-foo.out)))
 
 (rule (target syntax-public-let.out) (deps syntax-public-let.mly)
   (action
     (with-outputs-to syntax-public-let.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir syntax-public-let.mly)))))
 
 (rule (alias test)
   (action (diff syntax-public-let.exp syntax-public-let.out)))
@@ -1269,21 +1343,21 @@
 (rule (target terminal-type.out) (deps terminal-type.mly)
   (action
     (with-outputs-to terminal-type.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir terminal-type.mly)))))
 
 (rule (alias test) (action (diff terminal-type.exp terminal-type.out)))
 
 (rule (target tired.out) (deps tired.mly)
   (action
     (with-outputs-to tired.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir tired.mly)))))
 
 (rule (alias test) (action (diff tired.exp tired.out)))
 
 (rule (target token-alias-clash.out) (deps token-alias-clash.mly)
   (action
     (with-outputs-to token-alias-clash.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir token-alias-clash.mly)))))
 
 (rule (alias test)
   (action (diff token-alias-clash.exp token-alias-clash.out)))
@@ -1292,7 +1366,8 @@
   (deps token-has-multiple-definition.mly)
   (action
     (with-outputs-to token-has-multiple-definition.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0)
+        (run menhir token-has-multiple-definition.mly)))))
 
 (rule (alias test)
   (action
@@ -1305,7 +1380,9 @@
   (action
     (with-outputs-to token-has-multiple-definition-modules-1.out
       (with-accepted-exit-codes (not 0)
-        (run menhir --base token-has-multiple-definition-modules-1 %{deps})))))
+        (run menhir --base token-has-multiple-definition-modules-1
+          token-has-multiple-definition-modules-1.mly
+          token-has-multiple-definition-modules-2.mly)))))
 
 (rule (alias test)
   (action
@@ -1315,28 +1392,29 @@
 (rule (target tricky.out) (deps tricky.mly)
   (action
     (with-outputs-to tricky.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir tricky.mly)))))
 
 (rule (alias test) (action (diff tricky.exp tricky.out)))
 
 (rule (target tricky-deep.out) (deps tricky-deep.mly)
   (action
     (with-outputs-to tricky-deep.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir tricky-deep.mly)))))
 
 (rule (alias test) (action (diff tricky-deep.exp tricky-deep.out)))
 
 (rule (target tuple-pattern.out) (deps tuple-pattern.mly)
   (action
     (with-outputs-to tuple-pattern.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir tuple-pattern.mly)))))
 
 (rule (alias test) (action (diff tuple-pattern.exp tuple-pattern.out)))
 
 (rule (target tuple-pattern-previous.out) (deps tuple-pattern-previous.mly)
   (action
     (with-outputs-to tuple-pattern-previous.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0)
+        (run menhir tuple-pattern-previous.mly)))))
 
 (rule (alias test)
   (action (diff tuple-pattern-previous.exp tuple-pattern-previous.out)))
@@ -1344,14 +1422,14 @@
 (rule (target two-prec.out) (deps two-prec.mly)
   (action
     (with-outputs-to two-prec.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir two-prec.mly)))))
 
 (rule (alias test) (action (diff two-prec.exp two-prec.out)))
 
 (rule (target type-ill-kinded.out) (deps type-ill-kinded.mly)
   (action
     (with-outputs-to type-ill-kinded.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir type-ill-kinded.mly)))))
 
 (rule (alias test) (action (diff type-ill-kinded.exp type-ill-kinded.out)))
 
@@ -1359,7 +1437,8 @@
   (deps type-of-nonexistent-symbol.mly)
   (action
     (with-outputs-to type-of-nonexistent-symbol.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0)
+        (run menhir type-of-nonexistent-symbol.mly)))))
 
 (rule (alias test)
   (action
@@ -1368,7 +1447,7 @@
 (rule (target unclosed-attribute.out) (deps unclosed-attribute.mly)
   (action
     (with-outputs-to unclosed-attribute.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir unclosed-attribute.mly)))))
 
 (rule (alias test)
   (action (diff unclosed-attribute.exp unclosed-attribute.out)))
@@ -1377,7 +1456,8 @@
   (deps unclosed-attribute-variant.mly)
   (action
     (with-outputs-to unclosed-attribute-variant.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0)
+        (run menhir unclosed-attribute-variant.mly)))))
 
 (rule (alias test)
   (action
@@ -1386,14 +1466,15 @@
 (rule (target unclosed-brace.out) (deps unclosed-brace.mly)
   (action
     (with-outputs-to unclosed-brace.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir unclosed-brace.mly)))))
 
 (rule (alias test) (action (diff unclosed-brace.exp unclosed-brace.out)))
 
 (rule (target unclosed-brace-brace.out) (deps unclosed-brace-brace.mly)
   (action
     (with-outputs-to unclosed-brace-brace.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0)
+        (run menhir unclosed-brace-brace.mly)))))
 
 (rule (alias test)
   (action (diff unclosed-brace-brace.exp unclosed-brace-brace.out)))
@@ -1401,7 +1482,8 @@
 (rule (target unclosed-brace-paren.out) (deps unclosed-brace-paren.mly)
   (action
     (with-outputs-to unclosed-brace-paren.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0)
+        (run menhir unclosed-brace-paren.mly)))))
 
 (rule (alias test)
   (action (diff unclosed-brace-paren.exp unclosed-brace-paren.out)))
@@ -1409,7 +1491,7 @@
 (rule (target unclosed-prologue.out) (deps unclosed-prologue.mly)
   (action
     (with-outputs-to unclosed-prologue.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir unclosed-prologue.mly)))))
 
 (rule (alias test)
   (action (diff unclosed-prologue.exp unclosed-prologue.out)))
@@ -1417,7 +1499,8 @@
 (rule (target undeclared-token-alias.out) (deps undeclared-token-alias.mly)
   (action
     (with-outputs-to undeclared-token-alias.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0)
+        (run menhir undeclared-token-alias.mly)))))
 
 (rule (alias test)
   (action (diff undeclared-token-alias.exp undeclared-token-alias.out)))
@@ -1426,7 +1509,8 @@
   (deps undefined-non-terminal-reference.mly)
   (action
     (with-outputs-to undefined-non-terminal-reference.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0)
+        (run menhir undefined-non-terminal-reference.mly)))))
 
 (rule (alias test)
   (action
@@ -1436,7 +1520,7 @@
 (rule (target undefined-position.out) (deps undefined-position.mly)
   (action
     (with-outputs-to undefined-position.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir undefined-position.mly)))))
 
 (rule (alias test)
   (action (diff undefined-position.exp undefined-position.out)))
@@ -1444,7 +1528,7 @@
 (rule (target undefined-producer.out) (deps undefined-producer.mly)
   (action
     (with-outputs-to undefined-producer.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir undefined-producer.mly)))))
 
 (rule (alias test)
   (action (diff undefined-producer.exp undefined-producer.out)))
@@ -1452,7 +1536,7 @@
 (rule (target undefined-start.out) (deps undefined-start.mly)
   (action
     (with-outputs-to undefined-start.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir undefined-start.mly)))))
 
 (rule (alias test) (action (diff undefined-start.exp undefined-start.out)))
 
@@ -1460,7 +1544,8 @@
   (deps unification-error-at-toplevel.mly)
   (action
     (with-outputs-to unification-error-at-toplevel.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0)
+        (run menhir unification-error-at-toplevel.mly)))))
 
 (rule (alias test)
   (action
@@ -1471,7 +1556,8 @@
   (deps unification-error-in-args.mly)
   (action
     (with-outputs-to unification-error-in-args.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0)
+        (run menhir unification-error-in-args.mly)))))
 
 (rule (alias test)
   (action (diff unification-error-in-args.exp unification-error-in-args.out)))
@@ -1480,7 +1566,8 @@
   (deps unification-error-in-depth.mly)
   (action
     (with-outputs-to unification-error-in-depth.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0)
+        (run menhir unification-error-in-depth.mly)))))
 
 (rule (alias test)
   (action
@@ -1490,7 +1577,8 @@
   (deps unification-error-not-at-toplevel.mly)
   (action
     (with-outputs-to unification-error-not-at-toplevel.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0)
+        (run menhir unification-error-not-at-toplevel.mly)))))
 
 (rule (alias test)
   (action
@@ -1501,7 +1589,8 @@
   (deps unknown_symbol_in_attribute.mly)
   (action
     (with-outputs-to unknown_symbol_in_attribute.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0)
+        (run menhir unknown_symbol_in_attribute.mly)))))
 
 (rule (alias test)
   (action
@@ -1511,7 +1600,8 @@
   (deps unknown_symbol_in_on_error_reduce.mly)
   (action
     (with-outputs-to unknown_symbol_in_on_error_reduce.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0)
+        (run menhir unknown_symbol_in_on_error_reduce.mly)))))
 
 (rule (alias test)
   (action
@@ -1521,7 +1611,8 @@
 (rule (target unknown_symbol_in_type.out) (deps unknown_symbol_in_type.mly)
   (action
     (with-outputs-to unknown_symbol_in_type.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0)
+        (run menhir unknown_symbol_in_type.mly)))))
 
 (rule (alias test)
   (action (diff unknown_symbol_in_type.exp unknown_symbol_in_type.out)))
@@ -1532,7 +1623,7 @@
     (with-outputs-to unnecessary_default_merge_function.out
       (with-accepted-exit-codes (not 0)
         (run menhir %{read-lines:unnecessary_default_merge_function.flags}
-          %{deps})))))
+          unnecessary_default_merge_function.mly)))))
 
 (rule (alias test)
   (action
@@ -1542,7 +1633,7 @@
 (rule (target unspecified-start.out) (deps unspecified-start.mly)
   (action
     (with-outputs-to unspecified-start.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir unspecified-start.mly)))))
 
 (rule (alias test)
   (action (diff unspecified-start.exp unspecified-start.out)))
@@ -1550,7 +1641,8 @@
 (rule (target unspecified-start-type.out) (deps unspecified-start-type.mly)
   (action
     (with-outputs-to unspecified-start-type.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0)
+        (run menhir unspecified-start-type.mly)))))
 
 (rule (alias test)
   (action (diff unspecified-start-type.exp unspecified-start-type.out)))
@@ -1559,7 +1651,8 @@
   (deps unterminated-C-style-comment.mly)
   (action
     (with-outputs-to unterminated-C-style-comment.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0)
+        (run menhir unterminated-C-style-comment.mly)))))
 
 (rule (alias test)
   (action
@@ -1568,21 +1661,21 @@
 (rule (target uppercase-start.out) (deps uppercase-start.mly)
   (action
     (with-outputs-to uppercase-start.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir uppercase-start.mly)))))
 
 (rule (alias test) (action (diff uppercase-start.exp uppercase-start.out)))
 
 (rule (target use-index-not-id.out) (deps use-index-not-id.mly)
   (action
     (with-outputs-to use-index-not-id.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir use-index-not-id.mly)))))
 
 (rule (alias test) (action (diff use-index-not-id.exp use-index-not-id.out)))
 
 (rule (target use_pseudo_token.out) (deps use_pseudo_token.mly)
   (action
     (with-outputs-to use_pseudo_token.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir use_pseudo_token.mly)))))
 
 (rule (alias test) (action (diff use_pseudo_token.exp use_pseudo_token.out)))
 
@@ -1590,7 +1683,8 @@
   (action
     (with-outputs-to useless_merge_functions.out
       (with-accepted-exit-codes (not 0)
-        (run menhir %{read-lines:useless_merge_functions.flags} %{deps})))))
+        (run menhir %{read-lines:useless_merge_functions.flags}
+          useless_merge_functions.mly)))))
 
 (rule (alias test)
   (action (diff useless_merge_functions.exp useless_merge_functions.out)))
@@ -1598,7 +1692,7 @@
 (rule (target wktxt_parser.out) (deps wktxt_parser.mly)
   (action
     (with-outputs-to wktxt_parser.out
-      (with-accepted-exit-codes (not 0) (run menhir %{deps})))))
+      (with-accepted-exit-codes (not 0) (run menhir wktxt_parser.mly)))))
 
 (rule (alias test) (action (diff wktxt_parser.exp wktxt_parser.out)))
 
