@@ -52,11 +52,12 @@ end) : sig
      transitions. *)
   val closure: state -> state
 
-  (**[closure_explore state] computes the symbolic closure of [state]
-     directly into its reverse reduction map and transition map without
-     allocating intermediate [Item.Map.t] trees. *)
+  (**[closure_explore items var] computes the closure of the state whose
+     items are the elements of the array [items] and where the lookahead
+     set of the item [items.(i)] is [var i]. The result is presented as a
+     reverse reduction map and a transition map. *)
   val closure_explore:
-    Item.Set.t ->
+    Item.t array ->
     (int -> L.t) ->
     L.t ProductionMap.t * L.t Item.Map.t SymbolMap.t
 
@@ -242,17 +243,12 @@ end = struct
       closure
     ) Item.Map.empty nodes
 
-  let closure_explore (items : Item.Set.t) (var_of_index : int -> L.t) =
+  let closure_explore (items : Item.t array) (var_of_index : int -> L.t) =
     let nodes =
       close_nodes (fun visit ->
-        let (_ : int) =
-          Item.Set.fold (fun item i ->
-            let node = item2node item in
-            visit node (* dummy! *) false (var_of_index i) node;
-            i + 1
-          ) items 0
-        in
-        ()
+        items |> Array.iteri @@ fun i item ->
+        let node = item2node item in
+        visit node (* dummy! *) false (var_of_index i) node
       )
     in
     let rec collect rev_reds trans = function
@@ -369,54 +365,121 @@ let _transitions : symbolic_transition_target SymbolMap.t InfiniteArray.t =
 let _reverse_reductions : SymbolicLookahead.t ProductionMap.t InfiniteArray.t =
   InfiniteArray.make ProductionMap.empty
 
-let map : (Item.Set.t, node) Hashtbl.t =
-  Hashtbl.create 50021
+(* During the construction, a state is represented as a kernel, that is, an
+   array of its items, sorted by increasing order. (This is also the order in
+   which [Item.Set.fold] presents the elements of a set of items.) Compared
+   with a set of items, a kernel occupies less space and is faster to hash
+   and to compare. This matters because one kernel is constructed, and one
+   lookup in the hash table is performed, for every transition of the
+   automaton. *)
+
+type kernel =
+  Item.t array
+
+module KernelTable =
+  Hashtbl.Make(struct
+
+    type t = kernel
+
+    let equal (kernel1 : kernel) (kernel2 : kernel) =
+      let n = Array.length kernel1 in
+      n = Array.length kernel2 &&
+      let rec loop i =
+        i = n || Item.equal kernel1.(i) kernel2.(i) && loop (i + 1)
+      in
+      loop 0
+
+    (* Every item participates in the hash code. The multiplier is odd and
+       is less than [2^30], so it is a valid literal even where integers have
+       31 bits. This hash table is never iterated upon, so the hash function
+       can influence only the speed of the construction, not its outcome. *)
+
+    let hash (kernel : kernel) =
+      let h = ref (Array.length kernel) in
+      for i = 0 to Array.length kernel - 1 do
+        h := (!h lxor Item.marshal kernel.(i)) * 0x2545F491
+      done;
+      let h = !h in
+      (h lxor (h lsr 16)) land max_int
+
+  end)
+
+let map : node KernelTable.t =
+  KernelTable.create 50021
 
 let incoming : Symbol.t option InfiniteArray.t =
   InfiniteArray.make None
 
+(* [split symbolic_state] converts a nonempty map of items to symbolic
+   lookahead sets into a pair of a kernel and an array of symbolic lookahead
+   sets. The two arrays have the same length; the lookahead set of the item
+   found at index [i] in the first array is found at index [i] in the second
+   array. *)
+
+let split (symbolic_state : SymbolicLookahead.t Item.Map.t)
+: kernel * SymbolicLookahead.t array =
+  let n = Item.Map.cardinal symbolic_state in
+  let item, _ = Item.Map.choose symbolic_state in
+  let kernel = Array.make n item
+  and lookahead = Array.make n SymbolicLookahead.empty in
+  let (_ : int) = Item.Map.fold (fun item s i ->
+    kernel.(i) <- item;
+    lookahead.(i) <- s;
+    i+1
+  ) symbolic_state 0 in
+  kernel, lookahead
+
 (* The automaton is built depth-first. *)
 
-let rec explore (symbol : Symbol.t option) (state : Item.Set.t) : node =
+let rec explore (symbol : Symbol.t option) (kernel : kernel) : node =
 
   (* Find out whether this state was already explored. *)
 
   try
-    Hashtbl.find map state
+    KernelTable.find map kernel
   with Not_found ->
 
     (* If not, create a new node. *)
 
     let k = !n in
     n := k + 1;
+    let state =
+      Array.fold_left (fun state item -> Item.Set.add item state)
+        Item.Set.empty kernel
+    in
     InfiniteArray.set states k state;
-    Hashtbl.add map state k;
+    KernelTable.add map kernel k;
 
     (* Record its incoming symbol. *)
 
     InfiniteArray.set incoming k symbol;
 
-    (* Compute the symbolic closure, symbolic reductions, and transitions
-       directly without building intermediate [Item.Map.t] trees. *)
+    (* Compute the symbolic closure, symbolic reductions, and transitions. *)
 
     let rev_reds, trans =
-      SymbolicClosure.closure_explore state SymbolicLookahead.variable
+      SymbolicClosure.closure_explore kernel SymbolicLookahead.variable
     in
 
     InfiniteArray.set _reverse_reductions k rev_reds;
 
+    (* For each transition, extract the kernel of the target state and the
+       symbolic lookahead sets of its items. This is done for all transitions
+       before any of them is explored, so that the map [trans], which is much
+       more bulky than these arrays, can be reclaimed at once, as opposed to
+       being kept alive throughout the exploration of the states that lie
+       beyond this one. Because the exploration is depth-first, the opposite
+       choice would keep a map alive for every state along the current path,
+       and would force the garbage collector to repeatedly traverse them. *)
+
+    let targets = SymbolMap.map split trans in
+
     (* Explore the transitions to further LR(0) states. *)
 
-    InfiniteArray.set _transitions k (SymbolMap.mapi (fun symbol symbolic_state ->
-      let (k : node) = explore (Some symbol) (Item.Map.domain symbolic_state) in
-      let lookahead : SymbolicLookahead.t array =
-        Array.make (Item.Map.cardinal symbolic_state) SymbolicLookahead.empty in
-      let (_ : int) = Item.Map.fold (fun _ s i ->
-        lookahead.(i) <- s;
-        i+1
-      ) symbolic_state 0 in
+    InfiniteArray.set _transitions k (
+      targets |> SymbolMap.mapi @@ fun symbol (kernel, lookahead) ->
+      let (k : node) = explore (Some symbol) kernel in
       ((k, lookahead) : symbolic_transition_target)
-    ) trans);
+    );
 
     k
 
@@ -424,8 +487,8 @@ let rec explore (symbol : Symbol.t option) (state : Item.Set.t) : node =
    [prod]. It contains a single item, consisting of the start production, at
    position 0. *)
 
-let start prod : Item.Set.t =
-   Item.Set.singleton (Item.import (prod, 0))
+let start prod : kernel =
+   [| Item.import (prod, 0) |]
 
 (* The construction of the LR(0) automaton is started here. The entry nodes
    are recorded in the array [entry]. *)
@@ -436,7 +499,7 @@ let entry : node ProductionMap.t =
   )
 
 let () =
-  Hashtbl.clear map
+  KernelTable.reset map
 
 let n =
   !n
