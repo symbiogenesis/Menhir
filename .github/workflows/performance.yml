@@ -4,13 +4,17 @@ on:
   workflow_dispatch:
     inputs:
       baseline:
-        description: Baseline Menhir ref or commit SHA
-        required: true
+        description: Baseline ref or commit SHA (default, the upstream fork point)
+        required: false
         type: string
       runs:
         description: Number of paired runs per workload
         default: 5
         type: number
+      require_identical:
+        description: Fail if the two revisions generate different files
+        default: false
+        type: boolean
   push:
     branches: ['benchmarks/**']
 
@@ -24,11 +28,15 @@ defaults:
 jobs:
   compare:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90
     env:
+      # The baseline of every comparison, unless a dispatch names another one:
+      # the last commit of upstream Menhir that this fork is based on. This is
+      # the only place where it is defined.
+      DEFAULT_BASELINE: 37749ba2dd53cb3f04af783abe1c2eccfbf717d2
       BASELINE_REF: ${{ inputs.baseline }}
-      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
       RUNS: ${{ inputs.runs || 5 }}
+      REQUIRE_IDENTICAL: ${{ inputs.require_identical || false }}
       OPAM_VERSION: '2.6.1'
       OCAML_VERSION: '5.5.2'
       DUNE_VERSION: '3.25.0'
@@ -45,6 +53,9 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+
+      - name: Check that the README matches the committed results
+        run: python3 benchmarks/ci/readme.py --check
 
       - name: Check out CompCert parser fixtures
         uses: actions/checkout@v6
@@ -108,64 +119,50 @@ jobs:
 
       - name: Build both revisions
         run: |
-          if [[ -n "$BASELINE_REF" ]]; then
-            if ! baseline=$(git rev-parse --verify --end-of-options "${BASELINE_REF}^{commit}" 2>/dev/null); then
-              baseline=$(git rev-parse --verify --end-of-options "origin/${BASELINE_REF}^{commit}")
-            fi
-          else
-            baseline=$(git merge-base HEAD "origin/$DEFAULT_BRANCH")
+          ref="${BASELINE_REF:-$DEFAULT_BASELINE}"
+          if ! baseline=$(git rev-parse --verify --end-of-options "${ref}^{commit}" 2>/dev/null); then
+            baseline=$(git rev-parse --verify --end-of-options "origin/${ref}^{commit}")
           fi
           git worktree add --detach "$RUNNER_TEMP/menhir-baseline" "$baseline"
 
-          build_checkout() {
-            local checkout="$1"
-            dune build --root "$checkout" --profile release @install
-            (
-              cd "$checkout/coq-menhirlib/src"
-              rocq makefile --no-rocq-package-warning -f _CoqProject -o CoqMakefile
-              make --no-print-directory -f CoqMakefile -j"$(nproc)" all
-            )
-          }
-
-          build_checkout "$RUNNER_TEMP/menhir-baseline" &
+          # The Rocq library coq-menhirlib is not built here: the benchmark
+          # suite compiles each revision's copy in its own working directory.
+          dune build --root "$RUNNER_TEMP/menhir-baseline" --profile release @install &
           pid_baseline=$!
-          build_checkout "$GITHUB_WORKSPACE" &
+          dune build --root "$GITHUB_WORKSPACE" --profile release @install &
           pid_candidate=$!
 
           status=0
           wait "$pid_baseline" || status=1
           wait "$pid_candidate" || status=1
-          if [[ "$status" -ne 0 ]]; then
-            exit "$status"
+          exit "$status"
+
+      - name: Check that the suite rejects wrong results
+        run: python3 benchmarks/ci/selftest.py --candidate "$GITHUB_WORKSPACE"
+
+      - name: Measure both revisions
+        run: |
+          options=()
+          if [[ "$REQUIRE_IDENTICAL" == "true" ]]; then
+            options+=(--require-identical)
           fi
+          mkdir -p "$RUNNER_TEMP/performance"
+          python3 benchmarks/ci/run.py \
+            --baseline "$RUNNER_TEMP/menhir-baseline" \
+            --candidate "$GITHUB_WORKSPACE" \
+            --compcert "$GITHUB_WORKSPACE/.benchmark-compcert/cparser" \
+            --runs "$RUNS" \
+            --jobs "$(nproc)" \
+            --provenance "GitHub Actions run ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID} on a hosted ubuntu-24.04 runner." \
+            --json "$RUNNER_TEMP/performance/results.json" \
+            --markdown "$RUNNER_TEMP/performance/summary.md" \
+            "${options[@]}"
+          cat "$RUNNER_TEMP/performance/summary.md" >> "$GITHUB_STEP_SUMMARY"
 
-          baseline_short=$(git rev-parse --short "$baseline")
-          baseline_subject=$(git log -1 --format=%s "$baseline")
-          candidate_short=$(git rev-parse --short HEAD)
-          candidate_subject=$(git log -1 --format=%s HEAD)
-          {
-            echo '## Menhir performance comparison'
-            echo
-            echo "- **Baseline:** \`$baseline_short\` — $baseline_subject"
-            echo "- **Candidate:** \`$candidate_short\` — $candidate_subject"
-            echo "- **Environment:** $(uname -sm) · OCaml $(ocamlopt -version) · Dune $(dune --version) · Rocq $(opam var rocq-core:version) (Stdlib $(opam var rocq-stdlib:version))"
-            echo "- **Method:** Median of $RUNS alternating paired runs per workload (lower time and memory are better; negative % and >1× mean faster)"
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Compare parser generation and runtime
-        run: |
-          baseline="$RUNNER_TEMP/menhir-baseline"
-          candidate="$GITHUB_WORKSPACE"
-          python3 benchmarks/ci/table.py \
-            "$baseline/_build/install/default/bin/menhir" \
-            "$candidate/_build/install/default/bin/menhir" --runs "$RUNS" | tee -a "$GITHUB_STEP_SUMMARY"
-          python3 benchmarks/ci/table_runtime.py \
-            "$baseline" "$candidate" --runs "$RUNS" | tee -a "$GITHUB_STEP_SUMMARY"
-          python3 benchmarks/ci/glr.py \
-            "$baseline" "$candidate" --runs "$RUNS" | tee -a "$GITHUB_STEP_SUMMARY"
-
-      - name: Compare Rocq safety validation
-        run: |
-          python3 benchmarks/ci/rocq.py \
-            "$RUNNER_TEMP/menhir-baseline" "$GITHUB_WORKSPACE" \
-            "$GITHUB_WORKSPACE/.benchmark-compcert/cparser" --runs "$RUNS" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Upload the results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: menhir-performance
+          path: ${{ runner.temp }}/performance/
+          if-no-files-found: warn
