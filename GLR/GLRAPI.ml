@@ -79,6 +79,12 @@ module type DATA = sig
        dates to positions. *)
     val action : production -> token input -> (state, semv) Path.t -> semv
 
+    (**[actions] is the array of the semantic actions of the productions
+       that are not start productions: [actions.(prod - start) input path]
+       is equivalent to [action prod input path]. The engine uses this array
+       so as to reach a semantic action in one indirect call. *)
+    val actions : (token input -> (state, semv) Path.t -> semv) array
+
     (**[print prod] converts the production [prod] to a string. It is
        used for debugging only. *)
     val print: production -> string
@@ -109,6 +115,11 @@ module type DATA = sig
        leaves the state [state] and is labeled [nt]. This transition must
        exist. *)
     val goto : state -> nonterminal -> state
+
+    (**[goto_prod state prod] is [goto state (Production.lhs prod)]. It is
+       the state that is reached after reducing the production [prod] and
+       uncovering the state [state]. *)
+    val goto_prod : state -> production -> state
 
     (**[unique_action] offers information that is also accessible (in a less
        efficient way) through [foreach_shift] and [foreach_reduction].

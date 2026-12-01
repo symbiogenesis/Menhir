@@ -1,0 +1,14 @@
+expr: 400 sentences, 250 accepted, 150 errors, 0 exceptions, checksum 92de689b2d7c5bbb864b75596ca05140
+sum: 24 sentences, 24 accepted, 0 errors, 0 exceptions, checksum e2199411041cd98f886b82a06f30de11
+nested: 40 sentences, 40 accepted, 0 errors, 0 exceptions, checksum e7cd83f690605bb8d508fb66c727311f
+ss: 24 sentences, 23 accepted, 1 errors, 0 exceptions, checksum 03dfd08cb5532aaf54af5650b82f2b71
+ss-damaged: 100 sentences, 56 accepted, 44 errors, 0 exceptions, checksum c2960af2da51653f6b0409e8e9d91c5b
+eps: 400 sentences, 320 accepted, 80 errors, 0 exceptions, checksum f0525cffc25c9601a3594c9d07f3b693
+rej: 400 sentences, 210 accepted, 190 errors, 0 exceptions, checksum ca72cc4ea7dbb27e0e8a5a08e239326b
+clike: 400 sentences, 260 accepted, 140 errors, 0 exceptions, checksum cb80f87e6522ca37b1894837fc04ad5b
+clike-long: 4 sentences, 4 accepted, 0 errors, 0 exceptions, checksum 131c0148cc4d458f56e7d91d4a18a6ed
+clike-wide-extent: 1 sentences, 1 accepted, 0 errors, 0 exceptions, checksum dc53e1f1d1f35c1a2deb2f982da51a66
+json: 400 sentences, 251 accepted, 149 errors, 0 exceptions, checksum 606a9528e62777b11633a36749ffa9ed
+json-long: 4 sentences, 4 accepted, 0 errors, 0 exceptions, checksum 00e38ea557e6e247fe7bd2a31ffcf2e0
+wide: 300 sentences, 217 accepted, 83 errors, 0 exceptions, checksum 5f560b8d2b7d59f98f0882317393a7e5
+wide-long: 4 sentences, 4 accepted, 0 errors, 0 exceptions, checksum fb1bfae0eef7d582eb55ccaa3b0d2780

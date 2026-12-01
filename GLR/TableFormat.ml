@@ -59,7 +59,8 @@ module type TABLES = sig
   val n: int
 
   (**The default reduction table, a one-dimensional table, maps a state to
-     either [dr_NoDefRed] or [dr_DefRed prod]. The following tables, namely
+     either [dr_NoDefRed] or [dr_DefRed prod]. The latter is encoded in the
+     same way as [ua_Reduce prod]. The following tables, namely
      [unique_action], [shift], and [reductions] are looked up only if there is
      no default reduction. *)
   val default_reduction: int -> int
@@ -113,6 +114,20 @@ module type TABLES = sig
      well-defined entries: that is, it can be looked up at state [s] and symbol
      [nt] only if [s] has an outgoing transition labeled [nt]. *)
   val goto: int -> int -> int
+
+  (**[unique_action_code s input] combines the default reduction table, the
+     unique action bitmap, and the unique action table. If the state [s] has
+     a default reduction of the production [prod] then the result is
+     [ua_Reduce prod], and the input stream [input] is not consulted.
+     Otherwise, the result is the entry of the unique action table for the
+     state [s] and for the lookahead token, or [ua_Fail] if the unique action
+     bitmap indicates that this entry is insignificant. The terminal symbol
+     that corresponds to the lookahead token is obtained via
+     [Input.lookahead_terminal input token2terminal]. *)
+  val unique_action_code: int -> token input -> int
+
+  (**[goto_prod s prod] is [goto s (lhs prod)]. *)
+  val goto_prod: int -> int -> int
 
   (**The semantic action table, a one-dimensional table, maps productions to
      semantic actions. The calling convention for semantic actions is described

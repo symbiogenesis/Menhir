@@ -31,10 +31,18 @@ module[@inline] Make (T : TABLES) = struct
     let length = T.length
     let lhs = T.lhs
 
-    let[@inline] action prod =
+    (* This function must have three parameters. If it took just [prod] and
+       returned a semantic action, then a call [action prod input path] in
+       the functor [GLR.Make], where the arity of [action] is unknown, would
+       apply the semantic action to its two arguments one at a time, and
+       would allocate a closure in the process. *)
+
+    let action prod input path =
       (* Indexing into the array [T.semantic_action] is off by [T.start],
          because the start productions do not have entries in this array. *)
-      T.semantic_action.(prod - T.start)
+      T.semantic_action.(prod - T.start) input path
+
+    let actions = T.semantic_action
 
     let print _prod =
       "<cannot show production>"
@@ -45,9 +53,10 @@ module[@inline] Make (T : TABLES) = struct
 
     let n = T.n
 
-    (* Decoding the default reduction table. *)
+    (* Decoding the default reduction table. A default reduction is encoded
+       in the same way as a reduction in the unique action table. *)
 
-    let[@inline] decode_DefRed c = c - 1
+    let[@inline] decode_DefRed c = c lsr 2
     let dr_NoDefRed = 0
 
     (* Decoding the shift bitmap. *)
@@ -64,8 +73,7 @@ module[@inline] Make (T : TABLES) = struct
       (* If there is one, then there are no transitions. *)
       if T.default_reduction s = dr_NoDefRed then
       (* There is no default reduction. Request the lookahead symbol. *)
-      let token = Input.lookahead input in
-      let t = T.token2terminal token in
+      let t = Input.lookahead_terminal input T.token2terminal in
       (* Consult the shift bitmap. *)
       if T.shift_bitmap s t = sb_DoNotFail then
       (* The shift bitmap says "go". Consult the shift table. *)
@@ -80,8 +88,7 @@ module[@inline] Make (T : TABLES) = struct
       let c = T.default_reduction s in
       if c <> dr_NoDefRed then yield (decode_DefRed c) else
       (* There is no default reduction. Request the lookahead symbol. *)
-      let token = Input.lookahead input in
-      let t = T.token2terminal token in
+      let t = Input.lookahead_terminal input T.token2terminal in
       (* Consult the reductions table. *)
       List.iter yield (T.reductions s t)
 
@@ -92,6 +99,11 @@ module[@inline] Make (T : TABLES) = struct
 
     let[@inline] goto state nt =
       let c = T.goto state nt in
+      assert (c > encode_NoGoto);
+      decode_Goto c
+
+    let[@inline] goto_prod state prod =
+      let c = T.goto_prod state prod in
       assert (c > encode_NoGoto);
       decode_Goto c
 
@@ -111,8 +123,7 @@ module[@inline] Make (T : TABLES) = struct
       let c = T.default_reduction s in
       if c <> dr_NoDefRed then `Reduce (decode_DefRed c) else
       (* There is no default reduction. Request the lookahead symbol. *)
-      let token = Input.lookahead input in
-      let t = T.token2terminal token in
+      let t = Input.lookahead_terminal input T.token2terminal in
       (* Consult the unique action bitmap. *)
       if T.unique_action_bitmap s t = uab_Fail then `Fail else
       (* Consult the unique action table.  *)
@@ -124,18 +135,13 @@ module[@inline] Make (T : TABLES) = struct
       assert (opcode = ua_ShiftOpcode || opcode = ua_ReduceOpcode);
       if opcode = ua_ShiftOpcode then `Shift param else `Reduce param
 
-    let[@inline] unique_action_code (s : state) input =
-      let c = T.default_reduction s in
-      if c <> dr_NoDefRed then
-        ((decode_DefRed c) lsl 2) lor ua_ReduceOpcode
-      else
-        let token = Input.lookahead input in
-        let t = T.token2terminal token in
-        if T.unique_action_bitmap s t = uab_Fail then ua_Fail
-        else
-          let action = T.unique_action s t in
-          assert (action <> ua_Fail);
-          action
+    (* The generated code provides this function, which combines the default
+       reduction table, the unique action bitmap, and the unique action
+       table, and returns codes that need not be decoded; see [TableFormat].
+       We export it as is, so the engine reaches it in one indirect call. *)
+
+    let unique_action_code =
+      T.unique_action_code
 
   end (* State *)
 

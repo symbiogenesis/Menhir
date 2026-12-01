@@ -88,6 +88,9 @@ module Data = struct
       assert (match !p with Path.Empty _ -> true | Path.Edge _ -> false);
       CST.CstNonTerminal (prod, semvs)
 
+    let actions =
+      Array.init (Production.n - start) (fun i -> action (start + i))
+
   end
 
   module State = struct
@@ -196,6 +199,9 @@ module Data = struct
       else
         SymbolMap.find (Symbol.N nt) (Lr1.transitions (decode s))
         |> encode
+
+    let goto_prod (s : state) prod : state =
+      goto s (Production.lhs prod)
 
     let unique_action
     : [`Shift of state | `Reduce of production | `Fail | `Fork] matrix

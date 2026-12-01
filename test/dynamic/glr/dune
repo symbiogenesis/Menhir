@@ -1,0 +1,22 @@
+;; This test exercises the GLR runtime (MenhirGLR) through generated parsers.
+;; See [test.ml].
+
+(executable
+  (name gen_wide)
+  (modules gen_wide)
+)
+
+(rule
+  (with-stdout-to wide.mly (run ./gen_wide.exe))
+)
+
+(menhir
+  (modules amb clike json wide)
+  (flags --GLR)
+)
+
+(test
+  (name test)
+  (modules :standard \ gen_wide)
+  (libraries menhirGLR)
+)
