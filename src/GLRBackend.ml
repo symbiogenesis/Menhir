@@ -75,6 +75,9 @@ let glr_make =
 let input_create =
   qualified "Input" "create"
 
+let lookahead_terminal =
+  qualified "Input" "lookahead_terminal"
+
 let fsemv =
   qualified "GSS" "semv"
 
@@ -246,14 +249,6 @@ let semantic_action prod : expr =
 
 (* Table encodings. *)
 
-(* Encodings of entries in the default reduction table. *)
-
-let dr_DefRed prod =            (* 1 + prod *)
-  1 + Production.encode prod
-
-let dr_NoDefRed =               (* 0 *)
-  0
-
 (* Encodings of entries in the unique action table. *)
 
 let ua_Reduce prod =            (* prod | 01 *)
@@ -267,6 +262,19 @@ let ua_Fork =                   (*        11 *)
 
 let ua_Fail =                   (*        00 *)
   0b00
+
+(* Encodings of entries in the default reduction table. *)
+
+(* A default reduction is encoded in the same way as a reduction action in
+   the unique action table. Thus, the function [unique_action_code], which is
+   generated below, can return an entry of either table without decoding and
+   re-encoding it. *)
+
+let dr_DefRed prod =            (* prod | 01 *)
+  ua_Reduce prod
+
+let dr_NoDefRed =               (* 0 *)
+  0
 
 (* Encodings of entries in the unique action bitmap. *)
 
@@ -466,6 +474,67 @@ let semantic_action =
   def "semantic_action" @@
   (* Non-start productions only. *)
   EArray (Production.mapx semantic_action)
+
+(* -------------------------------------------------------------------------- *)
+
+(* Composite accessor functions. *)
+
+(* The GLR engine is a functor, so each access to a table costs an indirect
+   function call. The following two functions, which the engine calls at every
+   step in deterministic mode, combine several table accesses, so that one
+   indirect call suffices; the accessor functions that they refer to are
+   known and can be inlined by the OCaml compiler. *)
+
+(* These functions return table entries without decoding them. To avoid any
+   dependency on the meaning of arithmetic or comparison operators in the
+   scope where the tables are defined, which follows the user's prelude, they
+   use only function calls and pattern matching. *)
+
+(* [unique_action_code s input] returns the unique action in the state [s].
+   If there is a default reduction, the input stream is not consulted.
+   Otherwise the result depends on the lookahead token.
+
+     fun s input ->
+       match default_reduction s with
+       | 0 ->
+           let t = Input.lookahead_terminal input token2terminal in
+           begin match unique_action_bitmap s t with
+           | 0 -> unique_action s t
+           | _ -> 0
+           end
+       | c ->
+           c                                                                  *)
+
+let unique_action_code =
+  let s, input, t, c = "s", "input", "t", "c" in
+  def "unique_action_code" @@
+  efun [ PVar s; PVar input ] @@
+  ematch (eapp (EVar "default_reduction") [ EVar s ]) [
+    branch (PIntConst dr_NoDefRed) (
+      blet [
+        PVar t,
+        eapp (EVar lookahead_terminal) [ EVar input; EVar "token2terminal" ]
+      ] @@
+      ematch (eapp (EVar "unique_action_bitmap") [ EVar s; EVar t ]) [
+        branch (PIntConst uab_DoNotFail) (
+          eapp (EVar "unique_action") [ EVar s; EVar t ]
+        );
+        branch PWildcard (EIntConst ua_Fail)
+      ]
+    );
+    branch (PVar c) (EVar c)
+  ]
+
+(* [goto_prod s prod] returns the entry of the goto table for the state [s]
+   and for the left-hand side of the production [prod].
+
+     fun s prod -> goto s (lhs prod)                                          *)
+
+let goto_prod =
+  let s, prod = "s", "prod" in
+  def "goto_prod" @@
+  efun [ PVar s; PVar prod ] @@
+  eapp (EVar "goto") [ EVar s; eapp (EVar "lhs") [ EVar prod ] ]
 
 (* -------------------------------------------------------------------------- *)
 
@@ -702,6 +771,8 @@ let program =
           shift @
           reductions @
           goto @
+          unique_action_code ::
+          goto_prod ::
           []
         )
       )

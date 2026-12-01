@@ -110,6 +110,11 @@ module type DATA = sig
        exist. *)
     val goto : state -> nonterminal -> state
 
+    (**[goto_prod state prod] is [goto state (Production.lhs prod)]. It is
+       the state that is reached after reducing the production [prod] and
+       uncovering the state [state]. *)
+    val goto_prod : state -> production -> state
+
     (**[unique_action] offers information that is also accessible (in a less
        efficient way) through [foreach_shift] and [foreach_reduction].
 

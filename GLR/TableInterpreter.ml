@@ -51,9 +51,10 @@ module[@inline] Make (T : TABLES) = struct
 
     let n = T.n
 
-    (* Decoding the default reduction table. *)
+    (* Decoding the default reduction table. A default reduction is encoded
+       in the same way as a reduction in the unique action table. *)
 
-    let[@inline] decode_DefRed c = c - 1
+    let[@inline] decode_DefRed c = c lsr 2
     let dr_NoDefRed = 0
 
     (* Decoding the shift bitmap. *)
@@ -99,6 +100,11 @@ module[@inline] Make (T : TABLES) = struct
       assert (c > encode_NoGoto);
       decode_Goto c
 
+    let[@inline] goto_prod state prod =
+      let c = T.goto_prod state prod in
+      assert (c > encode_NoGoto);
+      decode_Goto c
+
     (* Decoding the unique action bitmap. *)
 
     let uab_Fail = 1
@@ -127,17 +133,13 @@ module[@inline] Make (T : TABLES) = struct
       assert (opcode = ua_ShiftOpcode || opcode = ua_ReduceOpcode);
       if opcode = ua_ShiftOpcode then `Shift param else `Reduce param
 
-    let[@inline] unique_action_code (s : state) input =
-      let c = T.default_reduction s in
-      if c <> dr_NoDefRed then
-        ((decode_DefRed c) lsl 2) lor ua_ReduceOpcode
-      else
-        let t = Input.lookahead_terminal input T.token2terminal in
-        if T.unique_action_bitmap s t = uab_Fail then ua_Fail
-        else
-          let action = T.unique_action s t in
-          assert (action <> ua_Fail);
-          action
+    (* The generated code provides this function, which combines the default
+       reduction table, the unique action bitmap, and the unique action
+       table, and returns codes that need not be decoded; see [TableFormat].
+       We export it as is, so the engine reaches it in one indirect call. *)
+
+    let unique_action_code =
+      T.unique_action_code
 
   end (* State *)
 

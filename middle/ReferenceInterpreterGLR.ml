@@ -197,6 +197,9 @@ module Data = struct
         SymbolMap.find (Symbol.N nt) (Lr1.transitions (decode s))
         |> encode
 
+    let goto_prod (s : state) prod : state =
+      goto s (Production.lhs prod)
+
     let unique_action
     : [`Shift of state | `Reduce of production | `Fail | `Fork] matrix
     = lazy (

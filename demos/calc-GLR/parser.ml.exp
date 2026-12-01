@@ -413,7 +413,7 @@ module Tables = struct
     18
   
   let default_reduction =
-    "\000\003\000\000\000\000\004\001\002"
+    "\000\t\000\000\000\000\r\001\005"
   
   let[@inline] default_reduction =
     fun i ->
@@ -519,6 +519,23 @@ module Tables = struct
     fun i j ->
       let k = MenhirGLR.RowDisplacementDecode.decode (goto_displacement i) in
       goto_data (k + j)
+  
+  let unique_action_code =
+    fun s input ->
+      match default_reduction s with
+      | 0 ->
+          let t = MenhirGLR.Input.lookahead_terminal input token2terminal in
+          (match unique_action_bitmap s t with
+          | 0 ->
+              unique_action s t
+          | _ ->
+              0)
+      | c ->
+          c
+  
+  let goto_prod =
+    fun s prod ->
+      goto s (lhs prod)
   
 end
 

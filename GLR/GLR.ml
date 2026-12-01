@@ -565,8 +565,7 @@ let reduce input queue tops prod path =
 
   (* Determine the target state of the goto transition that we want to take. *)
   let left = Path.leftmost path in
-  let nt = Production.lhs prod in
-  let state = State.goto left.state nt in
+  let state = State.goto_prod left.state prod in
 
   (* Test whether a top node for this state already exists. *)
   let right = Tops.find_or_sentinel tops state in
@@ -605,6 +604,7 @@ let reduce input queue tops prod path =
           assert (edge.node == left);
           if verbose then merging right edge;
           if debug then assert (not edge.locked);
+          let nt = Production.lhs prod in
           edge.semv <- Semv.merge nt edge.semv semv input left.date right.date
       end
       else begin
@@ -905,8 +905,7 @@ and deterministic_mode work input top =
           | semv ->
           (* Take a goto transition. *)
           let left = Path.leftmost path in
-          let nt = Production.lhs prod in
-          let state = State.goto left.state nt in
+          let state = State.goto_prod left.state prod in
           (* Create a new edge and a new node. *)
           let node = left in
           let edge = { node; semv; locked = false } in
