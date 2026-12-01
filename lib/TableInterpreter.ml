@@ -414,9 +414,15 @@ module Make (T : TableFormat.PACKED_TABLES) = struct
 
   (* ------------------------------------------------------------------------ *)
 
-  (* The following group of functions is [Engine.Make]'s group of the same
-     names, in direct style. Each function produces a checkpoint. The reader
-     is referred to [Engine] for explanations. *)
+  (* The following functions are [Engine.Make]'s functions of the same names,
+     in direct style. Each function produces a checkpoint. The reader is
+     referred to [Engine] for explanations. *)
+
+  (* In [Engine], these functions form one group of mutually recursive
+     functions, where the three functions [run], [check_for_default_reduction]
+     and [check_for_error_token] are chained by tail calls. Here, no recursion
+     is needed, and the last two (as well as [initiate]) are fused, so a step
+     of the parser costs fewer function calls. *)
 
   (* These functions are polymorphic in the type ['a] of the final semantic
      value, whereas, in [Engine], they work at type [semantic_value
@@ -428,153 +434,141 @@ module Make (T : TableFormat.PACKED_TABLES) = struct
      assigns it the type [t] of the semantic value of its start symbol, or
      from a function that preserves the type parameter. *)
 
-  let rec run : 'a . 'a env -> bool -> 'a checkpoint =
-    fun env please_discard ->
+  let accept (env : 'a env) (prod : production) : 'a checkpoint =
+    if log then
+      Log.reduce_or_accept prod;
+    (* This is the cast that is discussed above. *)
+    Accepted (Obj.obj env.stack.semv)
+
+  let announce_reduce (env : 'a env) (prod : production) : 'a checkpoint =
+    if prod < start_productions then
+      accept env prod
+    else
+      AboutToReduce (env, prod)
+
+  let shift (env : 'a env) please_discard (terminal : int)
+      (value : semantic_value) (s' : state) : 'a checkpoint =
+    if log then
+      Log.shift terminal s';
+    let (_, startp, endp) = env.triple in
+    let stack = {
+      state = env.current;
+      semv = value;
+      startp;
+      endp;
+      next = env.stack;
+    } in
+    let new_env = { env with stack; current = s' } in
+    Shifting (env, new_env, please_discard)
+
+  let check_for_default_reduction (env : 'a env) : 'a checkpoint =
+    let s = env.current in
+    let code = unpack dr_k dr_s s in
+    if code <> 0 then
+      announce_reduce env (code - 1)
+    (* This is [check_for_error_token]. *)
+    else if env.error then begin
       if log then
-        Log.state env.current;
-      if please_discard then
-        InputNeeded env
-      else
-        check_for_default_reduction env
-
-  and discard : 'a . 'a env -> token * position * position -> 'a checkpoint =
-    fun env triple ->
-      if log then begin
-        let (token, startp, endp) = triple in
-        Log.lookahead_token (token2terminal token) startp endp
-      end;
-      let env = { env with error = false; triple } in
-      check_for_default_reduction env
-
-  and check_for_default_reduction : 'a . 'a env -> 'a checkpoint =
-    fun env ->
-      let code = unpack dr_k dr_s env.current in
-      if code = 0 then
-        check_for_error_token env
-      else
-        announce_reduce env (code - 1)
-
-  and check_for_error_token : 'a . 'a env -> 'a checkpoint =
-    fun env ->
-      if env.error then begin
-        if log then
-          Log.resuming_error_handling();
-        HandlingError env
-      end
-      else
-        let (token, _, _) = env.triple in
-        let terminal = token2terminal token in
-        let s = env.current in
-        if PackedIntArray.get1 error_s (width * s + terminal) = 1 then
-          let action = unpack2 ad_k ad_s aa_k aa_s s terminal in
-          let opcode = action land 0b11
-          and param = action lsr 2 in
-          if opcode >= 0b10 then
-            (* 0b10 : shift/discard *)
-            (* 0b11 : shift/nodiscard *)
-            shift env (opcode = 0b10) terminal (token2value token) param
-          else
-            (* 0b01 : reduce *)
-            (* 0b00 : cannot happen *)
-            announce_reduce env param
-        else
-          initiate env
-
-  and shift : 'a . 'a env -> bool -> int -> semantic_value -> state -> 'a checkpoint =
-    fun env please_discard terminal value s' ->
-      if log then
-        Log.shift terminal s';
-      let (_, startp, endp) = env.triple in
-      let stack = {
-        state = env.current;
-        semv = value;
-        startp;
-        endp;
-        next = env.stack;
-      } in
-      let new_env = { env with stack; current = s' } in
-      Shifting (env, new_env, please_discard)
-
-  and announce_reduce : 'a . 'a env -> production -> 'a checkpoint =
-    fun env prod ->
-      if prod < start_productions then
-        accept env prod
-      else
-        AboutToReduce (env, prod)
-
-  and reduce : 'a . 'a env -> production -> 'a checkpoint =
-    fun env prod ->
-      if log then
-        Log.reduce_or_accept prod;
-      let stack =
-        stack_action.(prod - start_productions) env.stack env.current
-      in
-      let current =
-        unpack2 gd_k gd_s ga_k ga_s stack.state (unpack lhs_k lhs_s prod) - 1
-      in
-      let env = { env with stack; current } in
-      run env false
-
-  and accept : 'a . 'a env -> production -> 'a checkpoint =
-    fun env prod ->
-      if log then
-        Log.reduce_or_accept prod;
-      (* This is the cast that is discussed above. *)
-      Accepted (Obj.obj env.stack.semv)
-
-  and initiate : 'a . 'a env -> 'a checkpoint =
-    fun env ->
-      if log then
-        Log.initiating_error_handling();
-      let env = { env with error = true } in
+        Log.resuming_error_handling();
       HandlingError env
-
-  and error : 'a . strategy -> 'a env -> 'a checkpoint =
-    fun strategy env ->
-      assert env.error;
-      let s = env.current in
-      if PackedIntArray.get1 error_s (width * s + error_terminal) = 1 then
-        let action = unpack2 ad_k ad_s aa_k aa_s s error_terminal in
+    end
+    else
+      let (token, _, _) = env.triple in
+      let terminal = token2terminal token in
+      if PackedIntArray.get1 error_s (width * s + terminal) = 1 then
+        let action = unpack2 ad_k ad_s aa_k aa_s s terminal in
         let opcode = action land 0b11
         and param = action lsr 2 in
-        if opcode >= 0b10 then begin
-          (* This state is capable of shifting the [error] token. *)
-          if log then
-            Log.handling_error env.current;
-          let please_discard =
-            match strategy with
-            | `Legacy -> (opcode = 0b10)
-            | `Simplified -> false
-          in
-          shift env please_discard error_terminal error_value param
-        end
-        else begin
-          (* This state is capable of performing a reduction on [error]. *)
-          if log then
-            Log.handling_error env.current;
-          match strategy with
-          | `Legacy ->
-              reduce env param
-          | `Simplified ->
-              announce_reduce env param
-        end
-      else
-        (* This state is unable to handle errors. *)
-        match strategy with
-        | `Simplified ->
-            Rejected
-        | `Legacy ->
-            let cell = env.stack in
-            let next = cell.next in
-            if next == cell then
-              Rejected
-            else
-              let env = { env with
-                stack = next;
-                current = cell.state
-              } in
-              HandlingError env
+        if opcode >= 0b10 then
+          (* 0b10 : shift/discard *)
+          (* 0b11 : shift/nodiscard *)
+          shift env (opcode = 0b10) terminal (token2value token) param
+        else
+          (* 0b01 : reduce *)
+          (* 0b00 : cannot happen *)
+          announce_reduce env param
+      else begin
+        (* This is [initiate]. *)
+        if log then
+          Log.initiating_error_handling();
+        HandlingError { env with error = true }
+      end
 
+  let run (env : 'a env) please_discard : 'a checkpoint =
+    if log then
+      Log.state env.current;
+    if please_discard then
+      InputNeeded env
+    else
+      check_for_default_reduction env
+
+  let discard (env : 'a env) triple : 'a checkpoint =
+    if log then begin
+      let (token, startp, endp) = triple in
+      Log.lookahead_token (token2terminal token) startp endp
+    end;
+    let env = { env with error = false; triple } in
+    check_for_default_reduction env
+
+  let reduce (env : 'a env) (prod : production) : 'a checkpoint =
+    if log then
+      Log.reduce_or_accept prod;
+    let stack =
+      stack_action.(prod - start_productions) env.stack env.current
+    in
+    let current =
+      unpack2 gd_k gd_s ga_k ga_s stack.state (unpack lhs_k lhs_s prod) - 1
+    in
+    let env = { env with stack; current } in
+    (* This is [run env false]. *)
+    if log then
+      Log.state current;
+    check_for_default_reduction env
+
+  let error (strategy : strategy) (env : 'a env) : 'a checkpoint =
+    assert env.error;
+    let s = env.current in
+    if PackedIntArray.get1 error_s (width * s + error_terminal) = 1 then
+      let action = unpack2 ad_k ad_s aa_k aa_s s error_terminal in
+      let opcode = action land 0b11
+      and param = action lsr 2 in
+      if opcode >= 0b10 then begin
+        (* This state is capable of shifting the [error] token. *)
+        if log then
+          Log.handling_error env.current;
+        let please_discard =
+          match strategy with
+          | `Legacy -> (opcode = 0b10)
+          | `Simplified -> false
+        in
+        shift env please_discard error_terminal error_value param
+      end
+      else begin
+        (* This state is capable of performing a reduction on [error]. *)
+        if log then
+          Log.handling_error env.current;
+        match strategy with
+        | `Legacy ->
+            reduce env param
+        | `Simplified ->
+            announce_reduce env param
+      end
+    else
+      (* This state is unable to handle errors. *)
+      match strategy with
+      | `Simplified ->
+          Rejected
+      | `Legacy ->
+          let cell = env.stack in
+          let next = cell.next in
+          if next == cell then
+            Rejected
+          else
+            let env = { env with
+              stack = next;
+              current = cell.state
+            } in
+            HandlingError env
   (* ------------------------------------------------------------------------ *)
 
   (* The incremental interface. *)
