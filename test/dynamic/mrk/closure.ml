@@ -194,6 +194,30 @@ end) () = struct
         fail "reductions of an LR(1) state"
     done
 
+  (* 5. [Lr0.ALR1.error_compatible] must agree with its definition: two
+        core-equivalent states are error-compatible if and only if, for
+        every item, the [error] token is a member of both lookahead sets or
+        of neither. In particular, if the grammar does not use the [error]
+        token, then this token must not appear in any lookahead set. *)
+
+  let has_error (s : Lr0.ALR1.t) : bool list =
+    Item.Map.fold (fun _item ts accu ->
+      TerminalSet.mem Terminal.error ts :: accu
+    ) (Lr0.ALR1.export s) []
+
+  let () =
+    for i = 0 to A.n - 1 do
+      let s1 = A.state (A.decode i) in
+      if not (grammar_uses_error_token()) && List.mem true (has_error s1) then
+        fail "the error token appears in a lookahead set";
+      for j = 0 to A.n - 1 do
+        let s2 = A.state (A.decode j) in
+        if Lr0.encode (Lr0.ALR1.core s1) = Lr0.encode (Lr0.ALR1.core s2) then
+          if Lr0.ALR1.error_compatible s1 s2 <> (has_error s1 = has_error s2) then
+            fail "error compatibility"
+      done
+    done
+
 end
 
 (* -------------------------------------------------------------------------- *)
@@ -270,3 +294,21 @@ let () =
   |> add_production "c" [ "nothing"; "nothing" ]
   |> add_production "nothing" []
   |> run "chain"
+
+(* A grammar that uses the [error] token. In its canonical automaton, some
+   core-equivalent states are error-compatible and some are not. *)
+
+let () =
+  empty
+  |> add_start_symbol "main"
+  |> tokens [ "A"; "B"; "SEMI"; "LPAR"; "RPAR"; "EOF" ]
+  |> add_production "main" [ "stmts"; "EOF" ]
+  |> add_production "stmts" []
+  |> add_production "stmts" [ "stmts"; "stmt" ]
+  |> add_production "stmt" [ "expr"; "SEMI" ]
+  |> add_production "stmt" [ "error"; "SEMI" ]
+  |> add_production "expr" [ "A" ]
+  |> add_production "expr" [ "LPAR"; "expr"; "RPAR" ]
+  |> add_production "expr" [ "LPAR"; "expr"; "error" ]
+  |> add_production "expr" [ "B"; "expr"; "A" ]
+  |> run "error"

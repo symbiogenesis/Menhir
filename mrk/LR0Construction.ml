@@ -936,7 +936,7 @@ let subset s1 s2 =
      A and B are compatible, then C is compatible with (A U B) if and only
      if C is compatible with both A and B. *)
 
-let compatible (k1, tsr1) (k2, tsr2) =
+let compatible ((k1, tsr1) : t) ((k2, tsr2) : t) =
   let open TerminalSet in
   assert (k1 = k2);
   let n = Array.length tsr1 in
@@ -998,7 +998,7 @@ let compatible (k1, tsr1) (k2, tsr2) =
    Thanks to SÃ©bastien Hinderer for reporting the bug caused by the
    absence of this extra criterion. *)
 
-let eos_compatible (k1, tsr1) (k2, tsr2) =
+let eos_compatible ((k1, tsr1) : t) ((k2, tsr2) : t) =
   let open TerminalSet in
   assert (k1 = k2);
   let n = Array.length tsr1 in
@@ -1048,9 +1048,20 @@ let eos_compatible (k1, tsr1) (k2, tsr2) =
    Thanks to Didier RÃ©my for reporting a bug caused by the absence
    of this extra criterion. *)
 
-let error_compatible (k1, tsr1) (k2, tsr2) =
+(* If the [error] token does not appear in the grammar, then it does not
+   appear in any FIRST set, therefore does not appear in any lookahead set,
+   since a lookahead set is either the singleton [#] or obtained by taking
+   unions and intersections of FIRST sets and lookahead sets. In that case,
+   two states are always error-compatible, and inspecting their lookahead
+   sets is unnecessary. *)
+
+let uses_error =
+  grammar_uses_error_token()
+
+let error_compatible ((k1, tsr1) : t) ((k2, tsr2) : t) =
   let open TerminalSet in
   assert (k1 = k2);
+  not uses_error ||
   let n = Array.length tsr1 in
   let rec loop i =
     i = n ||
@@ -1070,7 +1081,7 @@ let error_compatible (k1, tsr1) (k2, tsr2) =
   in
   loop 0
 
-let union s1 s2 =
+let union (s1 : t) (s2 : t) : t =
   let (k1, tsr1) = s1
   and (k2, tsr2) = s2 in
   assert (k1 = k2);
