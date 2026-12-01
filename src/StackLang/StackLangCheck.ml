@@ -616,9 +616,14 @@ let wt_dead lower final bty =
 (* [wt_block env block] type-checks the block [block]. It returns a new block,
    where provably dead branches in [casetag] instructions have been removed. *)
 
-let rec wt_block env block : block =
-  let env = { env with pc = block } in
-  match block with
+(* [wt_block] preserves sharing: if no branch is marked dead inside the
+   block [block], then [block] itself is returned. This is the common case:
+   the program is checked several times, and (except in [casetag]
+   instructions, the first time they are checked) it is not modified. *)
+
+let rec wt_block env block0 : block =
+  let env = { env with pc = block0 } in
+  match block0 with
 
   | IPush (vs, cell, block) ->
       (* Check that the values [vs] match the description [cell] and that
@@ -629,7 +634,8 @@ let rec wt_block env block : block =
       let current = { current with stack = push current.stack cell } in
       let sync = Sync.push env.sync in
       let env = { env with current; sync } in
-      IPush (vs, cell, wt_block env block)
+      let block' = wt_block env block in
+      if block' == block then block0 else IPush (vs, cell, block')
 
   | IPop (ps, expected, block) ->
       let current = env.current in
@@ -646,7 +652,9 @@ let rec wt_block env block : block =
       (* Update [env.current]. *)
       let current = { current with stack = pop current.stack } in
       let env = { env with current } in
-      IPop (ps, cell, wt_block env block)
+      let block' = wt_block env block in
+      if block' == block && cell == expected then block0
+      else IPop (ps, cell, block')
 
   | IPeek (ps, expected, block) ->
       let current = env.current in
@@ -658,26 +666,31 @@ let rec wt_block env block : block =
       (* We do not allow the [state] register to be written by PEEK.
          As a result, [env] is not affected. *)
       let env = wt_peek env ps cell in
-      IPeek (ps, cell, wt_block env block)
+      let block' = wt_block env block in
+      if block' == block && cell == expected then block0
+      else IPeek (ps, cell, block')
 
   | IDef (bs, block) ->
       let env = { env with sync = Sync.def bs env.sync } in
-      IDef (bs, wt_block env block)
+      let block' = wt_block env block in
+      if block' == block then block0 else IDef (bs, block')
 
   | IJump label ->
       let tblock = lookup env.program label in
       wt_jump env "jump" tblock;
-      IJump label
+      block0
 
   | ICaseTag (r, branches) ->
       assert (r = state);
-      ICaseTag (r, wt_casetag env branches)
+      let branches' = wt_casetag env branches in
+      if branches' == branches then block0 else ICaseTag (r, branches')
 
   | IPrim (p, prim, block) ->
       assert (not (Pattern.occurs state [p]));
-      IPrim (p, prim, wt_block env block)
+      let block' = wt_block env block in
+      if block' == block then block0 else IPrim (p, prim, block')
 
-  | IReturn (nt, v) ->
+  | IReturn (nt, _v) ->
       (* If this function contains a [return] instruction, then it cannot
          be polymorphic in its final type. So, the final type cannot be
          [None]. In fact, it must be [Some nt]. *)
@@ -688,7 +701,7 @@ let rec wt_block env block : block =
           (StackLangPrinter.ToString.final actual)
           (StackLangPrinter.ToString.final expected)
       ;
-      IReturn (nt, v)
+      block0
 
   | IDead `Static ->
       wt_fail env "IDead `Static must not be used outside ICaseTag.\n"
@@ -698,7 +711,7 @@ let rec wt_block env block : block =
   | IComment _
   | IStop _
   | ICaseToken _
-    -> Block.map (wt_block env) block
+    -> Block.map (wt_block env) block0
 
 (* [wt_jump env context tblock] checks a jump to the typed block [tblock].
    It is used both at JUMP instructions and upon entry into an inlined
@@ -752,7 +765,9 @@ and wt_casetag env branches : tagbranch list =
       (* Check the explicit branches. A branch whose body is [IDead `Dynamic]
          after this check is made implicit, for the sake of compactness. *)
       let explicit =
-        trim (List.map (wt_casetag_branch env lower upper final) branches)
+        trim (
+          Block.map_shared (wt_casetag_branch env lower upper final) branches
+        )
       in
 
       (* The tags that are not covered by [branches] correspond to implicit
@@ -806,7 +821,7 @@ and wt_casetag env branches : tagbranch list =
    [final] is the current final type. [tag] is the tag of interest. [block]
    is the block that must be checked under a refined environment. *)
 
-and wt_casetag_branch env lower upper final (tagpat, block) : tagbranch =
+and wt_casetag_branch env lower upper final branch : tagbranch =
 
   (* Both the stack type and the final type may be refined. The lower part
      of the stack is refined: we can take the meet (the conjunction) of the
@@ -814,9 +829,9 @@ and wt_casetag_branch env lower upper final (tagpat, block) : tagbranch =
      associated with the state [tag]. If the meet is inconsistent (bottom),
      then the branch is provably dead. *)
 
+  let (tagpat, block) = branch in
   let TagSingle tag = tagpat in
   let bty = wt_invariant env tag in
-  tagpat,
   if wt_dead lower final bty then begin
     (* A provably dead tag, due either to a mismatch of the stack shapes
        or a mismatch of the final types. Replace the body of this branch
@@ -831,7 +846,11 @@ and wt_casetag_branch env lower upper final (tagpat, block) : tagbranch =
       | None, _ | _, None -> true
       | Some _, Some _ -> false
     );
-    IDead `Static
+    match block with
+    | IDead `Static ->
+        branch
+    | _ ->
+        tagpat, IDead `Static
   end
   else
     match meet lower bty.stack, Final.lub final bty.final with
@@ -841,7 +860,8 @@ and wt_casetag_branch env lower upper final (tagpat, block) : tagbranch =
         let current = { stack; final } in
         let env = { env with current } in
         (* Check the body of this branch. *)
-        wt_block env block
+        let block' = wt_block env block in
+        if block' == block then branch else (tagpat, block')
     | None, _
     | _, None ->
         (* [wt_dead] agrees with [meet] and [Final.lub]. *)

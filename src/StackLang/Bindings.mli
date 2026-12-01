@@ -48,6 +48,9 @@ val restrict : registers -> t -> t
 val is_empty : t -> bool
 (**[is_empty bs] determines whether [bs] is empty. *)
 
+val cardinal : t -> int
+(**[cardinal bs] is the number of bindings in [bs]. *)
+
 val mem : register -> t -> bool
 (** [mem r bs] determines whether the register [r] appears in the domain
     of [bs]. *)

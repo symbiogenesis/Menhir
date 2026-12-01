@@ -417,9 +417,20 @@ let complete program (branches : tagbranch list) : tagbranch list =
    [casetag] construct has an implicit branch [_ -> IDead `Dynamic], they are
    redundant. *)
 
-let trim branches =
-  let keep (_, body) = match body with IDead `Dynamic -> false | _ -> true in
-  List.filter keep branches
+(* Trimming preserves sharing: if no branch is removed, then the list
+   [branches] itself is returned. *)
+
+let rec trim branches =
+  match branches with
+  | [] ->
+      branches
+  | ((_, body) as branch) :: rest ->
+      let rest' = trim rest in
+      match body with
+      | IDead `Dynamic ->
+          rest'
+      | _ ->
+          if rest' == rest then branches else branch :: rest'
 
 (* -------------------------------------------------------------------------- *)
 

@@ -42,5 +42,14 @@ let rec occurs r ps =
 let registers ps =
   List.fold_left add_registers empty ps
 
-let restrict rs ps =
-  List.map (restrict1 rs) ps
+(* [restrict] preserves sharing: if no pattern in the list [ps] is replaced
+   with a wildcard, then the list [ps] itself is returned. *)
+
+let rec restrict rs ps =
+  match ps with
+  | [] ->
+      ps
+  | p :: rest ->
+      let p' = restrict1 rs p in
+      let rest' = restrict rs rest in
+      if p' == p && rest' == rest then ps else p' :: rest'

@@ -44,35 +44,75 @@ let rec select_branch tag branches =
 
 (* Visitors. *)
 
-let map f block =
-  match block with
+(* The transformation functions that follow preserve sharing: if a list, a
+   branch, or a block is transformed into itself, then the original object
+   is returned, and no memory is allocated. Because most program
+   transformations leave most blocks unchanged, this avoids producing (and
+   promoting to the major heap) a fresh copy of the whole program in each
+   transformation pass. *)
+
+let rec map_shared f xs =
+  match xs with
+  | [] ->
+      xs
+  | x :: rest ->
+      (* The elements are transformed from left to right. *)
+      let x' = f x in
+      let rest' = map_shared f rest in
+      if x' == x && rest' == rest then xs else x' :: rest'
+
+let branch_map_shared f ((pat, block) as branch) =
+  let block' = f block in
+  if block' == block then branch else (pat, block')
+
+let map f block0 =
+  match block0 with
   | IPush (vs, cell, block) ->
-      IPush (vs, cell, f block)
+      let block' = f block in
+      if block' == block then block0 else IPush (vs, cell, block')
   | IPop (ps, cell, block) ->
-      IPop (ps, cell, f block)
+      let block' = f block in
+      if block' == block then block0 else IPop (ps, cell, block')
   | IPeek (ps, cell, block) ->
-      IPeek (ps, cell, f block)
+      let block' = f block in
+      if block' == block then block0 else IPeek (ps, cell, block')
   | IDef (bs, block) ->
-      IDef (bs, f block)
+      let block' = f block in
+      if block' == block then block0 else IDef (bs, block')
   | IPrim (r, prim, block) ->
-      IPrim (r, prim, f block)
+      let block' = f block in
+      if block' == block then block0 else IPrim (r, prim, block')
   | ITrace (t, block) ->
-      ITrace (t, f block)
+      let block' = f block in
+      if block' == block then block0 else ITrace (t, block')
   | IComment (content, block) ->
-      IComment (content, f block)
+      let block' = f block in
+      if block' == block then block0 else IComment (content, block')
   | IDead _
   | IStop _
   | IReturn _
   | IJump _ ->
-      block
+      block0
   | ICaseToken (r, branches, odefault) ->
-      ICaseToken (
-        r,
-        List.map (branch_map f) branches,
-        Option.map f odefault
-      )
+      (* The default branch is transformed first, then the other branches,
+         from left to right. (This order matters when [f] has a side effect,
+         such as creating a label.) *)
+      let odefault' =
+        match odefault with
+        | None ->
+            odefault
+        | Some block ->
+            let block' = f block in
+            if block' == block then odefault else Some block'
+      in
+      let branches' = map_shared (branch_map_shared f) branches in
+      if branches' == branches && odefault' == odefault then
+        block0
+      else
+        ICaseToken (r, branches', odefault')
   | ICaseTag (r, branches) ->
-      ICaseTag (r, List.map (branch_map f) branches)
+      let branches' = map_shared (branch_map_shared f) branches in
+      if branches' == branches then block0 else ICaseTag (r, branches')
 
 let iter f block =
   match block with

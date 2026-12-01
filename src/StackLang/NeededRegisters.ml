@@ -13,9 +13,6 @@ open StackLang
 let empty, singleton, mem, (+), (-) =
   Reg.Set.(empty, singleton, mem, union, diff)
 
-let maybe = function Some s -> s | None -> empty
-let union = List.fold_left ( + ) empty
-
 (* -------------------------------------------------------------------------- *)
 
 (* The set of registers defined by a [tokpat]. *)
@@ -101,74 +98,115 @@ let needed block (query : label -> registers) : registers =
    cause us to perform useless transformation work during the fixed point
    computation. *)
 
+(* [prune] preserves sharing: when no instruction is removed or modified
+   inside a block, this block itself is returned (as opposed to a copy of
+   it). In each case below, the block that is returned in this situation is
+   structurally equal to the block that would otherwise be constructed. *)
+
 let prune block (query : label -> registers) : registers * block =
-  let rec prune block =
-    match block with
+  let rec prune block0 =
+    match block0 with
     | IPush (vs, cell, block) ->
-        let used, block = prune block in
+        let used, block' = prune block in
         Value.registers vs + used,
-        IPush (vs, cell, block)
+        if block' == block then block0 else IPush (vs, cell, block')
     | IPop (ps, cell, block) ->
-        let used, block = prune block in
+        let used, block' = prune block in
         (* We also prune POPs by replacing unused registers with wildcards. *)
-        let ps = Pattern.restrict used ps in
-        used - Pattern.registers ps,
-        IPop (ps, cell, block)
+        let ps' = Pattern.restrict used ps in
+        used - Pattern.registers ps',
+        if block' == block && ps' == ps then block0
+        else IPop (ps', cell, block')
     | IPeek (ps, cell, block) ->
-        let used, block = prune block in
-        let ps = Pattern.restrict used ps in
-        (* If all of the pruned patterns [ps] are wildcards, then the PEEK
+        let used, block' = prune block in
+        let ps' = Pattern.restrict used ps in
+        (* If all of the pruned patterns [ps'] are wildcards, then the PEEK
            instruction could be removed. We do not bother; we expect PEEKs
            to be rare anyway, and a PEEK whose destination registers are dead
            should in principle never appear. *)
-        used - Pattern.registers ps,
-        IPeek (ps, cell, block)
+        used - Pattern.registers ps',
+        if block' == block && ps' == ps then block0
+        else IPeek (ps', cell, block')
     | IDef (bs, block) ->
-        let used, block = prune block in
+        let used, block' = prune block in
         (* This is where we prune unused definitions. *)
-        let bs = Bindings.restrict used bs in
-        Bindings.codomain bs + (used - Bindings.domain bs),
-        Block.def bs block
+        let bs' = Bindings.restrict used bs in
+        Bindings.codomain bs' + (used - Bindings.domain bs'),
+        (* If no binding is removed, if the remainder of the block is
+           unchanged, and if the smart constructor [Block.def] would
+           perform no simplification, then this instruction is unchanged. *)
+        if block' == block
+        && Bindings.cardinal bs' = Bindings.cardinal bs
+        && not (Bindings.is_empty bs')
+        && (match block' with IDef _ -> false | _ -> true)
+        then block0
+        else Block.def bs' block'
     | IPrim (p, prim, block) ->
-        let used, block = prune block in
-        let p = Pattern.restrict1 used p in
-        if Primitive.pure prim && p = PWildcard then
-          used, block
+        let used, block' = prune block in
+        let p' = Pattern.restrict1 used p in
+        if Primitive.pure prim && p' = PWildcard then
+          used, block'
         else
-          Primitive.registers prim + (used - Pattern.registers [p]),
-          IPrim (p, prim, block)
+          Primitive.registers prim + (used - Pattern.registers [p']),
+          if block' == block && p' == p then block0
+          else IPrim (p', prim, block')
     | ITrace (trace, block) ->
-        let used, block = prune block in
+        let used, block' = prune block in
         used,
-        ITrace (trace, block)
+        if block' == block then block0 else ITrace (trace, block')
     | IComment (comment, block) ->
-        let used, block = prune block in
+        let used, block' = prune block in
         used,
-        IComment (comment, block)
-    | IDead phase ->
+        if block' == block then block0 else IComment (comment, block')
+    | IDead _ ->
         empty,
-        IDead phase
-    | IStop s ->
+        block0
+    | IStop _ ->
         empty,
-        IStop s
-    | IReturn (nt, v) ->
+        block0
+    | IReturn (_nt, v) ->
         Value.registers [v],
-        IReturn (nt, v)
+        block0
     | IJump label ->
         query label,
-        IJump label
+        block0
     | ICaseToken (r, branches, odefault) ->
-        let used1, branches = List.split (List.map prune_casetok_branch branches)
-        and used2, odefault = MOption.split (Option.map prune odefault) in
-        singleton r + union used1 + maybe used2,
-        ICaseToken (r, branches, odefault)
+        let used1, branches' = prune_branches prune_casetok_branch branches in
+        let used2, odefault' =
+          match odefault with
+          | None ->
+              empty, odefault
+          | Some block ->
+              let used, block' = prune block in
+              used, if block' == block then odefault else Some block'
+        in
+        singleton r + used1 + used2,
+        if branches' == branches && odefault' == odefault then block0
+        else ICaseToken (r, branches', odefault')
     | ICaseTag (r, branches) ->
-        let used, branches = List.split (List.map prune_casetag_branch branches) in
-        singleton r + union used,
-        ICaseTag (r, branches)
+        let used, branches' = prune_branches prune_casetag_branch branches in
+        singleton r + used,
+        if branches' == branches then block0 else ICaseTag (r, branches')
 
-  and prune_casetok_branch (tokpat, block) =
-    let used, block = prune block in
+  (* [prune_branches prune_branch branches] prunes a list of branches. It
+     returns the union of the sets of registers that these branches need. *)
+
+  and prune_branches : 'pat.
+    ('pat * block -> registers * ('pat * block)) ->
+    ('pat * block) list -> registers * ('pat * block) list
+  = fun prune_branch branches ->
+    match branches with
+    | [] ->
+        empty, branches
+    | branch :: rest ->
+        let used, branch' = prune_branch branch in
+        let used', rest' = prune_branches prune_branch rest in
+        used + used',
+        if branch' == branch && rest' == rest then branches
+        else branch' :: rest'
+
+  and prune_casetok_branch ((tokpat, block) as branch) =
+    let used, block' = prune block in
     match tokpat with
     | TokSingle (tok, r) ->
         (* If [r] is not used, then we can turn it into a wildcard pattern.
@@ -176,18 +214,18 @@ let prune block (query : label -> registers) : registers * block =
            bit weird, but works. *)
         if mem r used then
           used - singleton r,
-          (TokSingle (tok, r), block)
+          if block' == block then branch else (tokpat, block')
         else
           used,
-          (TokMultiple (Grammar.TerminalSet.singleton tok), block)
-    | TokMultiple toks ->
+          (TokMultiple (Grammar.TerminalSet.singleton tok), block')
+    | TokMultiple _ ->
         used,
-        (TokMultiple toks, block)
+        if block' == block then branch else (tokpat, block')
 
-  and prune_casetag_branch (tags, block) =
-    let used, block = prune block in
+  and prune_casetag_branch ((tagpat, block) as branch) =
+    let used, block' = prune block in
     used,
-    (tags, block)
+    if block' == block then branch else (tagpat, block')
 
   in
   prune block

@@ -15,9 +15,9 @@ open StackLangBasics
 type t =
   value Reg.Map.t
 
-let empty, is_empty, mem, domain, to_list, iter, fold, restrict =
+let empty, is_empty, cardinal, mem, domain, to_list, iter, fold, restrict =
   Reg.Map.(
-    empty, is_empty, mem, domain, bindings, iter, fold, restrict
+    empty, is_empty, cardinal, mem, domain, bindings, iter, fold, restrict
   )
 
 let remove bs rs =
