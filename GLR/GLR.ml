@@ -319,9 +319,36 @@ let reducing prod path =
 
 (* McPeak calls it the reduction worklist. *)
 
-(* Structure-of-arrays binary min-heap avoiding per-task tuple and option
-   allocations while preserving McPeak's priority order: smaller extent first,
-   and greater production index on ties. *)
+(* The queue is a binary min-heap. It preserves McPeak's priority order: a
+   task with a smaller extent comes first, and, among tasks with the same
+   extent, a task with a greater production index comes first. The order in
+   which two tasks with the same extent and production are extracted depends
+   on the history of the heap; it influences the order in which the merge
+   functions are applied, so the heap algorithm (that is, the sequence of
+   comparisons and moves performed by [sift_up] and [sift_down]) must not be
+   changed lightly. *)
+
+(* The heap itself contains only integers. The entry at heap index [i]
+   occupies three consecutive slots of the array [heap], beginning at offset
+   [3 * i]: the extent, the production index, and a ticket. A ticket is an
+   index into the array [paths], where the path of the task is stored. Thus,
+   sifting an entry up or down the heap moves three integers and requires no
+   write barrier, whereas moving a pointer to a path inside a long-lived
+   array would cost one write barrier per level.
+
+   The extent and the production are compared lexicographically; they are not
+   packed into a single integer, so there is no assumption about the width of
+   an integer and no bound on the extent or on the number of productions.
+
+   Let [capacity] be the length of the array [paths]. The length of the array
+   [heap] is [3 * capacity]. The tickets found at the heap indices in the
+   interval [\[0, capacity)] always form a permutation of this interval. The
+   entries at the indices in [\[0, size)] are live: their tickets designate
+   the paths of the pending tasks. The tickets at the indices in
+   [\[size, capacity)] are free; the corresponding entries of [paths] contain
+   a dummy path, so a path is not retained after its task has been
+   extracted. *)
+
 module Q : sig
   type t
   val create      : node -> t
@@ -331,19 +358,17 @@ module Q : sig
   val peek_path   : t -> path
   val discard_min : t -> unit
 end = struct
-  let prod_bits = if Sys.int_size >= 63 then 30 else 15
-  let prod_mask = (1 lsl prod_bits) - 1
 
   type t = {
     mutable size : int;
-    mutable keys : int array;
+    mutable heap : int array;
     mutable paths : path array;
     dummy_path : path;
   }
 
   let create dummy_node = {
     size = 0;
-    keys = [||];
+    heap = [||];
     paths = [||];
     dummy_path = Path.empty dummy_node;
   }
@@ -351,120 +376,154 @@ end = struct
   let[@inline] is_empty q =
     q.size = 0
 
+  (* The accesses to the array [heap] are not checked. They are safe because
+     the length of this array is [3 * capacity] and because every heap index
+     [j] that is read or written satisfies [0 <= j < capacity], so the
+     offsets [3 * j], [3 * j + 1] and [3 * j + 2] lie within the array:
+
+     - [peek_prod], [peek_path] and [discard_min] require a nonempty queue,
+       that is, [0 < size <= capacity], and access the heap indices [0] and
+       [size - 1];
+     - [insert] accesses the heap index [size] after making sure that [size <
+       capacity] holds, and passes it to [sift_up];
+     - [sift_up heap i ...] calls itself with the parent index [(i - 1) / 2],
+       which lies in [\[0, i)], because [i] is then positive;
+     - [sift_down heap len i ...] is called by [discard_min] with [i = 0] and
+       [0 < len < capacity], and accesses and calls itself with a child index
+       [left] or [right] only after checking that it is less than [len].
+
+     The accesses to the array [paths], which are indexed by tickets, are
+     checked. *)
+
+  (* The following two functions require the queue to be nonempty. *)
+
   let[@inline] peek_prod q =
-    let key = Array.unsafe_get q.keys 0 in
-    (Obj.magic (prod_mask - (key land prod_mask)) : production)
+    (* This integer was obtained from a production in [insert]. *)
+    (Obj.magic (Array.unsafe_get q.heap 1 : int) : production)
 
   let[@inline] peek_path q =
-    Array.unsafe_get q.paths 0
+    q.paths.(Array.unsafe_get q.heap 2)
+
+  (* [grow q] is called when the queue is full. The new heap indices receive
+     the new tickets. *)
 
   let[@inline never] grow q =
-    let cap = Array.length q.keys in
+    let cap = Array.length q.paths in
+    assert (q.size = cap);
     let new_cap =
       if cap = 0 then 8
       else if cap <= 512 then cap * 2
       else cap + cap / 2
     in
-    let keys = Array.make new_cap 0
+    let heap = Array.make (3 * new_cap) 0
     and paths = Array.make new_cap q.dummy_path in
-    let n = q.size in
-    Array.blit q.keys 0 keys 0 n;
-    Array.blit q.paths 0 paths 0 n;
-    q.keys <- keys;
+    Array.blit q.heap 0 heap 0 (3 * cap);
+    Array.blit q.paths 0 paths 0 cap;
+    for i = cap to new_cap - 1 do
+      heap.(3 * i + 2) <- i
+    done;
+    q.heap <- heap;
     q.paths <- paths
 
-  (* The type annotations in [sift_up] and [sift_down] matter. Without them,
-     these functions are polymorphic in the types of the keys and paths, so
-     the keys are compared by the generic comparison function and the arrays
-     are accessed through generic (possibly-float) array primitives. *)
+  let[@inline] set (heap : int array) i (ext : int) (prod : int) (ticket : int) =
+    let o = 3 * i in
+    Array.unsafe_set heap o ext;
+    Array.unsafe_set heap (o + 1) prod;
+    Array.unsafe_set heap (o + 2) ticket
 
-  let rec sift_up (keys : int array) (paths : path array) i (key : int) path =
-    if i = 0 then begin
-      Array.unsafe_set keys 0 key;
-      Array.unsafe_set paths 0 path
-    end
+  (* [less ext1 prod1 ext2 prod2] is the strict priority order on tasks. *)
+
+  let[@inline] less (ext1 : int) (prod1 : int) (ext2 : int) (prod2 : int) =
+    ext1 < ext2 || (ext1 = ext2 && prod1 > prod2)
+
+  let rec sift_up (heap : int array) i ext prod ticket =
+    if i = 0 then
+      set heap 0 ext prod ticket
     else
       let p = (i - 1) lsr 1 in
-      let pkey = Array.unsafe_get keys p in
-      if key < pkey then begin
-        Array.unsafe_set keys i pkey;
-        Array.unsafe_set paths i (Array.unsafe_get paths p);
-        sift_up keys paths p key path
+      let o = 3 * p in
+      let pext = Array.unsafe_get heap o
+      and pprod = Array.unsafe_get heap (o + 1) in
+      if less ext prod pext pprod then begin
+        set heap i pext pprod (Array.unsafe_get heap (o + 2));
+        sift_up heap p ext prod ticket
       end
-      else begin
-        Array.unsafe_set keys i key;
-        Array.unsafe_set paths i path
-      end
+      else
+        set heap i ext prod ticket
 
   let[@inline] insert q top (prod : production) path =
     if debug then assert (Path.rightmost path == top);
     (* Both endpoints are known when the path is discovered. *)
     let i = q.size in
-    if i = Array.length q.keys then grow q;
+    if i = Array.length q.paths then grow q;
     q.size <- i + 1;
-    let ext = top.date - (Path.leftmost path).date
-    and prod_id = (prod : production :> int) in
-    assert (0 <= ext && 0 <= prod_id && prod_id <= prod_mask);
-    let key = (ext lsl prod_bits) lor (prod_mask - prod_id) in
-    sift_up q.keys q.paths i key path
+    let ext = top.date - (Path.leftmost path).date in
+    assert (0 <= ext);
+    let heap = q.heap in
+    (* The heap index [i] holds a free ticket. *)
+    let ticket = Array.unsafe_get heap (3 * i + 2) in
+    q.paths.(ticket) <- path;
+    sift_up heap i ext (prod : production :> int) ticket
 
-  let rec sift_down (keys : int array) (paths : path array) len i (key : int) path =
+  let rec sift_down (heap : int array) len i ext prod ticket =
     let left = (i lsl 1) + 1 in
-    if left >= len then begin
-      Array.unsafe_set keys i key;
-      Array.unsafe_set paths i path
-    end
+    if left >= len then
+      set heap i ext prod ticket
     else
-      let lkey = Array.unsafe_get keys left in
+      let l = 3 * left in
+      let lext = Array.unsafe_get heap l
+      and lprod = Array.unsafe_get heap (l + 1) in
       let right = left + 1 in
       if right >= len then begin
-        if lkey < key then begin
-          Array.unsafe_set keys i lkey;
-          Array.unsafe_set paths i (Array.unsafe_get paths left);
-          Array.unsafe_set keys left key;
-          Array.unsafe_set paths left path
+        if less lext lprod ext prod then begin
+          set heap i lext lprod (Array.unsafe_get heap (l + 2));
+          set heap left ext prod ticket
         end
-        else begin
-          Array.unsafe_set keys i key;
-          Array.unsafe_set paths i path
-        end
+        else
+          set heap i ext prod ticket
       end
       else
-        let rkey = Array.unsafe_get keys right in
-        if lkey < rkey then begin
-          if lkey < key then begin
-            Array.unsafe_set keys i lkey;
-            Array.unsafe_set paths i (Array.unsafe_get paths left);
-            sift_down keys paths len left key path
+        let r = l + 3 in
+        let rext = Array.unsafe_get heap r
+        and rprod = Array.unsafe_get heap (r + 1) in
+        if less lext lprod rext rprod then begin
+          if less lext lprod ext prod then begin
+            set heap i lext lprod (Array.unsafe_get heap (l + 2));
+            sift_down heap len left ext prod ticket
           end
-          else begin
-            Array.unsafe_set keys i key;
-            Array.unsafe_set paths i path
-          end
+          else
+            set heap i ext prod ticket
         end
         else begin
-          if rkey < key then begin
-            Array.unsafe_set keys i rkey;
-            Array.unsafe_set paths i (Array.unsafe_get paths right);
-            sift_down keys paths len right key path
+          if less rext rprod ext prod then begin
+            set heap i rext rprod (Array.unsafe_get heap (r + 2));
+            sift_down heap len right ext prod ticket
           end
-          else begin
-            Array.unsafe_set keys i key;
-            Array.unsafe_set paths i path
-          end
+          else
+            set heap i ext prod ticket
         end
 
   let discard_min q =
     let n = q.size - 1 in
     q.size <- n;
-    let paths = q.paths
-    and keys = q.keys in
-    let key = Array.unsafe_get keys n
-    and path = Array.unsafe_get paths n in
-    (* Clear popped slot so completed paths are not retained across reductions. *)
-    Array.unsafe_set paths n q.dummy_path;
-    if n > 0 then
-      sift_down keys paths n 0 key path
+    let heap = q.heap in
+    (* Release the path of the minimum entry, so it is not retained, and
+       remember its ticket. *)
+    let ticket0 = Array.unsafe_get heap 2 in
+    q.paths.(ticket0) <- q.dummy_path;
+    (* If the queue is now empty, then the heap index 0 keeps this ticket,
+       which is now free. *)
+    if n > 0 then begin
+      (* Remove the last entry; its heap index receives the free ticket. *)
+      let o = 3 * n in
+      let ext = Array.unsafe_get heap o
+      and prod = Array.unsafe_get heap (o + 1)
+      and ticket = Array.unsafe_get heap (o + 2) in
+      Array.unsafe_set heap (o + 2) ticket0;
+      (* Re-insert the last entry at the root. *)
+      sift_down heap n 0 ext prod ticket
+    end
+
 end
 
 let rec enqueue_paths queue top prod node n path =
