@@ -563,9 +563,6 @@ let statetypedef =
    that it needs and the expression [jump label] are computed at most once
    per label. *)
 
-module LabelTable =
-  Hashtbl.Make(Label)
-
 let needed_registers : label -> register list =
   let table = LabelTable.create 1023 in
   fun label ->

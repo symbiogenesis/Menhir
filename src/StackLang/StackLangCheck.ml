@@ -302,6 +302,8 @@ end
    efficiently. *)
 
 type table = {
+  (* A function that is equivalent to [lookup program]. *)
+  find : label -> typed_block;
   (* An array, indexed by [Tag.encode tag], which contains the same
      information as the map [program.states]. An entry is [None] if
      the corresponding tag does not exist. *)
@@ -328,7 +330,8 @@ let make_table program : table =
     info.(Tag.encode tag) <- Some (tag, bty)
   ) program.states;
   let mark = Bytes.make n unmarked in
-  { info; mark }
+  let find = index program in
+  { find; info; mark }
 
 (* The type-checking environment. *)
 
@@ -676,7 +679,7 @@ let rec wt_block env block0 : block =
       if block' == block then block0 else IDef (bs, block')
 
   | IJump label ->
-      let tblock = lookup env.program label in
+      let tblock = env.table.find label in
       wt_jump env "jump" tblock;
       block0
 
@@ -791,7 +794,7 @@ and wt_casetag env branches : tagbranch list =
          decreasing order of tags; this is the order in which the function
          [complete] would insert them. *)
 
-      let { info; mark } = env.table in
+      let { info; mark; _ } = env.table in
       let set c (TagSingle tag, _) = Bytes.set mark (Tag.encode tag) c in
       List.iter (set marked) branches;
       let accu = ref explicit in

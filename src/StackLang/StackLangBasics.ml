@@ -26,6 +26,10 @@ type registers = Reg.Set.t
 module Label = InternedString.Make()
 type label = Label.t
 
+(* Imperative tables whose keys are labels. *)
+
+module LabelTable = Hashtbl.Make(Label)
+
 (* -------------------------------------------------------------------------- *)
 
 (* A tag encodes a state of an LR automaton. *)
