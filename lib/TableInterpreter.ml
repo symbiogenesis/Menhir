@@ -288,11 +288,39 @@ let semantic_action_of_stack_action actions =
 
 (* -------------------------------------------------------------------------- *)
 
+(* The engine reads the tables at every step, so it is worth making each
+   read as cheap as possible. A packed integer array whose bit width is less
+   than 8 is costlier to read than a byte array (the byte must be shifted and
+   masked) and, among the tables that the engine reads, such an array is
+   necessarily small: its entries are less than 16, and they are numbers of
+   states, productions, or nonterminal symbols, or offsets into another
+   table. So, when an engine is created, [widen] converts such an array to a
+   byte array, once and for all. It leaves a wider array alone. *)
+
+(* [widen] also checks that the bit width is one that this module supports.
+   The function [unpack] below relies on this check. *)
+
+let widen ((k, s) as table : PackedIntArray.t) : PackedIntArray.t =
+  if k = 8 || k = 16 || k = 32 then
+    table
+  else if k = 1 || k = 2 || k = 4 then
+    (* The string [s] holds [8 / k] entries per character. *)
+    let n = String.length s * (8 / k) in
+    (8, String.init n (fun i -> Char.chr (PackedIntArray.unpack k s i)))
+  else
+    invalid_arg "MenhirLib.TableInterpreter.Make: unsupported bit width"
+
 (* [unpack k s i] reads the element at index [i] in the packed integer array
-   [(k, s)]. *)
+   [(k, s)], which must have gone through [widen], so [k] is 8, 16, or 32.
+   It is [PackedIntArray.unpack], with fewer cases. *)
 
 let[@inline] unpack k s i =
-  PackedIntArray.unpack k s i
+  if k = 8 then
+    PackedIntArray.get8 s i
+  else if k = 16 then
+    PackedIntArray.get16 s i
+  else
+    PackedIntArray.get32 s i
 
 (* [unpack2 dk ds ak as_ i j] reads the element at indices [i] and [j] in the
    compressed two-dimensional table whose displacement array is [(dk, ds)]
@@ -365,17 +393,22 @@ module Make (T : TableFormat.PACKED_TABLES) = struct
 
   (* ------------------------------------------------------------------------ *)
 
-  (* The tables. Each packed array is split, once and for all, into its bit
-     width and its string, so that the functions below find them in their
-     closure. *)
+  (* The tables. Each packed array is widened if necessary (see [widen]) and
+     split, once and for all, into its bit width and its string, so that the
+     functions below find them in their closure. The error bitmap is an
+     exception: it is read as it stands, one bit at a time. *)
 
-  let dr_k, dr_s = T.packed_default_reduction
-  let _, error_s = T.packed_error
-  let ad_k, ad_s = T.packed_action_displacement
-  let aa_k, aa_s = T.packed_action_data
-  let lhs_k, lhs_s = T.packed_lhs
-  let gd_k, gd_s = T.packed_goto_displacement
-  let ga_k, ga_s = T.packed_goto_data
+  let dr_k, dr_s = widen T.packed_default_reduction
+  let error_s =
+    let k, s = T.packed_error in
+    if k <> 1 then
+      invalid_arg "MenhirLib.TableInterpreter.Make: the error bitmap must have bit width 1";
+    s
+  let ad_k, ad_s = widen T.packed_action_displacement
+  let aa_k, aa_s = widen T.packed_action_data
+  let lhs_k, lhs_s = widen T.packed_lhs
+  let gd_k, gd_s = widen T.packed_goto_displacement
+  let ga_k, ga_s = widen T.packed_goto_data
   let width = T.terminal_count
   let start_productions = T.start
   let stack_action = T.stack_action
