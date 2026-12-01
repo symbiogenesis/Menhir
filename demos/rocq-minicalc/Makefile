@@ -1,16 +1,18 @@
 MENHIR            := dune exec menhir --
 MENHIRFLAGS       := --rocq --rocq-no-version-check
 
-Makefile.coq:
+Makefile.coq: _CoqProject Makefile
 	@ coq_makefile -f _CoqProject -o Makefile.coq
 
-Parser.v : Parser.vy
+Parser.v Nullable.v: %.v: %.vy
 	@ $(MENHIR) $(MENHIRFLAGS) $<
 
 ifneq ($(MAKECMDGOALS),clean)
 -include Makefile.coq
 endif
 
-.PHONY: clean
+.PHONY: test clean
+test: Tests.vo
+
 clean::
 	@ git clean -fdX
