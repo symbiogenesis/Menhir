@@ -459,13 +459,14 @@ module Make (T : TableFormat.PACKED_TABLES) = struct
 
   (* These functions are polymorphic in the type ['a] of the final semantic
      value, whereas, in [Engine], they work at type [semantic_value
-     checkpoint] and are cast afterwards by [offer] and [resume]. Here, there
-     is a single cast, in [accept], where the semantic value of the start
-     symbol is extracted out of the stack. It is safe for the reason given in
-     [Engine]: the user can obtain a checkpoint of type [t checkpoint] only
-     through an entry point in the generated sub-module [Incremental], which
-     assigns it the type [t] of the semantic value of its start symbol, or
-     from a function that preserves the type parameter. *)
+     checkpoint] and are cast afterwards by [offer] and [resume]. Here, the
+     only cast takes place where the semantic value of the start symbol is
+     extracted out of the stack, that is, in [accept] and in its counterpart
+     on the fast path. It is safe for the reason given in [Engine]: the user
+     can obtain a checkpoint of type [t checkpoint] only through an entry
+     point in the generated sub-module [Incremental], which assigns it the
+     type [t] of the semantic value of its start symbol, or from a function
+     that preserves the type parameter. *)
 
   let accept (env : 'a env) (prod : production) : 'a checkpoint =
     if log then
@@ -602,6 +603,7 @@ module Make (T : TableFormat.PACKED_TABLES) = struct
               current = cell.state
             } in
             HandlingError env
+
   (* ------------------------------------------------------------------------ *)
 
   (* The incremental interface. *)
@@ -694,6 +696,7 @@ module Make (T : TableFormat.PACKED_TABLES) = struct
       if opcode = 0b01 then
         (* This is [announce_reduce], followed with [accept] or [reduce]. *)
         if param < start_productions then
+          (* This is the cast that is discussed above. *)
           Accepted (Obj.obj stack.semv)
         else
           let stack = stack_action.(param - start_productions) stack current in
@@ -723,6 +726,7 @@ module Make (T : TableFormat.PACKED_TABLES) = struct
 
   let fast_discard read stack current =
     fast_run read (read()) stack current
+
   (* ------------------------------------------------------------------------ *)
 
   (* The loops. *)
@@ -780,19 +784,21 @@ module Make (T : TableFormat.PACKED_TABLES) = struct
     | Accepted v ->
         succeed v
 
-  let rec loop_handle_undo succeed fail read (inputneeded, checkpoint) =
+  (* [loop_handle_undo] must pass the last [InputNeeded] checkpoint to the
+     failure continuation, so it does not take the fast path, where this
+     checkpoint does not exist. The two checkpoints are two separate
+     arguments (as opposed to a pair, as in [Engine]), which saves an
+     allocation at every step. *)
+
+  let rec loop_handle_undo_ succeed fail read inputneeded checkpoint =
     match checkpoint with
     | InputNeeded env ->
         (* Update the last recorded [InputNeeded] checkpoint. *)
-        let inputneeded = checkpoint in
-        let checkpoint = discard env (read()) in
-        loop_handle_undo succeed fail read (inputneeded, checkpoint)
+        loop_handle_undo_ succeed fail read checkpoint (discard env (read()))
     | Shifting (_, env, please_discard) ->
-        let checkpoint = run env please_discard in
-        loop_handle_undo succeed fail read (inputneeded, checkpoint)
+        loop_handle_undo_ succeed fail read inputneeded (run env please_discard)
     | AboutToReduce (env, prod) ->
-        let checkpoint = reduce env prod in
-        loop_handle_undo succeed fail read (inputneeded, checkpoint)
+        loop_handle_undo_ succeed fail read inputneeded (reduce env prod)
     | HandlingError _
     | Rejected ->
         fail inputneeded checkpoint
@@ -801,7 +807,7 @@ module Make (T : TableFormat.PACKED_TABLES) = struct
 
   let loop_handle_undo succeed fail read checkpoint =
     assert (match checkpoint with InputNeeded _ -> true | _ -> false);
-    loop_handle_undo succeed fail read (checkpoint, checkpoint)
+    loop_handle_undo_ succeed fail read checkpoint checkpoint
 
   (* ------------------------------------------------------------------------ *)
 
