@@ -1,0 +1,5 @@
+(library
+  (name menhirResilient)
+  (public_name menhirLib.resilient)
+  (libraries menhirLib)
+)
