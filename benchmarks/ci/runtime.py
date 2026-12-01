@@ -303,7 +303,8 @@ def measure(executable: Path, arguments, directory: Path) -> dict:
 # The suite.
 
 
-def suite(builds: dict, work: Path, runs: int, compile_runs: int, jobs: int, selected) -> list:
+def suite(builds: dict, work: Path, runs: int, compile_runs: int, jobs: int,
+          require_identical: bool, selected) -> list:
     """Build, verify and measure. Returns the list of workload records."""
     chosen = [workload for workload in workloads() if selected(workload.id)]
     if not chosen:
@@ -346,6 +347,9 @@ def suite(builds: dict, work: Path, runs: int, compile_runs: int, jobs: int, sel
             facts["outputs_identical"] = identical(
                 directory(variant, parser) / "parser.ml" for variant in builds
             ) and identical(directory(variant, parser) / "parser.mli" for variant in builds)
+            if require_identical and not facts["outputs_identical"]:
+                raise BenchmarkError(
+                    f"parser:{parser[0]}:{parser[1]}: the builds generate different parsers")
         records.append({
             "id": f"parser:{parser[0]}:{parser[1]}",
             "suite": "runtime",

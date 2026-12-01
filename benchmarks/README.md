@@ -120,6 +120,12 @@ other, in alternating order. Tables show the median, and for a comparison the
 median of the per-pair ratios with the smallest and largest ratio in brackets.
 A change is marked ≈ when the pairs do not agree on its direction.
 
+Parser time is CPU time per token. A benchmark process makes several passes
+over its input; `ns/token` averages over all passes, and `ns/token, fastest
+pass` keeps the fastest one. The latter is much less sensitive to other
+activity on the machine, but it leaves out the major GC work that falls in
+other passes, so it complements the average and does not replace it.
+
 When the two builds produce the same executable, byte for byte (this is the
 case for the code back-end whenever both builds generate the same parser,
 because such a parser needs no runtime library), the workload is reported as

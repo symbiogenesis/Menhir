@@ -126,7 +126,8 @@ def measure(args, builds: dict, work: Path) -> list:
             builds, work / "generator", args.runs, args.require_identical, selected)
     if "runtime" in args.suites:
         workloads += runtime.suite(
-            builds, work / "runtime", args.runs, args.heavy_runs, args.jobs, selected)
+            builds, work / "runtime", args.runs, args.heavy_runs, args.jobs,
+            args.require_identical, selected)
     if "rocq" in args.suites:
         workloads += rocq.suite(
             builds, args.compcert.resolve(), work / "rocq", args.runs, args.heavy_runs,

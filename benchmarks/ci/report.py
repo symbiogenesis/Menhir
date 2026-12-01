@@ -348,7 +348,8 @@ GROUPS = (
     Group(
         "glr", "Running parsers: GLR back-end, deterministic grammars",
         "`menhir --GLR`, linked with `menhirGLR`, on the same grammars and inputs as above. "
-        "These grammars are LR(1), so the GLR parser never forks.",
+        "Menhir reports no conflict in these grammars once their precedence declarations are "
+        "applied, so the GLR parser has a single stack throughout.",
         RUNTIME, GC, headline="GLR parsers on deterministic grammars",
     ),
     Group(
