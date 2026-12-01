@@ -218,6 +218,20 @@ let () =
       ClikeGen.program r (200 * (1 + seed)))
     (run Clike.program clike_error Clike.EOF);
 
+  (* A long program whose last statement is ambiguous. The reduction of the
+     whole list of statements then takes place in nondeterministic mode, so a
+     reduction task whose extent exceeds 2^16 tokens travels through the
+     reduction queue, together with tasks whose extent is small. *)
+  group "clike-wide-extent" 1
+    (fun seed ->
+      let r = rng seed in
+      let toks = ClikeGen.program r 7000 in
+      let n = Array.length toks in
+      assert (n > 0x10000 && toks.(n - 1) = Clike.EOF);
+      Array.append (Array.sub toks 0 (n - 1))
+        Clike.[| ID 0; STAR; ID 1; SEMI; EOF |])
+    (run Clike.program clike_error Clike.EOF);
+
   (* A deterministic grammar. *)
   group "json" 400
     (fun seed ->
