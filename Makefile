@@ -145,10 +145,27 @@ handiwork:
 # that contain the expected output of every test). This command should
 # be run only when you trust that every test produces correct output.
 
-# [make promote] can *update* existing reference files, but will not
-# *create* them when they do not exist. Also, it updates *all* files;
-# it cannot be used to refresh a few specific files. Both of these
-# limitations can be worked around by using the script [promote.sh].
+# [make promote] *updates* existing reference files. With Dune 3.22 and
+# newer, it also *creates* a mandatory reference file that is missing.
+# (These versions of Dune report a missing reference file as a difference,
+# which promotion resolves by creating the file.)
+
+# [make promote] never creates an optional reference file, that is, a
+# file NAME.conflicts.exp or NAME_stripped.ml.log.exp in test/static/good.
+# When such a file is absent, a rule in fallback mode supplies an empty
+# file in the build directory, so there is no source file to promote; see
+# test/static/src/test.ml. A new optional reference file must be created
+# by hand, by copying the file NAME.conflicts or NAME_stripped.ml.log out
+# of the directory _build/default/test/static/good.
+
+# [make promote] updates *all* files; it cannot be used to refresh a few
+# specific files. The script [promote.sh] was intended to lift this
+# limitation, but does not work: it neither updates nor creates a
+# reference file.
+
+# In the directories test/static/{good,bad,merge}, the alias @test depends
+# on the alias @depend. So, [make promote] also regenerates the files
+# dune.auto there, as [make depend] does.
 
 .PHONY: promote
 promote:

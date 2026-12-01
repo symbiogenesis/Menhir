@@ -245,9 +245,14 @@ let run positive out err basenames outputs flags =
 
 (* When the file [expected] does not exist in the source tree, a failed
    comparison does not register a promotion, because the file that is compared
-   is then not a source file. (As noted in the main Makefile, [make promote]
-   does not create reference files.) A new optional reference file must be
-   created by hand, by copying the file [actual] out of the build directory. *)
+   is then the empty file that the fallback rule creates in the build
+   directory; it is not a source file. So, promotion never creates an optional
+   reference file, that is, a file [NAME.conflicts.exp] or
+   [NAME_stripped.ml.log.exp]. A new optional reference file must be created
+   by hand, by copying the file [actual] out of the directory
+   [_build/default/test/static/good]. The mandatory reference files are
+   different: as noted in the main Makefile, with Dune 3.22 and newer, when
+   one of them is missing, promotion creates it. *)
 
 let diff_optional alias expected actual =
   print (fallback_empty expected);
