@@ -1,8 +1,9 @@
+ROCQ              ?= "$(COQBIN)rocq"
 MENHIR            := dune exec menhir --
 MENHIRFLAGS       := --rocq --rocq-no-version-check
 
 Makefile.coq: _CoqProject Makefile
-	@ coq_makefile -f _CoqProject -o Makefile.coq
+	@ $(ROCQ) makefile -f _CoqProject -o Makefile.coq
 
 Parser.v Nullable.v: %.v: %.vy
 	@ $(MENHIR) $(MENHIRFLAGS) $<

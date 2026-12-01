@@ -1,3 +1,4 @@
+ROCQ              ?= "$(COQBIN)rocq"
 MENHIR            := dune exec menhir --
 MENHIRFLAGS       := --rocq --rocq-no-version-check
 
@@ -32,8 +33,8 @@ ParserMessages.ml: parserMessages.messages Parser.vy
 	@ $(MENHIR) $(MENHIRFLAGS) Parser.vy --compile-errors parserMessages.messages > ParserMessages.ml
 
 extraction/Parser.ml: Parser.v
-	@ coqc -Q . MiniCalc Parser.v
-	@ coqtop -Q . MiniCalc -batch -load-vernac-source Extraction.v
+	@ $(ROCQ) c -Q . MiniCalc Parser.v
+	@ $(ROCQ) top -Q . MiniCalc -batch -load-vernac-source Extraction.v
 
 # Rules for maintaining the .messages file.
 

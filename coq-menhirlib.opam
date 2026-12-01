@@ -16,7 +16,8 @@ install: [
   [make "-C" "coq-menhirlib" "install"]
 ]
 depends: [
-  "coq" { >= "8.13" }
+  "rocq-core" { >= "9.3.0" }
+  "rocq-stdlib" { >= "9.2.0" }
 ]
 conflicts: [
   "menhir" { != version }

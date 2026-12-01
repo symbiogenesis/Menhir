@@ -1,5 +1,7 @@
 .PHONY: all clean test
 
+ROCQ ?= "$(COQBIN)rocq"
+
 DEMOS := \
   calc \
   calc-alias \
@@ -20,7 +22,7 @@ ROCQDEMOS := \
 
 all test:
 	@ for d in $(DEMOS) ; do echo "Building $$d..." && make -C $$d --no-print-directory $@ ; done
-	@ if command -v coqc >/dev/null ; then \
+	@ if command -v $(ROCQ) >/dev/null ; then \
 	    if opam list --installed --check coq-menhirlib ; then \
 	      for d in $(ROCQDEMOS) ; do echo "Building $$d..." && make -C $$d --no-print-directory $@ ; done ; \
 	    else \
