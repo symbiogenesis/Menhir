@@ -30,7 +30,7 @@ open E
 (* This functor transforms an analysis where a stack shape is an array of
    symbols into a simpler analysis where a stack shape is just a height. *)
 
-module Height (S : SHAPE with type shape = Symbol.t array) = struct
+module Height (S : MenhirMrk.MrkAPI.SHAPE with type shape = Symbol.t array) = struct
   include S
   let show_shape height =
     Printf.sprintf "%d" height
@@ -46,7 +46,7 @@ end
 
 (* This functor prints the results of an analysis to an output channel. *)
 
-module Print (S : SHAPE with type node := Lr1.node) = struct
+module Print (S : MenhirMrk.MrkAPI.SHAPE with type node := Lr1.node) = struct
 
   open S
   open G

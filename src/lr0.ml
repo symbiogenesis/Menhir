@@ -50,7 +50,9 @@ let () =
 
 (* Construct the LR(0) automaton. *)
 
-include LR0Construction.Make(Grammar)
+module Core = LR0Construction.Make(Grammar)
+include (Core : MenhirMrk.MrkAPI.LR0 with module G := Grammar)
+module G = Grammar
 
 let () =
   Report.log (getA 1)

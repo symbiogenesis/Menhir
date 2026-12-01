@@ -8,9 +8,10 @@
   (libraries
     base
     front
+    menhir.mrk
     menhirLib
     menhirGLR
     menhirSdk
   )
-  (flags :standard -open Base -open Front -open MenhirSdk)
+  (flags :standard -open Base -open Front -open MenhirSdk -open MenhirMrk)
 )

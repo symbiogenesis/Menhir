@@ -9,7 +9,6 @@
 (******************************************************************************)
 
 open Channels
-open MiddleAPI
 open Grammar
 
 (* -------------------------------------------------------------------------- *)
@@ -135,8 +134,8 @@ let () =
    which in OCaml today must be encoded in an ugly way. *)
 
 module type AUTOMATON =
-  LR1_AUTOMATON with module Lr0 = Lr0
-                 and type node = A2.node
+  MenhirMrk.MrkAPI.LR1_AUTOMATON with module Lr0 = A2.Lr0
+                                  and type node = A2.node
 
 let a3, severe_reduction_conflicts =
   if Settings.enabled_GLR then
@@ -218,8 +217,12 @@ let () =
 
 (* This is us. *)
 
-module  Final = A5
-include Final
+module Final = A5
+include (Final : MenhirMrk.MrkAPI.LR1_AUTOMATON
+  with module Lr0 := Lr0
+   and type node = Final.node
+   and type t = Final.t)
+module Lr0 = Lr0
 include Fix.Numbering.Operations(Final)
 
 let print node =

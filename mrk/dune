@@ -1,0 +1,10 @@
+;; The library MenhirMrk is built here.
+
+(library
+  (public_name menhir.mrk)
+  (name menhirMrk)
+  (libraries
+    base
+  )
+  (flags :standard -open Base)
+)
