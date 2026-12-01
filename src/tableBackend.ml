@@ -65,11 +65,8 @@ let fold_entry f accu =
 
 (* Conventional names for modules, exceptions, record fields, functions. *)
 
-let make_engine_table =
-  runtimelib ^ ".TableInterpreter.MakeEngineTable"
-
 let make_engine =
-  runtimelib ^ ".Engine.Make"
+  runtimelib ^ ".TableInterpreter.Make"
 
 let make_symbol =
   runtimelib ^ ".InspectionTableInterpreter.Symbols"
@@ -405,25 +402,35 @@ let default_reduction node =
 
 (* Generate the table definitions. *)
 
+(* The tables that the LR engine consults are exposed: that is, in addition
+   to an accessor function, the packed array itself is published. This
+   yields a module that has signature [TableFormat.PACKED_TABLES]. *)
+
+let expose =
+  true
+
 let action, marshal_error =
   let rows = Lr1.init action_row in
-  let action = marshal_2D_sparse_rows "action" "action" ~width:action_width rows in
-  let marshal_error = prepare_2D_bitmap "error" "error" ~width:action_width rows in
+  let action =
+    marshal_2D_sparse_rows ~expose "action" "action" ~width:action_width rows in
+  let marshal_error =
+    prepare_2D_bitmap ~expose "error" "error" ~width:action_width rows in
   action, marshal_error
 
 let goto =
-  marshal_2D_sparse_rows "goto" "goto" ~width:Nonterminal.n (Lr1.init goto_row)
+  marshal_2D_sparse_rows ~expose "goto" "goto" ~width:Nonterminal.n
+    (Lr1.init goto_row)
 
 let error =
   marshal_error ()
 
 let default_reduction =
-  marshal_1D_array "default reduction" "default_reduction" @@
+  marshal_1D_array ~expose "default reduction" "default_reduction" @@
   Lr1.init @@ fun node ->
   default_reduction node
 
 let lhs =
-  marshal_1D_array "left-hand side" "lhs" @@
+  marshal_1D_array ~expose "left-hand side" "lhs" @@
   Production.init @@ fun prod ->
   Nonterminal.encode (Production.nt prod)
 
@@ -885,10 +892,10 @@ let program =
 
     SIModuleDef (interpreter_submodule_name, MStruct (
 
-      (* Apply the functor [TableInterpreter.MakeEngineTable] to the tables. *)
-      SIModuleDef (et, MApp (MVar make_engine_table, MVar tables)) ::
-      (* Apply the functor [Engine.Make] to obtain an engine. *)
-      SIModuleDef (ti, MApp (MVar make_engine, MVar et)) ::
+      (* Apply the functor [TableInterpreter.Make] to the tables to obtain
+         an engine. Including it defines (among other things) the sub-module
+         [ET], a view of the tables as an [EngineTypes.TABLE]. *)
+      SIModuleDef (ti, MApp (MVar make_engine, MVar tables)) ::
       SIInclude (MVar ti) ::
 
       (* Optionally generate the inspection API. *)

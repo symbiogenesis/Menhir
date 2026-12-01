@@ -273,3 +273,539 @@ module MakeEngineTable (T : TableFormat.TABLES) = struct
   end
 
 end
+
+(* -------------------------------------------------------------------------- *)
+
+(* [unpack k s i] reads the element at index [i] in the packed integer array
+   [(k, s)]. *)
+
+let[@inline] unpack k s i =
+  PackedIntArray.unpack k s i
+
+(* [unpack2 dk ds ak as_ i j] reads the element at indices [i] and [j] in the
+   compressed two-dimensional table whose displacement array is [(dk, ds)]
+   and whose data array is [(ak, as_)]. It is [RowDisplacementDecode.get],
+   specialized for packed integer arrays. *)
+
+let[@inline] unpack2 dk ds ak as_ (i : int) (j : int) : int =
+  unpack ak as_ (RowDisplacementDecode.decode (unpack dk ds i) + j)
+
+(* -------------------------------------------------------------------------- *)
+
+(* The functor [Make] builds an LR engine out of the parse tables. It has the
+   same observable behavior as [Engine.Make (MakeEngineTable (T))]. That is
+   its specification.
+
+   The difference lies in speed. [Engine.Make] is parameterized over an
+   abstract description of the automaton, so (unless the OCaml compiler
+   specializes this functor application, which only flambda can do) every
+   table lookup that it performs goes through several calls to unknown
+   functions: a continuation-passing-style function in [MakeEngineTable],
+   which calls an accessor function in the generated code, which calls a
+   continuation. Here, the tables are known to be packed integer arrays, so
+   they are read in line, and the engine is written in direct style. The only
+   unknown functions that remain are [token2terminal], [token2value], the
+   semantic actions, and the token supplier.
+
+   The functions that do not participate in the main loop are inherited from
+   [Engine.Make], so they are the same by construction. *)
+
+module Make (T : TableFormat.PACKED_TABLES) = struct
+
+  module ET = MakeEngineTable (T)
+
+  (* The reference engine. *)
+
+  module G = Engine.Make (ET)
+
+  open EngineTypes
+
+  type position = Lexing.position
+
+  type state = int
+  type token = T.token
+  type semantic_value = Obj.t
+  type production = int
+
+  exception Error = T.Error
+
+  type 'a env =
+      (state, semantic_value, token) EngineTypes.env
+
+  type 'a checkpoint =
+    | InputNeeded of 'a env
+    | Shifting of 'a env * 'a env * bool
+    | AboutToReduce of 'a env * production
+    | HandlingError of 'a env
+    | Accepted of 'a
+    | Rejected
+
+  type strategy =
+    [ `Legacy | `Simplified ]
+
+  type supplier =
+    unit -> token * position * position
+
+  let log = ET.log
+  module Log = ET.Log
+
+  (* ------------------------------------------------------------------------ *)
+
+  (* The tables. Each packed array is split, once and for all, into its bit
+     width and its string, so that the functions below find them in their
+     closure. *)
+
+  let dr_k, dr_s = T.packed_default_reduction
+  let _, error_s = T.packed_error
+  let ad_k, ad_s = T.packed_action_displacement
+  let aa_k, aa_s = T.packed_action_data
+  let lhs_k, lhs_s = T.packed_lhs
+  let gd_k, gd_s = T.packed_goto_displacement
+  let ga_k, ga_s = T.packed_goto_data
+  let width = T.terminal_count
+  let start_productions = T.start
+  let semantic_action = T.semantic_action
+  let token2terminal = T.token2terminal
+  let token2value = T.token2value
+  let error_terminal = T.error_terminal
+  let error_value = ET.error_value
+
+  (* The table lookups are written in line in the functions below, as opposed
+     to being wrapped in local functions, because (without flambda) the OCaml
+     compiler does not inline a function that has free variables. They read
+     as follows:
+
+     - [unpack dr_k dr_s s] is [T.default_reduction s].
+       It is 0 if the state [s] has no default reduction
+       and [1 + prod] if it has a default reduction of production [prod].
+
+     - [PackedIntArray.get1 error_s (width * s + t)] is [T.error s t].
+       It is 1 if the state [s] has an action on the terminal symbol [t]
+       and 0 if it has none.
+
+     - [unpack2 ad_k ad_s aa_k aa_s s t] is [T.action s t].
+       It can be consulted only if [T.error s t] is 1. Its two least
+       significant bits are an opcode: 0b10 means shift and discard the
+       current token; 0b11 means shift without discarding; 0b01 means
+       reduce. The remaining bits are the target state or the production.
+
+     - [unpack2 gd_k gd_s ga_k ga_s s (unpack lhs_k lhs_s prod) - 1] is
+       [ET.goto_prod s prod], the target of the transition out of [s]
+       labeled with the left-hand side of [prod].
+
+     This mirrors [MakeEngineTable] above. *)
+
+  (* ------------------------------------------------------------------------ *)
+
+  (* The following group of functions is [Engine.Make]'s group of the same
+     names, in direct style. Each function produces a checkpoint. The reader
+     is referred to [Engine] for explanations. *)
+
+  (* These functions are polymorphic in the type ['a] of the final semantic
+     value, whereas, in [Engine], they work at type [semantic_value
+     checkpoint] and are cast afterwards by [offer] and [resume]. Here, there
+     is a single cast, in [accept], where the semantic value of the start
+     symbol is extracted out of the stack. It is safe for the reason given in
+     [Engine]: the user can obtain a checkpoint of type [t checkpoint] only
+     through an entry point in the generated sub-module [Incremental], which
+     assigns it the type [t] of the semantic value of its start symbol, or
+     from a function that preserves the type parameter. *)
+
+  let rec run : 'a . 'a env -> bool -> 'a checkpoint =
+    fun env please_discard ->
+      if log then
+        Log.state env.current;
+      if please_discard then
+        InputNeeded env
+      else
+        check_for_default_reduction env
+
+  and discard : 'a . 'a env -> token * position * position -> 'a checkpoint =
+    fun env triple ->
+      if log then begin
+        let (token, startp, endp) = triple in
+        Log.lookahead_token (token2terminal token) startp endp
+      end;
+      let env = { env with error = false; triple } in
+      check_for_default_reduction env
+
+  and check_for_default_reduction : 'a . 'a env -> 'a checkpoint =
+    fun env ->
+      let code = unpack dr_k dr_s env.current in
+      if code = 0 then
+        check_for_error_token env
+      else
+        announce_reduce env (code - 1)
+
+  and check_for_error_token : 'a . 'a env -> 'a checkpoint =
+    fun env ->
+      if env.error then begin
+        if log then
+          Log.resuming_error_handling();
+        HandlingError env
+      end
+      else
+        let (token, _, _) = env.triple in
+        let terminal = token2terminal token in
+        let s = env.current in
+        if PackedIntArray.get1 error_s (width * s + terminal) = 1 then
+          let action = unpack2 ad_k ad_s aa_k aa_s s terminal in
+          let opcode = action land 0b11
+          and param = action lsr 2 in
+          if opcode >= 0b10 then
+            (* 0b10 : shift/discard *)
+            (* 0b11 : shift/nodiscard *)
+            shift env (opcode = 0b10) terminal (token2value token) param
+          else
+            (* 0b01 : reduce *)
+            (* 0b00 : cannot happen *)
+            announce_reduce env param
+        else
+          initiate env
+
+  and shift : 'a . 'a env -> bool -> int -> semantic_value -> state -> 'a checkpoint =
+    fun env please_discard terminal value s' ->
+      if log then
+        Log.shift terminal s';
+      let (_, startp, endp) = env.triple in
+      let stack = {
+        state = env.current;
+        semv = value;
+        startp;
+        endp;
+        next = env.stack;
+      } in
+      let new_env = { env with stack; current = s' } in
+      Shifting (env, new_env, please_discard)
+
+  and announce_reduce : 'a . 'a env -> production -> 'a checkpoint =
+    fun env prod ->
+      if prod < start_productions then
+        accept env prod
+      else
+        AboutToReduce (env, prod)
+
+  and reduce : 'a . 'a env -> production -> 'a checkpoint =
+    fun env prod ->
+      if log then
+        Log.reduce_or_accept prod;
+      let stack = semantic_action.(prod - start_productions) env in
+      let current =
+        unpack2 gd_k gd_s ga_k ga_s stack.state (unpack lhs_k lhs_s prod) - 1
+      in
+      let env = { env with stack; current } in
+      run env false
+
+  and accept : 'a . 'a env -> production -> 'a checkpoint =
+    fun env prod ->
+      if log then
+        Log.reduce_or_accept prod;
+      (* This is the cast that is discussed above. *)
+      Accepted (Obj.obj env.stack.semv)
+
+  and initiate : 'a . 'a env -> 'a checkpoint =
+    fun env ->
+      if log then
+        Log.initiating_error_handling();
+      let env = { env with error = true } in
+      HandlingError env
+
+  and error : 'a . strategy -> 'a env -> 'a checkpoint =
+    fun strategy env ->
+      assert env.error;
+      let s = env.current in
+      if PackedIntArray.get1 error_s (width * s + error_terminal) = 1 then
+        let action = unpack2 ad_k ad_s aa_k aa_s s error_terminal in
+        let opcode = action land 0b11
+        and param = action lsr 2 in
+        if opcode >= 0b10 then begin
+          (* This state is capable of shifting the [error] token. *)
+          if log then
+            Log.handling_error env.current;
+          let please_discard =
+            match strategy with
+            | `Legacy -> (opcode = 0b10)
+            | `Simplified -> false
+          in
+          shift env please_discard error_terminal error_value param
+        end
+        else begin
+          (* This state is capable of performing a reduction on [error]. *)
+          if log then
+            Log.handling_error env.current;
+          match strategy with
+          | `Legacy ->
+              reduce env param
+          | `Simplified ->
+              announce_reduce env param
+        end
+      else
+        (* This state is unable to handle errors. *)
+        match strategy with
+        | `Simplified ->
+            Rejected
+        | `Legacy ->
+            let cell = env.stack in
+            let next = cell.next in
+            if next == cell then
+              Rejected
+            else
+              let env = { env with
+                stack = next;
+                current = cell.state
+              } in
+              HandlingError env
+
+  (* ------------------------------------------------------------------------ *)
+
+  (* The incremental interface. *)
+
+  (* The initial checkpoint is built by the reference engine, which knows
+     how to construct an initial environment. It is always [InputNeeded _].
+     If logging is enabled, then [G.start] has logged the initial state. *)
+
+  let start (s : state) (initial : position) : 'a checkpoint =
+    match G.start s initial with
+    | G.InputNeeded env ->
+        InputNeeded env
+    | _ ->
+        assert false
+
+  let offer : 'a . 'a checkpoint ->
+                   token * position * position ->
+                   'a checkpoint
+  = fun checkpoint triple ->
+    match checkpoint with
+    | InputNeeded env ->
+        discard env triple
+    | _ ->
+        invalid_arg "offer expects InputNeeded"
+
+  let resume : 'a . ?strategy:strategy -> 'a checkpoint -> 'a checkpoint =
+  fun ?(strategy=`Legacy) checkpoint ->
+    match checkpoint with
+    | HandlingError env ->
+        error strategy env
+    | Shifting (_, env, please_discard) ->
+        run env please_discard
+    | AboutToReduce (env, prod) ->
+        reduce env prod
+    | _ ->
+        invalid_arg "resume expects HandlingError | Shifting | AboutToReduce"
+
+  let lexer_lexbuf_to_supplier =
+    G.lexer_lexbuf_to_supplier
+
+  (* ------------------------------------------------------------------------ *)
+
+  (* The fast path. *)
+
+  (* [fast_discard read stack current] requests a token from the supplier
+     [read], then runs the automaton, starting in the state [current] with
+     the stack [stack], until the automaton either accepts or detects a
+     syntax error. It returns the checkpoint [Accepted _] or [HandlingError
+     _] that the above functions would produce at this point if they were
+     driven by a loop that calls [offer] whenever it sees [InputNeeded _] and
+     [resume] whenever it sees [Shifting _] or [AboutToReduce _], starting
+     from a checkpoint [InputNeeded env] where [env.stack] is [stack] and
+     [env.current] is [current].
+
+     The intermediate checkpoints are not allocated. An environment is not
+     allocated either, except when a semantic action is called. This is
+     possible because, during such a run, the [error] flag is false, and the
+     last token is not needed in between two semantic actions, so the state
+     of the automaton boils down to the triple of [triple], [stack], and
+     [current].
+
+     These functions do not log, so they must not be used when [log] is
+     true. *)
+
+  let rec fast_discard :
+    'a . supplier -> (state, semantic_value) stack -> state -> 'a checkpoint
+  = fun read stack current ->
+      (* This is [discard]. *)
+      fast_run read (read()) stack current
+
+  and fast_run :
+    'a . supplier -> token * position * position ->
+         (state, semantic_value) stack -> state -> 'a checkpoint
+  = fun read triple stack current ->
+      (* This is [check_for_default_reduction]. *)
+      let code = unpack dr_k dr_s current in
+      if code <> 0 then
+        fast_reduce read triple stack current (code - 1)
+      else
+        (* This is [check_for_error_token]. *)
+        let (token, _, _) = triple in
+        let terminal = token2terminal token in
+        if PackedIntArray.get1 error_s (width * current + terminal) = 1 then
+          let action = unpack2 ad_k ad_s aa_k aa_s current terminal in
+          let opcode = action land 0b11
+          and param = action lsr 2 in
+          if opcode >= 0b10 then begin
+            (* This is [shift], followed with [run]. *)
+            let (_, startp, endp) = triple in
+            let stack = {
+              state = current;
+              semv = token2value token;
+              startp;
+              endp;
+              next = stack;
+            } in
+            if opcode = 0b10 then
+              fast_discard read stack param
+            else
+              fast_run read triple stack param
+          end
+          else
+            fast_reduce read triple stack current param
+        else
+          (* This is [initiate]. *)
+          HandlingError { error = true; triple; stack; current }
+
+  and fast_reduce :
+    'a . supplier -> token * position * position ->
+         (state, semantic_value) stack -> state -> production -> 'a checkpoint
+  = fun read triple stack current prod ->
+      (* This is [announce_reduce], followed with [accept] or [reduce]. *)
+      if prod < start_productions then
+        Accepted (Obj.obj stack.semv)
+      else
+        let env = { error = false; triple; stack; current } in
+        let stack = semantic_action.(prod - start_productions) env in
+        let current =
+          unpack2 gd_k gd_s ga_k ga_s stack.state (unpack lhs_k lhs_s prod) - 1
+        in
+        fast_run read triple stack current
+
+  (* ------------------------------------------------------------------------ *)
+
+  (* The loops. *)
+
+  (* Each of the following loops is the loop of the same name in [Engine], as
+     it stood before it was optimized there: it calls [offer] and [resume]
+     (here, the functions that these two functions call) until the parser
+     stops. The only difference is that, when a token is needed and logging
+     is disabled, the fast path is taken until the parser accepts or detects
+     an error. Because every [InputNeeded] checkpoint leads there, the fast
+     path is left only when an error is being handled, and is entered again
+     when a token is needed. *)
+
+  let rec loop_ strategy read checkpoint =
+    match checkpoint with
+    | InputNeeded env ->
+        if log then
+          loop_ strategy read (discard env (read()))
+        else
+          loop_ strategy read (fast_discard read env.stack env.current)
+    | Shifting (_, env, please_discard) ->
+        loop_ strategy read (run env please_discard)
+    | AboutToReduce (env, prod) ->
+        loop_ strategy read (reduce env prod)
+    | HandlingError env ->
+        loop_ strategy read (error strategy env)
+    | Accepted v ->
+        v
+    | Rejected ->
+        raise Error
+
+  let loop : 'a . ?strategy:strategy -> supplier -> 'a checkpoint -> 'a =
+    fun ?(strategy=`Legacy) read checkpoint ->
+      loop_ strategy read checkpoint
+
+  let entry strategy (s : state) lexer lexbuf : semantic_value =
+    let initial = lexbuf.Lexing.lex_curr_p in
+    loop_ strategy (lexer_lexbuf_to_supplier lexer lexbuf) (start s initial)
+
+  let rec loop_handle succeed fail read checkpoint =
+    match checkpoint with
+    | InputNeeded env ->
+        if log then
+          loop_handle succeed fail read (discard env (read()))
+        else
+          loop_handle succeed fail read
+            (fast_discard read env.stack env.current)
+    | Shifting (_, env, please_discard) ->
+        loop_handle succeed fail read (run env please_discard)
+    | AboutToReduce (env, prod) ->
+        loop_handle succeed fail read (reduce env prod)
+    | HandlingError _
+    | Rejected ->
+        fail checkpoint
+    | Accepted v ->
+        succeed v
+
+  let rec loop_handle_undo succeed fail read (inputneeded, checkpoint) =
+    match checkpoint with
+    | InputNeeded env ->
+        (* Update the last recorded [InputNeeded] checkpoint. *)
+        let inputneeded = checkpoint in
+        let checkpoint = discard env (read()) in
+        loop_handle_undo succeed fail read (inputneeded, checkpoint)
+    | Shifting (_, env, please_discard) ->
+        let checkpoint = run env please_discard in
+        loop_handle_undo succeed fail read (inputneeded, checkpoint)
+    | AboutToReduce (env, prod) ->
+        let checkpoint = reduce env prod in
+        loop_handle_undo succeed fail read (inputneeded, checkpoint)
+    | HandlingError _
+    | Rejected ->
+        fail inputneeded checkpoint
+    | Accepted v ->
+        succeed v
+
+  let loop_handle_undo succeed fail read checkpoint =
+    assert (match checkpoint with InputNeeded _ -> true | _ -> false);
+    loop_handle_undo succeed fail read (checkpoint, checkpoint)
+
+  (* ------------------------------------------------------------------------ *)
+
+  let rec shifts checkpoint =
+    match checkpoint with
+    | Shifting (env, _, _) ->
+        Some env
+    | AboutToReduce (env, prod) ->
+        shifts (reduce env prod)
+    | HandlingError _ ->
+        None
+    | InputNeeded _
+    | Accepted _
+    | Rejected ->
+        assert false
+
+  let acceptable checkpoint token pos =
+    let triple = (token, pos, pos) in
+    let checkpoint = offer checkpoint triple in
+    match shifts checkpoint with
+    | None      -> false
+    | Some _env -> true
+
+  (* ------------------------------------------------------------------------ *)
+
+  (* The functions that inspect or transform an environment do not depend on
+     the type of checkpoints. They are inherited from the reference engine. *)
+
+  type 'a lr1state =
+      state
+
+  type element = G.element =
+    | Element: 'a lr1state * 'a * position * position -> element
+
+  let number = G.number
+  let production_index = G.production_index
+  let find_production = G.find_production
+  let top = G.top
+  let pop_many = G.pop_many
+  let get = G.get
+  let current_state_number = G.current_state_number
+  let equal = G.equal
+  let positions = G.positions
+  let env_has_default_reduction = G.env_has_default_reduction
+  let state_has_default_reduction = G.state_has_default_reduction
+  let pop = G.pop
+  let force_reduction = G.force_reduction
+
+  let input_needed (env : 'a env) : 'a checkpoint =
+    InputNeeded env
+
+end

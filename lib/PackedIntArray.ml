@@ -183,29 +183,37 @@ let[@inline] get32 (s : string) (i : int) : int =
   let j = 4 * i in
   (((read s j lsl 8) + read s (j + 1)) lsl 8 + read s (j + 2)) lsl 8 + read s (j + 3)
 
-(* [get] is now commented out, as it is no longer used. Only its specialized
-   variants are used. This is in principle faster (though we have not found
-   a significant difference in practice).
+(* [unpack k s i] returns the integer stored in the packed array [(k, s)] at
+   index [i]. It dispatches on the bit width [k], which costs a few
+   well-predicted conditional branches; the bit widths that large tables
+   typically have are tested first. *)
+
+(* The specialized variants above are faster, and are preferred when the bit
+   width is statically known, which is the case in the code that Menhir
+   generates. This function is useful when a packed array is a piece of data
+   that is passed to a function that cannot know its bit width in advance,
+   as is the case in [TableInterpreter.Make]. *)
+
+let[@inline] unpack (k : int) (s : string) (i : int) : int =
+  if k = 8 then
+    get8 s i
+  else if k = 16 then
+    get16 s i
+  else if k = 4 then
+    get4 s i
+  else if k = 2 then
+    get2 s i
+  else if k = 1 then
+    get1 s i
+  else begin
+    assert (k = 32); (* 64 bits unlikely, not supported *)
+    get32 s i
+  end
 
 (* [get t i] returns the integer stored in the packed array [t] at index [i]. *)
 
 (* Together, [pack] and [get] satisfy the following property: if the index [i]
    is within bounds, then [get (pack a) i] equals [a.(i)]. *)
 
-let get ((k, s) : t) (i : int) : int =
-  match k with
-  | 1 ->
-      get1 s i
-  | 2 ->
-      get2 s i
-  | 4 ->
-      get4 s i
-  | 8 ->
-      get8 s i
-  | 16 ->
-      get16 s i
-  | _ ->
-      assert (k = 32); (* 64 bits unlikely, not supported *)
-      get32 s i
-
- *)
+let[@inline] get ((k, s) : t) (i : int) : int =
+  unpack k s i

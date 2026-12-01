@@ -32,12 +32,14 @@ type t =
    savings. *)
 val pack: int array -> t
 
-(* [get] is now commented out, as it is no longer used.
 (**[get t i] returns the integer stored in the packed array [t] at index [i].
    Together, [pack] and [get] satisfy the following property: if the index [i]
-   is within bounds, then [get (pack a) i] equals [a.(i)]. *)
+   is within bounds, then [get (pack a) i] equals [a.(i)]. The bit width of
+   [t] must be at most 32. *)
 val get: t -> int -> int
- *)
+
+(**[unpack k s i] is [get (k, s) i]. *)
+val unpack: int -> string -> int -> int
 
 (**[get1 s i] returns the integer stored in the packed array [s] at index [i].
    It assumes (and does not check) that the array's bit width is [1]. The

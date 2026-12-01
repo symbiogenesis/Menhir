@@ -111,3 +111,47 @@ module type TABLES = sig
   val trace: (string array * string array) option
 
 end
+
+(**This signature extends {!TABLES} with direct access to the packed
+   representation of the tables that the LR engine consults at every step.
+   It is used as an argument to [TableInterpreter.Make].
+
+   Each of the values below is the packed integer array that underlies the
+   accessor function of the same name in {!TABLES}. For instance,
+   [default_reduction i] is the element found at index [i] in the packed
+   array [packed_default_reduction], and [action i j] is found in
+   [packed_action_data] at the index obtained by adding [j] to the decoded
+   displacement found at index [i] in [packed_action_displacement]; see
+   {!RowDisplacementDecode}. The bit width of each array is the one that
+   [PackedIntArray.pack] has chosen, so it can be 1, 2, 4, 8, 16, or 32.
+
+   Publishing the data, as opposed to just the accessor functions, allows
+   the engine to read a table without calling a function that it does not
+   statically know. *)
+module type PACKED_TABLES = sig
+
+  include TABLES
+
+  (**The default reduction table. *)
+  val packed_default_reduction: PackedIntArray.t
+
+  (**The error bitmap. Its bit width is 1. Its rows have width
+     [terminal_count] and are laid out one after another, so the bit that
+     corresponds to state [s] and terminal [t] is found at index
+     [terminal_count * s + t]. *)
+  val packed_error: PackedIntArray.t
+
+  (**The displacement table and the data table that together form the
+     compressed action table. *)
+  val packed_action_displacement: PackedIntArray.t
+  val packed_action_data: PackedIntArray.t
+
+  (**The table that maps a production to its left-hand side. *)
+  val packed_lhs: PackedIntArray.t
+
+  (**The displacement table and the data table that together form the
+     compressed goto table. *)
+  val packed_goto_displacement: PackedIntArray.t
+  val packed_goto_data: PackedIntArray.t
+
+end

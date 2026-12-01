@@ -11,6 +11,20 @@ let check_decode rows table =
     List.iter (fun (j, value) -> assert (get i j = value)) row
   ) rows
 
+module P = MenhirLib.PackedIntArray
+
+(* [check_packed_decode rows table] checks that a compressed table whose two
+   components have been packed can be decoded by reading the packed arrays.
+   This is how [MenhirLib.TableInterpreter.Make] reads the action and goto
+   tables. *)
+
+let check_packed_decode rows (displacement, data) =
+  let displacement = P.pack displacement and data = P.pack data in
+  let get = MenhirLib.RowDisplacementDecode.get P.get P.get (displacement, data) in
+  Array.iteri (fun i row ->
+    List.iter (fun (j, value) -> assert (get i j = value)) row
+  ) rows
+
 let check cols rows =
   let dense = Array.map (fun row ->
     let values = Array.make cols absent in
@@ -22,7 +36,56 @@ let check cols rows =
   assert (fast = RowDisplacementEncode.compress insignificant absent dense);
   assert (classic = RowDisplacementEncodeClassic.compress insignificant absent dense);
   check_decode rows fast;
-  check_decode rows classic
+  check_decode rows classic;
+  check_packed_decode rows fast;
+  check_packed_decode rows classic
+
+(* [check_packed a] checks that every element of the array [a] can be read
+   back out of [PackedIntArray.pack a], both through the generic accessors,
+   which dispatch on the bit width, and through the accessor that is
+   specialized for this bit width. *)
+
+let check_packed expected_width a =
+  let (k, s) as packed = P.pack a in
+  assert (k = expected_width);
+  let specialized =
+    match k with
+    | 1 -> P.get1
+    | 2 -> P.get2
+    | 4 -> P.get4
+    | 8 -> P.get8
+    | 16 -> P.get16
+    | 32 -> P.get32
+    | _ -> assert false
+  in
+  Array.iteri (fun i v ->
+    assert (P.get packed i = v);
+    assert (P.unpack k s i = v);
+    assert (specialized s i = v)
+  ) a
+
+let () =
+  let rng = Random.State.make [| 1975 |] in
+  List.iter (fun (width, bound) ->
+    (* Lengths that are not a multiple of the number of entries per byte
+       exercise the padding of the last byte. An entry that is wider than a
+       byte spans several characters of the string. *)
+    for length = 0 to 67 do
+      let a = Array.init length (fun _ -> Random.State.int rng bound) in
+      (* Force the expected bit width by including the largest value. *)
+      if length > 0 then begin
+        a.(Random.State.int rng length) <- bound - 1;
+        check_packed width a
+      end
+      else
+        check_packed 1 a
+    done;
+    (* The extreme values, in every position within a byte. *)
+    check_packed width (Array.init 16 (fun i -> if i mod 3 = 0 then bound - 1 else 0));
+    check_packed width (Array.make 9 (bound - 1))
+  ) [ 1, 2; 2, 4; 4, 16; 8, 256; 16, 65536; 32, 0x3FFFFFFF ];
+  (* Values that need more than 16 bits are packed in 32 bits. *)
+  check_packed 32 [| 0; 65536; 0x3FFFFFFF; 1; 0x12345678 land 0x3FFFFFFF |]
 
 let () =
   check 0 [||];
