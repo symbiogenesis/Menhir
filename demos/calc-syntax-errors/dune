@@ -97,11 +97,20 @@
 
 ;; Tests.
 
+;; The input file is passed to the program under its plain name, as opposed
+;; to %{dep:...}, whose expansion is spelled ./calc00.in by Dune 3.24 and
+;; newer. The program repeats this name in its error messages, so it appears
+;; in the expected output.
+
 (rule
-  (with-outputs-to calc00.out
-  (with-accepted-exit-codes 0
-    (run ./calc.exe %{dep:calc00.in})
-)))
+  (target calc00.out)
+  (deps calc00.in)
+  (action
+    (with-outputs-to calc00.out
+    (with-accepted-exit-codes 0
+      (run ./calc.exe calc00.in)
+  )))
+)
 
 (rule
   (alias test)
@@ -109,10 +118,14 @@
 )
 
 (rule
-  (with-outputs-to calc01.out
-  (with-accepted-exit-codes 1
-    (run ./calc.exe %{dep:calc01.in})
-)))
+  (target calc01.out)
+  (deps calc01.in)
+  (action
+    (with-outputs-to calc01.out
+    (with-accepted-exit-codes 1
+      (run ./calc.exe calc01.in)
+  )))
+)
 
 (rule
   (alias test)
@@ -120,10 +133,14 @@
 )
 
 (rule
-  (with-outputs-to calc02.out
-  (with-accepted-exit-codes 1
-    (run ./calc.exe %{dep:calc02.in})
-)))
+  (target calc02.out)
+  (deps calc02.in)
+  (action
+    (with-outputs-to calc02.out
+    (with-accepted-exit-codes 1
+      (run ./calc.exe calc02.in)
+  )))
+)
 
 (rule
   (alias test)
@@ -131,10 +148,14 @@
 )
 
 (rule
-  (with-outputs-to calc03.out
-  (with-accepted-exit-codes 1
-    (run ./calc.exe %{dep:calc03.in})
-)))
+  (target calc03.out)
+  (deps calc03.in)
+  (action
+    (with-outputs-to calc03.out
+    (with-accepted-exit-codes 1
+      (run ./calc.exe calc03.in)
+  )))
+)
 
 (rule
   (alias test)
@@ -142,10 +163,14 @@
 )
 
 (rule
-  (with-outputs-to calc04.out
-  (with-accepted-exit-codes 1
-    (run ./calc.exe %{dep:calc04.in})
-)))
+  (target calc04.out)
+  (deps calc04.in)
+  (action
+    (with-outputs-to calc04.out
+    (with-accepted-exit-codes 1
+      (run ./calc.exe calc04.in)
+  )))
+)
 
 (rule
   (alias test)
@@ -153,10 +178,14 @@
 )
 
 (rule
-  (with-outputs-to calc05.out
-  (with-accepted-exit-codes 1
-    (run ./calc.exe %{dep:calc05.in})
-)))
+  (target calc05.out)
+  (deps calc05.in)
+  (action
+    (with-outputs-to calc05.out
+    (with-accepted-exit-codes 1
+      (run ./calc.exe calc05.in)
+  )))
+)
 
 (rule
   (alias test)
@@ -164,10 +193,14 @@
 )
 
 (rule
-  (with-outputs-to calc06.out
-  (with-accepted-exit-codes 1
-    (run ./calc.exe %{dep:calc06.in})
-)))
+  (target calc06.out)
+  (deps calc06.in)
+  (action
+    (with-outputs-to calc06.out
+    (with-accepted-exit-codes 1
+      (run ./calc.exe calc06.in)
+  )))
+)
 
 (rule
   (alias test)
@@ -175,10 +208,14 @@
 )
 
 (rule
-  (with-outputs-to calc07.out
-  (with-accepted-exit-codes 1
-    (run ./calc.exe %{dep:calc07.in})
-)))
+  (target calc07.out)
+  (deps calc07.in)
+  (action
+    (with-outputs-to calc07.out
+    (with-accepted-exit-codes 1
+      (run ./calc.exe calc07.in)
+  )))
+)
 
 (rule
   (alias test)
