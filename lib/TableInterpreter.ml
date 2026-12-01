@@ -620,64 +620,64 @@ module Make (T : TableFormat.PACKED_TABLES) = struct
      These functions do not log, so they must not be used when [log] is
      true. *)
 
-  let rec fast_discard :
-    'a . supplier -> (state, semantic_value) stack -> state -> 'a checkpoint
-  = fun read stack current ->
-      (* This is [discard]. *)
-      fast_run read (read()) stack current
-
-  and fast_run :
+  let rec fast_run :
     'a . supplier -> token * position * position ->
          (state, semantic_value) stack -> state -> 'a checkpoint
   = fun read triple stack current ->
-      (* This is [check_for_default_reduction]. *)
-      let code = unpack dr_k dr_s current in
-      if code <> 0 then
-        fast_reduce read triple stack current (code - 1)
-      else
-        (* This is [check_for_error_token]. *)
-        let (token, _, _) = triple in
-        let terminal = token2terminal token in
-        if PackedIntArray.get1 error_s (width * current + terminal) = 1 then
-          let action = unpack2 ad_k ad_s aa_k aa_s current terminal in
-          let opcode = action land 0b11
-          and param = action lsr 2 in
-          if opcode >= 0b10 then begin
-            (* This is [shift], followed with [run]. *)
-            let (_, startp, endp) = triple in
-            let stack = {
-              state = current;
-              semv = token2value token;
-              startp;
-              endp;
-              next = stack;
-            } in
-            if opcode = 0b10 then
-              fast_discard read stack param
-            else
-              fast_run read triple stack param
-          end
-          else
-            fast_reduce read triple stack current param
+      (* Determine which action must be taken. It is encoded in the same way
+         as an entry in the action table, so that a default reduction and a
+         reduction that is found in the action table are dealt with by the
+         same code below. The code 0, which does not appear in the action
+         table, indicates an error. *)
+      let action =
+        (* This is [check_for_default_reduction]. *)
+        let code = unpack dr_k dr_s current in
+        if code <> 0 then
+          ((code - 1) lsl 2) lor 0b01
         else
-          (* This is [initiate]. *)
-          HandlingError { error = true; triple; stack; current }
-
-  and fast_reduce :
-    'a . supplier -> token * position * position ->
-         (state, semantic_value) stack -> state -> production -> 'a checkpoint
-  = fun read triple stack current prod ->
-      (* This is [announce_reduce], followed with [accept] or [reduce]. *)
-      if prod < start_productions then
-        Accepted (Obj.obj stack.semv)
+          (* This is [check_for_error_token]. *)
+          let (token, _, _) = triple in
+          let terminal = token2terminal token in
+          if PackedIntArray.get1 error_s (width * current + terminal) = 1 then
+            unpack2 ad_k ad_s aa_k aa_s current terminal
+          else
+            0
+      in
+      let opcode = action land 0b11
+      and param = action lsr 2 in
+      if opcode = 0b01 then
+        (* This is [announce_reduce], followed with [accept] or [reduce]. *)
+        if param < start_productions then
+          Accepted (Obj.obj stack.semv)
+        else
+          let env = { error = false; triple; stack; current } in
+          let stack = semantic_action.(param - start_productions) env in
+          let current =
+            unpack2 gd_k gd_s ga_k ga_s stack.state (unpack lhs_k lhs_s param) - 1
+          in
+          fast_run read triple stack current
+      else if opcode >= 0b10 then begin
+        (* This is [shift], followed with [run]. *)
+        let (token, startp, endp) = triple in
+        let stack = {
+          state = current;
+          semv = token2value token;
+          startp;
+          endp;
+          next = stack;
+        } in
+        if opcode = 0b10 then
+          (* This is [discard]. *)
+          fast_run read (read()) stack param
+        else
+          fast_run read triple stack param
+      end
       else
-        let env = { error = false; triple; stack; current } in
-        let stack = semantic_action.(prod - start_productions) env in
-        let current =
-          unpack2 gd_k gd_s ga_k ga_s stack.state (unpack lhs_k lhs_s prod) - 1
-        in
-        fast_run read triple stack current
+        (* This is [initiate]. *)
+        HandlingError { error = true; triple; stack; current }
 
+  let fast_discard read stack current =
+    fast_run read (read()) stack current
   (* ------------------------------------------------------------------------ *)
 
   (* The loops. *)
