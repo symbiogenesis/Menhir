@@ -240,6 +240,76 @@ Definition reduce_ok :=
     | Default_reduce_act p => valid_for_reduce s p
     end.
 
+Local Derive is_valid_for_reduce
+SuchThat (forall s p, IsValidator (valid_for_reduce s p) (is_valid_for_reduce s p))
+As valid_for_reduce_is_validator.
+Proof. subst is_valid_for_reduce. instantiate (1:=fun _ _ => _). intros; apply _. Qed.
+
+(** A state can reduce the same production on several lookaheads. Its
+    stack and goto checks depend only on the state and production. *)
+Local Definition cached_reduction (previous : option production) p :=
+  match previous with
+  | Some q => compare_eqb q p
+  | None => false
+  end.
+
+Local Fixpoint check_lookahead_reductions s
+  (actions : forall t : terminal, lookahead_action t)
+  (previous : option production) (terminals : list terminal) : bool :=
+  match terminals with
+  | [] => true
+  | t :: rest =>
+    match actions t with
+    | Reduce_act p =>
+      if cached_reduction previous p then
+        check_lookahead_reductions s actions previous rest
+      else
+        if is_valid_for_reduce s p then
+          check_lookahead_reductions s actions (Some p) rest
+        else false
+    | _ => check_lookahead_reductions s actions previous rest
+    end
+  end.
+
+Local Lemma check_lookahead_reductions_correct s actions terminals previous :
+  (forall p, previous = Some p -> is_valid_for_reduce s p = true) ->
+  check_lookahead_reductions s actions previous terminals =
+  forallb (fun t => match actions t with
+                    | Reduce_act p => is_valid_for_reduce s p
+                    | _ => true
+                    end) terminals.
+Proof.
+  revert previous. induction terminals as [|t rest IH]=> previous Hprevious //=.
+  destruct (actions t) as [target Htarget|p|]; try now apply IH.
+  case Hcached: (cached_reduction previous p).
+  - have Hp : is_valid_for_reduce s p = true.
+    { destruct previous as [q|]=>//. apply compare_eqb_iff in Hcached.
+      subst q. now apply Hprevious. }
+    rewrite Hp /=. now apply IH.
+  - case Hp: (is_valid_for_reduce s p)=>//=.
+    apply IH. by intros q [= <-].
+Qed.
+
+Local Definition check_reductions (_ : unit) :=
+  forallb (fun s =>
+    match action_table s with
+    | Lookahead_act actions => check_lookahead_reductions s actions None all_list
+    | Default_reduce_act p => is_valid_for_reduce s p
+    end) all_list.
+
+Local Instance reduce_ok_is_validator : IsValidator reduce_ok (check_reductions ()) | 0.
+Proof.
+  unfold reduce_ok, check_reductions.
+  apply is_validator_forall_finite=> s.
+  destruct (action_table s) as [p|actions].
+  - apply valid_for_reduce_is_validator.
+  - rewrite (@check_lookahead_reductions_correct s actions all_list None);
+      [intros p H; discriminate H|].
+    apply is_validator_forall_finite=> t.
+    destruct (actions t); try apply is_validator_true.
+    apply valid_for_reduce_is_validator.
+Qed.
+
 (** The automaton is safe **)
 Definition safe :=
   shift_head_symbs /\ goto_head_symbs /\ shift_past_state /\
