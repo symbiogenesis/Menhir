@@ -135,7 +135,7 @@ let has_edge node edge =
    deterministic mode; it is known that there is a unique way of growing this
    path with [n] edges. *)
 let rec unique_path node n path =
-  assert (node == Path.leftmost path);
+  if debug then assert (node == Path.leftmost path);
   if n = 0 then
     path
   else begin

@@ -31,10 +31,16 @@ module[@inline] Make (T : TABLES) = struct
     let length = T.length
     let lhs = T.lhs
 
-    let[@inline] action prod =
+    (* This function must have three parameters. If it took just [prod] and
+       returned a semantic action, then a call [action prod input path] in
+       the functor [GLR.Make], where the arity of [action] is unknown, would
+       apply the semantic action to its two arguments one at a time, and
+       would allocate a closure in the process. *)
+
+    let action prod input path =
       (* Indexing into the array [T.semantic_action] is off by [T.start],
          because the start productions do not have entries in this array. *)
-      T.semantic_action.(prod - T.start)
+      T.semantic_action.(prod - T.start) input path
 
     let print _prod =
       "<cannot show production>"
