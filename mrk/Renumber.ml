@@ -53,6 +53,24 @@ include GraphNumberingRec.ForNumberedType(A)(G)
   (* encode : A.node -> int *)
   (* decode : int -> A.node *)
 
+(* The function [encode] defined above consults a memoization table, twice.
+   Yet, because the type of nodes is unchanged, every access to a table
+   indexed by nodes, in every later phase, goes through [encode]. So, we
+   tabulate it in an array indexed by the old node numbers, where an
+   unreachable node is mapped to -1. If [encode] is applied to an unreachable
+   node, we fall back on the original function, which fails. *)
+
+let renumbering : int array =
+  let renumbering = Array.make A.n (-1) in
+  for i = 0 to n - 1 do
+    renumbering.(A.encode (decode i)) <- i
+  done;
+  renumbering
+
+let encode (node : A.node) : int =
+  let i = renumbering.(A.encode node) in
+  if i >= 0 then i else encode node
+
 (* -------------------------------------------------------------------------- *)
 
 (* Diagnostics. *)
