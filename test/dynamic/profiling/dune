@@ -1,0 +1,8 @@
+(ocamllex (modules lexer))
+
+(menhir
+  (modules parser)
+  (flags --profiling profile.out))
+
+(test
+  (name test))
