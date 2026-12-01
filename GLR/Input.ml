@@ -114,22 +114,35 @@ let create lexer lexbuf =
    any position would do. *)
 
 let[@inline never] new_chunk input c =
-  let size = if c = 0 then initial_chunk_size else chunk_size in
-  let chunk = Array.make size input.initp in
-  let spine = input.spine in
-  let n = Array.length spine in
-  let spine =
-    if c < n then spine
-    else begin
-      let spine' = Array.make (if n = 0 then 4 else 2 * n) [||] in
-      Array.blit spine 0 spine' 0 n;
-      input.spine <- spine';
-      spine'
-    end
-  in
-  spine.(c) <- chunk;
-  input.chunk <- chunk;
-  chunk
+  let p = input.initp in
+  if c = 0 then begin
+    (* The first chunk and the spine are allocated here by array literals,
+       not by [Array.make], which is a call to a C function: this makes a
+       measurable difference when the input is just a few tokens long. The
+       length of this chunk is [initial_chunk_size]. *)
+    let chunk = [| p; p; p; p; p; p; p; p |] in
+    assert (Array.length chunk = initial_chunk_size);
+    input.spine <- [| chunk; [||]; [||]; [||] |];
+    input.chunk <- chunk;
+    chunk
+  end
+  else begin
+    let chunk = Array.make chunk_size p in
+    let spine = input.spine in
+    let n = Array.length spine in
+    let spine =
+      if c < n then spine
+      else begin
+        let spine' = Array.make (2 * n) [||] in
+        Array.blit spine 0 spine' 0 n;
+        input.spine <- spine';
+        spine'
+      end
+    in
+    spine.(c) <- chunk;
+    input.chunk <- chunk;
+    chunk
+  end
 
 (* [grow_first_chunk input] doubles the length of the first chunk. This
    chunk is full, and has not reached its full size yet. *)
