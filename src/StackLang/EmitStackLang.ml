@@ -331,6 +331,45 @@ let print addr =
         sprintf "stop_%s" s
   ))
 
+(* [print] is invoked every time a [jump] instruction is emitted, that is,
+   many more times than there are addresses. Because it involves several
+   calls to [sprintf], we memoize it. To this end, we map every address to a
+   distinct integer key. *)
+
+let key addr : int =
+  let bit mode =
+    match mode with NormalMode -> 0 | ErrorHandlingMode -> 1
+  in
+  match addr with
+  | Run (mode, s) ->
+      5 * (2 * Lr1.encode s + bit mode)
+  | Reduce (mode, prod) ->
+      5 * (2 * Production.encode prod + bit mode) + 1
+  | Goto (mode, nt) ->
+      5 * (2 * Nonterminal.encode nt + bit mode) + 2
+  | ActGoto (mode, prod) ->
+      5 * (2 * Production.encode prod + bit mode) + 3
+  | Stop s ->
+      5 * (2 * Lr1.encode s) + 4
+
+module KeyTable =
+  Hashtbl.Make(struct
+    type t = int
+    let equal (k1 : int) (k2 : int) = (k1 = k2)
+    let hash (k : int) = k
+  end)
+
+let print : address -> label =
+  let table = KeyTable.create 1023 in
+  fun addr ->
+    let k = key addr in
+    try
+      KeyTable.find table k
+    with Not_found ->
+      let label = print addr in
+      KeyTable.add table k label;
+      label
+
 let jump addr =
   jump (print addr)
 
