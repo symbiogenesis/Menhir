@@ -245,79 +245,261 @@ SuchThat (forall s p, IsValidator (valid_for_reduce s p) (is_valid_for_reduce s 
 As valid_for_reduce_is_validator.
 Proof. subst is_valid_for_reduce. instantiate (1:=fun _ _ => _). intros; apply _. Qed.
 
-(** A state can reduce the same production on several lookaheads. Its
-    stack and goto checks depend only on the state and production. *)
-Local Definition cached_reduction (previous : option production) p :=
-  match previous with
-  | Some q => compare_eqb q p
-  | None => false
+(** Pre-filtered state sets for each predicate in [past_state_of_state s]
+    so prefix checks and reduction goto checks scan only matching states. *)
+Local Definition past_lists_of_state (s : state) : list (list state) :=
+  map (fun f => filter f all_list) (past_state_of_state s).
+
+Local Fixpoint is_prefix_pred_lists
+  (l1 : list (state -> bool)) (l2 : list (list state)) : bool :=
+  match l1, l2 with
+  | [], _ => true
+  | f1 :: q1, xs2 :: q2 =>
+    (forallb f1 xs2 && is_prefix_pred_lists q1 q2)%bool
+  | _ :: _, [] => false
   end.
 
-Local Fixpoint check_lookahead_reductions s
+Local Lemma is_prefix_pred_lists_correct l1 l2 :
+  is_prefix_pred_lists l1 (map (fun f => filter f all_list) l2) = true ->
+  prefix_pred l1 l2.
+Proof.
+  revert l2. induction l1 as [|f1 q1 IH]=> l2 Hpref /=.
+  - constructor.
+  - destruct l2 as [|f2 q2]=> //=.
+    move: Hpref => /andb_prop [/forallb_forall H1 /IH H2].
+    constructor; [|exact H2].
+    intros x. destruct (f2 x) eqn:Hf2; [|reflexivity].
+    apply H1. apply filter_In. split; [apply all_list_forall|exact Hf2].
+Qed.
+
+Local Definition is_prefix_pred_from_state_lists
+  (l : list (state -> bool)) (s : state) (past_lists : list (list state)) : bool :=
+  match l with
+  | [] => true
+  | p :: tail => (p s && is_prefix_pred_lists tail past_lists)%bool
+  end.
+
+Local Lemma is_prefix_pred_from_state_lists_correct l s :
+  is_prefix_pred_from_state_lists l s (past_lists_of_state s) = true ->
+  prefix_pred l (head_states_of_state s).
+Proof.
+  destruct l as [|p tail] => /=.
+  - intros _. constructor.
+  - move=> /andb_prop [Hp Htail]. constructor.
+    + intros x. unfold singleton_state_pred.
+      destruct (compare s x) eqn:Heq => //=.
+      apply compare_eq in Heq. now subst x.
+    + now apply is_prefix_pred_lists_correct.
+Qed.
+
+Local Definition goto_ok (prod : production) (state_new : state) : bool :=
+  let nt := prod_lhs prod in
+  match goto_table state_new nt with
+  | None =>
+    match state_new with
+    | Init i => compare_eqb nt (start_nt i)
+    | Ninit _ => false
+    end
+  | Some _ => true
+  end.
+
+Local Lemma goto_ok_correct prod state_new :
+  goto_ok prod state_new = true ->
+  match goto_table state_new (prod_lhs prod) with
+  | None =>
+    match state_new with
+    | Init i => prod_lhs prod = start_nt i
+    | Ninit _ => False
+    end
+  | _ => True
+  end.
+Proof.
+  unfold goto_ok.
+  destruct (goto_table state_new (prod_lhs prod)) as [[s2 Hs2]|] => //.
+  destruct state_new as [i|nis] => //.
+  apply compare_eqb_iff.
+Qed.
+
+Local Fixpoint states_after_pop (to_pop : list symbol) (past_lists : list (list state)) : list state :=
+  match to_pop, past_lists with
+  | [], xs :: _ => xs
+  | _ :: rest, _ :: pl_rest => states_after_pop rest pl_rest
+  | _, [] => all_list
+  end.
+
+Local Lemma state_valid_after_pop_in_states_after_pop state_new to_pop past :
+  state_valid_after_pop state_new to_pop past ->
+  In state_new (states_after_pop to_pop (map (fun f => filter f all_list) past)).
+Proof.
+  induction 1; cbn [states_after_pop map].
+  - apply filter_In. split; [apply all_list_forall|assumption].
+  - destruct sl; cbn [states_after_pop]; apply all_list_forall.
+  - assumption.
+Qed.
+
+Local Definition check_valid_for_reduce
+  (s : state) (heads : list symbol) (past_lists : list (list state)) (prod : production) : bool :=
+  let rhs := prod_rhs_rev prod in
+  (is_prefix rhs heads &&
+   match rhs with
+   | [] => goto_ok prod s
+   | _ :: rest => forallb (goto_ok prod) (states_after_pop rest past_lists)
+   end)%bool.
+
+Local Lemma check_valid_for_reduce_correct s prod :
+  check_valid_for_reduce s (head_symbs_of_state s) (past_lists_of_state s) prod = true ->
+  valid_for_reduce s prod.
+Proof.
+  unfold check_valid_for_reduce, valid_for_reduce.
+  move=> /andb_prop [Hpref Hgoto].
+  split; [now apply (prefix_is_validator _ _)|].
+  intros state_new Hpop.
+  destruct (prod_rhs_rev prod) as [|st rest] eqn:Hrhs.
+  - inversion Hpop; subst.
+    unfold singleton_state_pred in *.
+    destruct (compare s state_new) eqn:Heq; try discriminate.
+    apply compare_eq in Heq. subst state_new.
+    now apply goto_ok_correct.
+  - inversion Hpop; subst.
+    move: Hgoto => /forallb_forall Hforall.
+    apply goto_ok_correct, Hforall.
+    now apply state_valid_after_pop_in_states_after_pop.
+Qed.
+
+(** Check actions across lookaheads in one scan, caching validated reductions. *)
+Local Fixpoint check_lookahead_actions
+  (s : state) (heads : list symbol) (past_lists : list (list state))
   (actions : forall t : terminal, lookahead_action t)
-  (previous : option production) (terminals : list terminal) : bool :=
+  (seen : list production) (terminals : list terminal) : bool :=
   match terminals with
   | [] => true
   | t :: rest =>
     match actions t with
+    | Shift_act s2 _ =>
+      if (is_prefix (past_symb_of_non_init_state s2) heads &&
+          is_prefix_pred_from_state_lists (past_state_of_non_init_state s2) s past_lists)%bool
+      then check_lookahead_actions s heads past_lists actions seen rest
+      else false
     | Reduce_act p =>
-      if cached_reduction previous p then
-        check_lookahead_reductions s actions previous rest
-      else
-        if is_valid_for_reduce s p then
-          check_lookahead_reductions s actions (Some p) rest
-        else false
-    | _ => check_lookahead_reductions s actions previous rest
+      if existsb (compare_eqb p) seen then
+        check_lookahead_actions s heads past_lists actions seen rest
+      else if check_valid_for_reduce s heads past_lists p then
+        check_lookahead_actions s heads past_lists actions (p :: seen) rest
+      else false
+    | Fail_act =>
+      check_lookahead_actions s heads past_lists actions seen rest
     end
   end.
 
-Local Lemma check_lookahead_reductions_correct s actions terminals previous :
-  (forall p, previous = Some p -> is_valid_for_reduce s p = true) ->
-  check_lookahead_reductions s actions previous terminals =
-  forallb (fun t => match actions t with
-                    | Reduce_act p => is_valid_for_reduce s p
-                    | _ => true
-                    end) terminals.
+Local Lemma check_lookahead_actions_correct s actions seen terminals :
+  (forall p, In p seen -> valid_for_reduce s p) ->
+  check_lookahead_actions s (head_symbs_of_state s) (past_lists_of_state s) actions seen terminals = true ->
+  forall t, In t terminals ->
+    match actions t with
+    | Shift_act s2 _ =>
+      prefix (past_symb_of_non_init_state s2) (head_symbs_of_state s) /\
+      prefix_pred (past_state_of_non_init_state s2) (head_states_of_state s)
+    | Reduce_act p => valid_for_reduce s p
+    | Fail_act => True
+    end.
 Proof.
-  revert previous. induction terminals as [|t rest IH]=> previous Hprevious //=.
-  destruct (actions t) as [target Htarget|p|]; try now apply IH.
-  case Hcached: (cached_reduction previous p).
-  - have Hp : is_valid_for_reduce s p = true.
-    { destruct previous as [q|]=>//. apply compare_eqb_iff in Hcached.
-      subst q. now apply Hprevious. }
-    rewrite Hp /=. now apply IH.
-  - case Hp: (is_valid_for_reduce s p)=>//=.
-    apply IH. by intros q [= <-].
+  revert seen. induction terminals as [|t rest IH]=> seen Hseen Hcheck t0 Ht0.
+  - contradiction.
+  - cbn [check_lookahead_actions] in Hcheck.
+    destruct (actions t) as [s2 H2|p|] eqn:Hact.
+    + destruct (is_prefix _ _ && is_prefix_pred_from_state_lists _ _ _)%bool eqn:Hsh; [|discriminate].
+      destruct Ht0 as [<-|Ht0].
+      * rewrite Hact. move: Hsh => /andb_prop [Hsym Hst].
+        split; [now apply (prefix_is_validator _ _)|now apply is_prefix_pred_from_state_lists_correct].
+      * exact (IH seen Hseen Hcheck t0 Ht0).
+    + destruct (existsb (compare_eqb p) seen) eqn:Hexists.
+      * destruct Ht0 as [<-|Ht0].
+        -- rewrite Hact. apply existsb_exists in Hexists as [q [Hin Heq]].
+           apply compare_eqb_iff in Heq. subst q. exact (Hseen p Hin).
+        -- exact (IH seen Hseen Hcheck t0 Ht0).
+      * destruct (check_valid_for_reduce s (head_symbs_of_state s) (past_lists_of_state s) p) eqn:Hred; [|discriminate].
+        have Hp : valid_for_reduce s p by exact (check_valid_for_reduce_correct _ _ Hred).
+        destruct Ht0 as [<-|Ht0].
+        -- rewrite Hact. exact Hp.
+        -- apply (IH (p :: seen)); [|exact Hcheck|exact Ht0].
+           intros q [<-|Hq]; [exact Hp|exact (Hseen q Hq)].
+    + destruct Ht0 as [<-|Ht0].
+      * rewrite Hact. exact I.
+      * exact (IH seen Hseen Hcheck t0 Ht0).
 Qed.
 
-Local Definition check_reductions (_ : unit) :=
-  forallb (fun s =>
-    match action_table s with
-    | Lookahead_act actions => check_lookahead_reductions s actions None all_list
-    | Default_reduce_act p => is_valid_for_reduce s p
+Local Definition check_goto_state (s : state) (heads : list symbol) (past_lists : list (list state)) : bool :=
+  forallb (fun nt =>
+    match goto_table s nt with
+    | Some (exist _ s2 _) =>
+      (is_prefix (past_symb_of_non_init_state s2) heads &&
+       is_prefix_pred_from_state_lists (past_state_of_non_init_state s2) s past_lists)%bool
+    | None => true
     end) all_list.
 
-Local Instance reduce_ok_is_validator : IsValidator reduce_ok (check_reductions ()) | 0.
-Proof.
-  unfold reduce_ok, check_reductions.
-  apply is_validator_forall_finite=> s.
-  destruct (action_table s) as [p|actions].
-  - apply valid_for_reduce_is_validator.
-  - rewrite (@check_lookahead_reductions_correct s actions all_list None);
-      [intros p H; discriminate H|].
-    apply is_validator_forall_finite=> t.
-    destruct (actions t); try apply is_validator_true.
-    apply valid_for_reduce_is_validator.
-Qed.
+Local Definition check_state (s : state) : bool :=
+  let heads := head_symbs_of_state s in
+  let past_lists := past_lists_of_state s in
+  (match action_table s with
+   | Lookahead_act actions => check_lookahead_actions s heads past_lists actions [] all_list
+   | Default_reduce_act p => check_valid_for_reduce s heads past_lists p
+   end && check_goto_state s heads past_lists)%bool.
 
 (** The automaton is safe **)
 Definition safe :=
   shift_head_symbs /\ goto_head_symbs /\ shift_past_state /\
   goto_past_state /\ reduce_ok.
 
-Derive is_safe
-SuchThat (IsValidator safe (is_safe ()))
-As safe_is_validator.
-Proof. subst is_safe. instantiate (1:=fun _ => _). apply _. Qed.
+Definition is_safe (_ : unit) : bool :=
+  forallb check_state all_list.
+
+Lemma safe_is_validator : IsValidator safe (is_safe ()).
+Proof.
+  unfold safe, is_safe.
+  move=> /forallb_forall Hstates.
+  have Hact : forall s,
+    match action_table s with
+    | Lookahead_act actions => forall t,
+      match actions t with
+      | Shift_act s2 _ =>
+        prefix (past_symb_of_non_init_state s2) (head_symbs_of_state s) /\
+        prefix_pred (past_state_of_non_init_state s2) (head_states_of_state s)
+      | Reduce_act p => valid_for_reduce s p
+      | Fail_act => True
+      end
+    | Default_reduce_act p => valid_for_reduce s p
+    end.
+  { intros s.
+    have Hcheck : check_state s = true by apply Hstates, all_list_forall.
+    unfold check_state in Hcheck.
+    move: Hcheck => /andb_prop [Ha _].
+    destruct (action_table s) as [p|actions].
+    - now apply check_valid_for_reduce_correct.
+    - intros t. apply (check_lookahead_actions_correct s actions [] all_list ltac:(contradiction) Ha t (all_list_forall _)). }
+  have Hgoto : forall s nt,
+    match goto_table s nt with
+    | Some (exist _ s2 _) =>
+      prefix (past_symb_of_non_init_state s2) (head_symbs_of_state s) /\
+      prefix_pred (past_state_of_non_init_state s2) (head_states_of_state s)
+    | None => True
+    end.
+  { intros s nt.
+    have Hcheck : check_state s = true by apply Hstates, all_list_forall.
+    unfold check_state, check_goto_state in Hcheck.
+    move: Hcheck => /andb_prop [_ /forallb_forall Hg].
+    specialize (Hg nt (all_list_forall _)).
+    destruct (goto_table s nt) as [[s2 H2]|]; [|exact I].
+    move: Hg => /andb_prop [Hsym Hst].
+    split; [now apply (prefix_is_validator _ _)|now apply is_prefix_pred_from_state_lists_correct]. }
+  repeat split.
+  - intros s. specialize (Hact s). destruct (action_table s) as [p|actions]; [exact I|].
+    intros t. specialize (Hact t). now destruct (actions t) as [s2 H2|p|]; [destruct Hact| |].
+  - intros s nt. specialize (Hgoto s nt). now destruct (goto_table s nt) as [[s2 H2]|]; [destruct Hgoto|].
+  - intros s. specialize (Hact s). destruct (action_table s) as [p|actions]; [exact I|].
+    intros t. specialize (Hact t). now destruct (actions t) as [s2 H2|p|]; [destruct Hact| |].
+  - intros s nt. specialize (Hgoto s nt). now destruct (goto_table s nt) as [[s2 H2]|]; [destruct Hgoto|].
+  - intros s. specialize (Hact s). destruct (action_table s) as [p|actions]; [exact Hact|].
+    intros t. specialize (Hact t). now destruct (actions t).
+Qed.
 
 End Make.
