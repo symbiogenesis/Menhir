@@ -41,7 +41,51 @@ let[@inline] output_char f c =
   fprintf f "%c" c
 
 let[@inline] output_string f s =
-  fprintf f "%s" s
+  output_substring f s 0 (String.length s)
+
+let escape_buf =
+  Bytes.create 4096
+
+let output_escaped_string f s =
+  output_char f '"';
+  let len = String.length s in
+  let pos = ref 0 in
+  let flush () =
+    let p = !pos in
+    if p > 0 then begin
+      output_substring f (Bytes.unsafe_to_string escape_buf) 0 p;
+      pos := 0
+    end
+  in
+  let put c =
+    Bytes.unsafe_set escape_buf !pos c;
+    incr pos
+  in
+  for i = 0 to len - 1 do
+    if !pos + 4 > 4096 then flush ();
+    let c = String.unsafe_get s i in
+    match c with
+    | '"' | '\\' ->
+        put '\\'; put c
+    | '\n' ->
+        put '\\'; put 'n'
+    | '\t' ->
+        put '\\'; put 't'
+    | '\r' ->
+        put '\\'; put 'r'
+    | '\b' ->
+        put '\\'; put 'b'
+    | ' ' .. '~' ->
+        put c
+    | _ ->
+        let n = Char.code c in
+        put '\\';
+        put (Char.unsafe_chr (48 + n / 100));
+        put (Char.unsafe_chr (48 + (n / 10) mod 10));
+        put (Char.unsafe_chr (48 + n mod 10))
+  done;
+  flush ();
+  output_char f '"'
 
 let[@inline] flush f =
   fprintf f "%!"
@@ -492,7 +536,7 @@ and exprk k f e =
         else
           fprintf f "(%d)" k
     | EStringConst s ->
-        fprintf f "\"%s\"" (String.escaped s)
+        output_escaped_string f s
     | ETuple [] ->
         assert false
     | ETuple [ e ] ->

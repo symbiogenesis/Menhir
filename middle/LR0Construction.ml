@@ -52,6 +52,14 @@ end) : sig
      transitions. *)
   val closure: state -> state
 
+  (**[closure_explore state] computes the symbolic closure of [state]
+     directly into its reverse reduction map and transition map without
+     allocating intermediate [Item.Map.t] trees. *)
+  val closure_explore:
+    Item.Set.t ->
+    (int -> L.t) ->
+    L.t ProductionMap.t * L.t Item.Map.t SymbolMap.t
+
 end = struct
 
   (* The precomputation builds the LR(0) nondeterministic automaton. This is
@@ -76,6 +84,9 @@ end = struct
 
       item: Item.t;
         (**Each node represents an item. *)
+
+      kind: Item.kind;
+        (**Precomputed classification of [item]. *)
 
       constant: L.t;
         (**A constant lookahead set that is transmitted along every outgoing
@@ -108,6 +119,7 @@ end = struct
 
   let init prod pos : node =
     let item = Item.import (prod, pos) in
+    let kind = Item.classify item in
     (* The lookahead set that is transmitted through an epsilon transition
        is the FIRST set of the remainder of the source item, plus, if that
        is nullable, the lookahead set of the source item. *)
@@ -123,7 +135,7 @@ end = struct
     and predecessors = []
     and lookahead = L.empty
     in
-    { item; constant; transmits; transitions; mark; predecessors; lookahead }
+    { item; kind; constant; transmits; transitions; mark; predecessors; lookahead }
 
   let mapping : Production.t -> node array =
     Production.tabulate @@ fun prod ->
@@ -162,85 +174,107 @@ end = struct
      [LoopDetection] detects and rejects cycles, so we can be assured at
      this point that no such cycle exists. *)
 
-  (* Closure computation. *)
+  (* Closure computation helpers shared between [closure] and [closure_explore]. *)
 
-  let closure (items : state) : state =
-
-    (* Explore the graph forwards, starting from these items. Marks are used
-       to tell which nodes have been visited. Build a list of all visited
-       nodes; this is in fact the list of all items in the closure.
-
-       At initial nodes and when reaching a node through a transition,
-       record a lookahead set.
-
-       When we reach a node through a transition that transmits the
-       lookahead set found at its source, record its source, so as to
-       allow re-traversing this transition backwards (below). *)
-
+  let close_nodes seeds : node list =
     let this = Mark.fresh() in
     let nodes = ref [] in
 
     let rec visit father transmits toks node =
       if Mark.same node.mark this then begin
-        (* Node has been visited already. *)
         node.lookahead <- L.union toks node.lookahead;
         if transmits then
           node.predecessors <- father :: node.predecessors
       end
       else begin
-        (* Node is new. *)
         node.predecessors <- if transmits then [ father ] else [];
         node.lookahead <- toks;
         follow node
       end
 
+    and visit_list father transmits toks = function
+      | [] -> ()
+      | node :: rest ->
+          visit father transmits toks node;
+          visit_list father transmits toks rest
+
     and follow node =
       node.mark <- this;
       nodes := node :: !nodes;
-      List.iter
-        (visit node node.transmits node.constant)
-        node.transitions
+      visit_list node node.transmits node.constant node.transitions
 
     in
 
-    Item.Map.iter (fun item toks ->
-      let node = item2node item in
-      visit node (* dummy! *) false toks node
-    ) items;
+    seeds visit;
 
-    let nodes =
-      !nodes in
-
-    (* Explore the graph of transmitting transitions backwards. By
-       hypothesis, it is acyclic, so this is a topological walk.
-       Lookahead sets are inherited through transitions. *)
-
+    let nodes = !nodes in
     let this = Mark.fresh() in
 
     let rec walk node =
       if not (Mark.same node.mark this) then begin
-        (* Node is new. *)
         node.mark <- this;
-        (* Explore all predecessors and merge their lookahead
-           sets into the current node's own lookahead set. *)
-        node.predecessors |> List.iter @@ fun predecessor ->
-        walk predecessor;
-        node.lookahead <- L.union predecessor.lookahead node.lookahead
+        walk_preds node node.predecessors
       end
+    and walk_preds node = function
+      | [] -> ()
+      | predecessor :: rest ->
+          walk predecessor;
+          node.lookahead <- L.union predecessor.lookahead node.lookahead;
+          walk_preds node rest
     in
 
     List.iter walk nodes;
+    nodes
 
-    (* Done. Produce a mapping of items to lookahead sets.
-       Clear all transient fields so as to reduce pressure
-       on the GC -- this does not make much difference. *)
-
+  let closure (items : state) : state =
+    let nodes =
+      close_nodes (fun visit ->
+        Item.Map.iter (fun item toks ->
+          let node = item2node item in
+          visit node (* dummy! *) false toks node
+        ) items
+      )
+    in
     List.fold_left (fun closure node ->
       node.predecessors <- [];
       let closure = Item.Map.add node.item node.lookahead closure in
       node.lookahead <- L.empty;
       closure
     ) Item.Map.empty nodes
+
+  let closure_explore (items : Item.Set.t) (var_of_index : int -> L.t) =
+    let nodes =
+      close_nodes (fun visit ->
+        let (_ : int) =
+          Item.Set.fold (fun item i ->
+            let node = item2node item in
+            visit node (* dummy! *) false (var_of_index i) node;
+            i + 1
+          ) items 0
+        in
+        ()
+      )
+    in
+    let rec collect rev_reds trans = function
+      | [] ->
+          (rev_reds, trans)
+      | node :: rest ->
+          let ts = node.lookahead in
+          node.predecessors <- [];
+          node.lookahead <- L.empty;
+          match node.kind with
+          | Item.Reduce prod ->
+              assert (not (ProductionMap.mem prod rev_reds));
+              collect (ProductionMap.add prod ts rev_reds) trans rest
+          | Item.Shift (symbol, item') ->
+              let sub =
+                try SymbolMap.find symbol trans
+                with Not_found -> Item.Map.empty
+              in
+              let trans = SymbolMap.add symbol (Item.Map.add item' ts sub) trans in
+              collect rev_reds trans rest
+    in
+    collect ProductionMap.empty SymbolMap.empty nodes
 
 end (* Closure *)
 
@@ -272,11 +306,15 @@ module SymbolicLookahead = struct
   let empty =
     constant TerminalSet.empty
 
-  let union (ts1, vars1) ((ts2, vars2) as s2) =
-    let ts = TerminalSet.union ts1 ts2
-    and vars = VarSet.union vars1 vars2 in
-    if ts2 == ts && vars2 == vars then s2 else
-    (ts, vars)
+  let union ((ts1, vars1) as s1) ((ts2, vars2) as s2) =
+    if s1 == s2 || (TerminalSet.is_empty ts1 && VarSet.is_empty vars1) then s2
+    else if TerminalSet.is_empty ts2 && VarSet.is_empty vars2 then s1
+    else
+      let ts = TerminalSet.union ts1 ts2
+      and vars = VarSet.union vars1 vars2 in
+      if ts2 == ts && vars2 == vars then s2 else
+      if ts1 == ts && vars1 == vars then s1 else
+      (ts, vars)
 
   let variable (var : int) : t =
     (TerminalSet.empty, VarSet.singleton var)
@@ -358,27 +396,16 @@ let rec explore (symbol : Symbol.t option) (state : Item.Set.t) : node =
 
     InfiniteArray.set incoming k symbol;
 
-    (* Build a symbolic version of the current state, where each item
-       is associated with a distinct lookahead set variable, numbered
-       consecutively. *)
+    (* Compute the symbolic closure, symbolic reductions, and transitions
+       directly without building intermediate [Item.Map.t] trees. *)
 
-    let (_ : int), (symbolic_state : SymbolicClosure.state) =
-      Item.Set.fold (fun item (i, symbolic_state) ->
-        i+1, Item.Map.add item (SymbolicLookahead.variable i) symbolic_state
-      ) state (0, Item.Map.empty) in
+    let rev_reds, trans =
+      SymbolicClosure.closure_explore state SymbolicLookahead.variable
+    in
 
-    (* Compute the symbolic closure. *)
+    InfiniteArray.set _reverse_reductions k rev_reds;
 
-    let closure = SymbolicClosure.closure symbolic_state in
-
-    (* Compute symbolic information about reductions. *)
-
-    InfiniteArray.set _reverse_reductions k
-      (AbstractState.reverse_reductions closure);
-
-    (* Compute symbolic information about the transitions, and, by dropping
-       the symbolic lookahead information, explore the transitions to further
-       LR(0) states. *)
+    (* Explore the transitions to further LR(0) states. *)
 
     InfiniteArray.set _transitions k (SymbolMap.mapi (fun symbol symbolic_state ->
       let (k : node) = explore (Some symbol) (Item.Map.domain symbolic_state) in
@@ -389,7 +416,7 @@ let rec explore (symbol : Symbol.t option) (state : Item.Set.t) : node =
         i+1
       ) symbolic_state 0 in
       ((k, lookahead) : symbolic_transition_target)
-    ) (AbstractState.transitions closure));
+    ) trans);
 
     k
 
@@ -574,10 +601,18 @@ let interpret (s : t) (sls : SymbolicLookahead.t) : TerminalSet.t =
   assert (well_formed s);
   let (_, tsr) = s
   and (ts, vars) = sls in
-  VarSet.fold (fun var ts ->
+  if VarSet.is_empty vars then
+    ts
+  else if TerminalSet.is_empty ts && VarSet.is_singleton vars then begin
+    let var = VarSet.minimum vars in
     assert (0 <= var && var < Array.length tsr);
-    TerminalSet.union tsr.(var) ts
-  ) vars ts
+    tsr.(var)
+  end
+  else
+    VarSet.fold (fun var ts ->
+      assert (0 <= var && var < Array.length tsr);
+      TerminalSet.union tsr.(var) ts
+    ) vars ts
 
 (* Out of an LR(1) state, one can produce information about transitions
    and reductions. This is done in an efficient way by interpreting
@@ -588,6 +623,18 @@ let transitions (s : t) : t SymbolMap.t =
   InfiniteArray.get _transitions k
   |> SymbolMap.map @@ fun ((k, sr) : symbolic_transition_target) ->
      (k, Array.map (interpret s) sr)
+
+let foreach_successor (s : t) (yield : t -> unit) : unit =
+  let (k, _) = s in
+  InfiniteArray.get _transitions k
+  |> SymbolMap.iter @@ fun _symbol ((k', sr) : symbolic_transition_target) ->
+     yield (k', Array.map (interpret s) sr)
+
+let map_transitions (s : t) (f : t -> 'a) : 'a SymbolMap.t =
+  let (k, _) = s in
+  InfiniteArray.get _transitions k
+  |> SymbolMap.map @@ fun ((k', sr) : symbolic_transition_target) ->
+     f (k', Array.map (interpret s) sr)
 
 let transition symbol (s : t) : t =
   let (k, _) = s in
@@ -682,41 +729,27 @@ let compatible (k1, tsr1) (k2, tsr2) =
   let open TerminalSet in
   assert (k1 = k2);
   let n = Array.length tsr1 in
-  (* Two states are compatible if and only if they are compatible
-     at every pair (i, j), where i and j are distinct. *)
-  let rec loopi i =
-    i = n ||
-    let tsr1i = tsr1.(i)
-    and tsr2i = tsr2.(i) in
-    let rec loopj j =
-      j = i ||
-      let tsr1j = tsr1.(j)
-      and tsr2j = tsr2.(j) in
-
-      (* The two states are compatible at (i, j) if every conflict
-         token in the merged state already was a conflict token in
-         one of the two original states. This could be written as
-         follows:
-
-         subset
-           (inter (union tsr1i tsr2i) (union tsr1j tsr2j))
-           (union (inter tsr1i tsr1j) (inter tsr2i tsr2j))
-
-         but is easily seen (on paper) to be equivalent to: *)
-
-         subset
-           (inter tsr2i tsr1j)
-           (union tsr1i tsr2j)
-      &&
-         subset
-           (inter tsr1i tsr2j)
-           (union tsr2i tsr1j)
-      &&
-         loopj (j+1)
-    in
-    loopj 0 && loopi (i+1)
+  (* Two states are compatible at (i, j) iff for every token t,
+     (t ∈ tsr2.(i) ∧ t ∈ tsr1.(j) ⇒ t ∈ tsr1.(i) ∨ t ∈ tsr2.(j)) and
+     (t ∈ tsr1.(i) ∧ t ∈ tsr2.(j) ⇒ t ∈ tsr2.(i) ∨ t ∈ tsr1.(j)).
+     Equivalently, (tsr2.(i) \ tsr1.(i)) is disjoint from ⋃_{j<i} (tsr1.(j) \ tsr2.(j)),
+     and symmetrically, checked in O(n) via running difference unions. *)
+  let rec loop i acc12 acc21 =
+    if i = n then
+      true
+    else
+      let s1 = tsr1.(i)
+      and s2 = tsr2.(i) in
+      if s1 == s2 then
+        loop (i + 1) acc12 acc21
+      else
+        let d12 = diff s1 s2
+        and d21 = diff s2 s1 in
+        disjoint d21 acc12 &&
+        disjoint d12 acc21 &&
+        loop (i + 1) (union acc12 d12) (union acc21 d21)
   in
-  loopi 0
+  loop 0 empty empty
 
 (* This function determines whether two (core-equivalent) states can
    be merged without creating an end-of-stream conflict, now or in the

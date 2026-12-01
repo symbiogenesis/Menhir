@@ -35,6 +35,10 @@ val is_singleton: 'a t -> bool
    for the key [k] then it is overridden. *)
 val add: key -> 'a -> 'a t -> 'a t
 
+(**[add_cons k v m] prepends [v] to the list bound to [k] in [m], or binds
+   [k] to [[v]] if [k] is absent from [m]. *)
+val add_cons: key -> 'a -> 'a list t -> 'a list t
+
 (**[mem k m] determines whether the map [m] contains a binding of the key [k]
    to some value. *)
 val mem: key -> 'a t -> bool

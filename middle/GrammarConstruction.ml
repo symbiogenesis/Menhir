@@ -809,13 +809,7 @@ module Reductions = struct
     ) reductions ProductionMap.empty
 
   let add_reduction prod t reductions =
-    let prods =
-      try
-        TerminalMap.find t reductions
-      with Not_found ->
-        []
-    in
-    TerminalMap.add t (prod :: prods) reductions
+    TerminalMap.add_cons t prod reductions
 
   let add_reductions prod ts reductions =
     TerminalSet.fold (add_reduction prod) ts reductions

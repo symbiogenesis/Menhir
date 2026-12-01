@@ -1031,6 +1031,14 @@ module ALR1 : sig
      to successor states. *)
   val transitions: t -> t SymbolMap.t
 
+  (**[foreach_successor s yield] applies [yield] to each outgoing successor
+     state of [s], avoiding per-symbol map lookups. *)
+  val foreach_successor: t -> (t -> unit) -> unit
+
+  (**[map_transitions s f] maps [f] over each outgoing successor state of [s]
+     to produce a map from outgoing symbols to results. *)
+  val map_transitions: t -> (t -> 'a) -> 'a SymbolMap.t
+
   (**[transition symbol s] return the successor of the state [s] along the
      transition labeled [symbol]. This transition must exist. *)
   val transition: Symbol.t -> t -> t

@@ -293,6 +293,24 @@ let rec add k d t =
 let[@inline] add k d t =
   try add k d t with Unchanged -> t
 
+let rec add_cons k d t =
+  match t with
+  | Empty ->
+      Leaf (k, [ d ])
+  | Leaf (k0, d0) ->
+      if k = k0 then
+        Leaf (k, d :: d0)
+      else
+        join k (Leaf (k, [ d ])) k0 t
+  | Branch (p, m, t0, t1) ->
+      if match_prefix k p m then
+        if k land m = 0 then
+          Branch (p, m, add_cons k d t0, t1)
+        else
+          Branch (p, m, t0, add_cons k d t1)
+      else
+        join k (Leaf (k, [ d ])) p t
+
 let rec cardinal t =
   match t with
   | Empty ->

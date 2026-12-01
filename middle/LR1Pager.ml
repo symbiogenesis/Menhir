@@ -90,9 +90,7 @@ module G = struct
     f (Lr0.ALR1.start c)
 
   let foreach_successor (state : lr1state) f =
-    Lr0.foreach_outgoing_edge (Lr0.ALR1.core state) @@ fun symbol _ ->
-    let successor = Lr0.ALR1.transition symbol state in
-    f successor
+    Lr0.ALR1.foreach_successor state f
 
 end
 
@@ -399,8 +397,7 @@ let[@inline] transition symbol (i : node) : node =
     (* note the use of [redirect] *)
 
 let transitions (i : node) : node SymbolMap.t =
-  Lr0.outgoing_symbols (Lr0.ALR1.core (state i)) @@ fun symbol ->
-  transition symbol i
+  Lr0.ALR1.map_transitions (state i) (fun cand -> encode (redirect cand))
 
 (* -------------------------------------------------------------------------- *)
 
