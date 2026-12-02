@@ -591,14 +591,6 @@ type env = {
   fresh: unit -> int;
   (**[fresh] is a generator of fresh integers. *)
 
-  spec_depth: int;
-  (** Remaining depth for speculative straight-line inlining of [NoHint]
-      blocks when pushes are in hand. *)
-
-  discover: label -> unit;
-  (** Callback invoked when a [JUMP] is preserved, so that target blocks are
-      visited. Replaced by a local collector during speculative inlining. *)
-
 }
 
 (* We must sometimes rename a register in order to avoid a name clash.
@@ -652,34 +644,8 @@ let transform_assignment_to_tokpat env tokpat =
    instructions, achieves zero happiness, and leaves [DEF bs; block]
    unchanged. *)
 
-(* [is_small_straight_line budget block] determines whether [block] is a small
-   straight-line sequence (no CASE constructs) within [budget] instructions. *)
-
-let rec is_small_straight_line budget block =
-  if budget < 0 then
-    false
-  else
-    match block with
-    | IComment (_, block)
-    | ITrace (_, block) ->
-        is_small_straight_line budget block
-    | IPush (_, _, block)
-    | IPop (_, _, block)
-    | IPeek (_, _, block)
-    | IDef (_, block)
-    | IPrim (_, _, block) ->
-        is_small_straight_line (budget - 1) block
-    | IDead _
-    | IStop _
-    | IReturn _
-    | IJump _ ->
-        true
-    | ICaseToken _
-    | ICaseTag _ ->
-        false
-
 let do_not_transform_block env block : int * int * block =
-  Block.successors env.discover block;
+  Block.successors discover block;
   0, 0, IDef (env.bs, block)
 
 (* [transform_block env block] attempts to move the sequence [PUSH pushes;
@@ -887,30 +853,7 @@ let rec transform_block env block : int * int * block =
                 do_not_inline "(optm) Cannot inline (%s needed, %s at hand)"
                   (cells k) (cells h)
           | NoHint ->
-              if env.pushes <> [] && env.spec_depth > 0
-                 && is_small_straight_line 8 target.block
-              then begin
-                let pending = ref [] in
-                let path = Label.Set.add label env.path in
-                let env' = {
-                  env with
-                  path;
-                  spec_depth = env.spec_depth - 1;
-                  discover = (fun l -> pending := l :: !pending);
-                } in
-                let k, happiness, inlined = transform_block env' target.block in
-                if k > 0 then begin
-                  List.iter env.discover (List.rev !pending);
-                  k, happiness,
-                  info "(optm) Inlining %s (%d push(es) cancelled)"
-                    (Label.export label) k
-                  inlined
-                end
-                else
-                  do_not_inline "(optm) Cannot inline (no hint, no push cancelled)"
-              end
-              else
-                do_not_inline "(optm) Cannot inline (no hint)"
+              do_not_inline "(optm) Cannot inline (no hint)"
         end
 
   | ICaseToken (r, branches, odefault) ->
@@ -1049,9 +992,8 @@ let transform_tblock label tblock =
   let path = Label.Set.singleton label in
   let pushes = []
   and bs = Bindings.empty
-  and fresh = MInt.mkgensym()
-  and spec_depth = 1 in
-  let env = { path; pushes; bs; fresh; spec_depth; discover } in
+  and fresh = MInt.mkgensym() in
+  let env = { path; pushes; bs; fresh } in
   let k, _happiness, block = transform_block env tblock.block in
   assert (k = 0);
   { tblock with block }
@@ -1230,69 +1172,24 @@ let can_inline label target =
 (* The following functions assume that the in-degree of every reachable label
    has been computed (as shown above) and is stored in the table [degree]. *)
 
-(* [tiny_block_cost max_nondef max_total block] returns [Some nondef] if
-   [block] is a straight-line block with no [ICaseToken], [ICaseTag], or
-   [IDead], at most [max_nondef] non-DEF instructions, and at most [max_total]
-   total instructions (ignoring comments and traces). *)
-
-let tiny_block_cost max_nondef max_total block =
-  let rec walk nondef total block =
-    if nondef > max_nondef || total > max_total then None
-    else match block with
-    | IComment (_, b)
-    | ITrace (_, b) ->
-        walk nondef total b
-    | IDef (_, b) ->
-        walk nondef (total + 1) b
-    | IPush (_, _, b)
-    | IPop (_, _, b)
-    | IPeek (_, _, b)
-    | IPrim (_, _, b) ->
-        walk (nondef + 1) (total + 1) b
-    | IStop _
-    | IReturn _
-    | IJump _ ->
-        let nondef = nondef + 1 and total = total + 1 in
-        if nondef <= max_nondef && total <= max_total then Some nondef
-        else None
-    | IDead _
-    | ICaseToken _
-    | ICaseTag _ ->
-        None
-  in
-  walk 0 0 block
-
 (* Transforming a block labeled [label]. We carry [label] around because it
    influences our inlining decisions; see [can_inline label target]. *)
 
-let rec inline_block label path duplicated budget block =
+let rec inline_block label block =
   match block with
   | IJump target ->
-      let deg = LabelTable.find degree target in
-      let allowed =
-        not (Label.Set.mem target path) && can_inline label target
-      in
-      let inline_unique = allowed && not duplicated && deg = 1 in
-      let tiny_cost =
-        if allowed && not inline_unique && not cautious then
-          tiny_block_cost (min 3 budget) 5 (find target).block
-        else
-          None
-      in
-      if inline_unique || tiny_cost <> None then
+      (* If [target]'s in-degree is 1 and inlining is permitted, follow the
+         indirection; otherwise, keep the [jump] instruction. Note that the
+         [target]'s in-degree cannot be 0, since we have reached an edge
+         that leads to [target]. *)
+      if LabelTable.find degree target = 1
+      && can_inline label target then
         (* The type information associated with the target block is lost:
            we do not have a construct for inserting a type annotation in
            the middle of a block. *)
-        let path = Label.Set.add target path in
-        let duplicated = duplicated || deg > 1 in
-        let budget =
-          match tiny_cost with
-          | Some cost when duplicated -> budget - cost
-          | _ -> budget
-        in
-        info "(inlg) Inlining %s (in-degree %d, cautious = %b)"
-          (Label.export target) deg cautious
-        (inline_block label path duplicated budget (find target).block)
+        info "(inlg) Inlining %s (in-degree 1, cautious = %b)"
+          (Label.export target) cautious
+        (inline_block label (find target).block)
       else begin
         discover target;
         IJump target
@@ -1302,11 +1199,10 @@ let rec inline_block label path duplicated budget block =
       Block.successors discover block;
       block
   | _ ->
-      Block.map (inline_block label path duplicated budget) block
+      Block.map (inline_block label) block
 
 let inline_tblock label tblock =
-  let path = Label.Set.singleton label in
-  { tblock with block = inline_block label path false 4 tblock.block }
+  { tblock with block = inline_block label tblock.block }
 
 (* -------------------------------------------------------------------------- *)
 
