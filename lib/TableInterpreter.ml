@@ -289,46 +289,25 @@ let semantic_action_of_stack_action actions =
 (* -------------------------------------------------------------------------- *)
 
 (* The engine reads the tables at every step, so it is worth making each
-   read as cheap as possible. A packed integer array whose bit width is less
-   than 8 is costlier to read than a byte array (the byte must be shifted and
-   masked) and, among the tables that the engine reads, such an array is
-   necessarily small: its entries are less than 16, and they are numbers of
-   states, productions, or nonterminal symbols, or offsets into another
-   table. So, when an engine is created, [widen] converts such an array to a
-   byte array, once and for all. It leaves a wider array alone. *)
+   read as cheap as possible. A packed integer array is encoded as a compact
+   string of 1-, 2-, 4-, 8-, 16-, or 32-bit integers. Reading such a string at
+   every step requires dispatching on the bit width, shifting/masking or
+   assembling multi-byte integers, and (for displacement tables) zigzag
+   decoding. So, when an engine is created, we unpack the lookup tables (all
+   except the large, compact 1-bit error bitmap) into flat [int array]s once
+   and for all, folding constant decoding steps into the unpacked entries. *)
 
-(* [widen] also checks that the bit width is one that this module supports.
-   The function [unpack] below relies on this check. *)
-
-let widen ((k, s) as table : PackedIntArray.t) : PackedIntArray.t =
+let table_length ((k, s) : PackedIntArray.t) : int =
   if k = 8 || k = 16 || k = 32 then
-    table
+    String.length s / (k lsr 3)
   else if k = 1 || k = 2 || k = 4 then
-    (* The string [s] holds [8 / k] entries per character. *)
-    let n = String.length s * (8 / k) in
-    (8, String.init n (fun i -> Char.chr (PackedIntArray.unpack k s i)))
+    String.length s * (8 / k)
   else
     invalid_arg "MenhirLib.TableInterpreter.Make: unsupported bit width"
 
-(* [unpack k s i] reads the element at index [i] in the packed integer array
-   [(k, s)], which must have gone through [widen], so [k] is 8, 16, or 32.
-   It is [PackedIntArray.unpack], with fewer cases. *)
-
-let[@inline] unpack k s i =
-  if k = 8 then
-    PackedIntArray.get8 s i
-  else if k = 16 then
-    PackedIntArray.get16 s i
-  else
-    PackedIntArray.get32 s i
-
-(* [unpack2 dk ds ak as_ i j] reads the element at indices [i] and [j] in the
-   compressed two-dimensional table whose displacement array is [(dk, ds)]
-   and whose data array is [(ak, as_)]. It is [RowDisplacementDecode.get],
-   specialized for packed integer arrays. *)
-
-let[@inline] unpack2 dk ds ak as_ (i : int) (j : int) : int =
-  unpack ak as_ (RowDisplacementDecode.decode (unpack dk ds i) + j)
+let unpack_array_map (f : int -> int) ((k, s) as table : PackedIntArray.t) : int array =
+  let n = table_length table in
+  Array.init n (fun i -> f (PackedIntArray.unpack k s i))
 
 (* -------------------------------------------------------------------------- *)
 
@@ -393,22 +372,25 @@ module Make (T : TableFormat.PACKED_TABLES) = struct
 
   (* ------------------------------------------------------------------------ *)
 
-  (* The tables. Each packed array is widened if necessary (see [widen]) and
-     split, once and for all, into its bit width and its string, so that the
-     functions below find them in their closure. The error bitmap is an
-     exception: it is read as it stands, one bit at a time. *)
+  (* The tables. Each packed array (except the compact 1-bit error bitmap) is
+     unpacked into a flat [int array] once and for all, folding constant
+     decoding steps (default reduction encoding, displacement zigzag decoding,
+     and goto state offset) into the array entries. *)
 
-  let dr_k, dr_s = widen T.packed_default_reduction
+  let dr =
+    unpack_array_map
+      (fun c -> if c = 0 then 0 else ((c - 1) lsl 2) lor 0b01)
+      T.packed_default_reduction
   let error_s =
     let k, s = T.packed_error in
     if k <> 1 then
       invalid_arg "MenhirLib.TableInterpreter.Make: the error bitmap must have bit width 1";
     s
-  let ad_k, ad_s = widen T.packed_action_displacement
-  let aa_k, aa_s = widen T.packed_action_data
-  let lhs_k, lhs_s = widen T.packed_lhs
-  let gd_k, gd_s = widen T.packed_goto_displacement
-  let ga_k, ga_s = widen T.packed_goto_data
+  let ad = unpack_array_map RowDisplacementDecode.decode T.packed_action_displacement
+  let aa = unpack_array_map (fun x -> x) T.packed_action_data
+  let lhs = unpack_array_map (fun x -> x) T.packed_lhs
+  let gd = unpack_array_map RowDisplacementDecode.decode T.packed_goto_displacement
+  let ga = unpack_array_map (fun c -> c - 1) T.packed_goto_data
   let width = T.terminal_count
   let start_productions = T.start
   let stack_action = T.stack_action
@@ -422,22 +404,21 @@ module Make (T : TableFormat.PACKED_TABLES) = struct
      compiler does not inline a function that has free variables. They read
      as follows:
 
-     - [unpack dr_k dr_s s] is [T.default_reduction s].
-       It is 0 if the state [s] has no default reduction
-       and [1 + prod] if it has a default reduction of production [prod].
+     - [Array.unsafe_get dr s] is 0 if state [s] has no default reduction and
+       [(prod lsl 2) lor 0b01] if it has a default reduction of [prod].
 
      - [PackedIntArray.get1 error_s (width * s + t)] is [T.error s t].
        It is 1 if the state [s] has an action on the terminal symbol [t]
        and 0 if it has none.
 
-     - [unpack2 ad_k ad_s aa_k aa_s s t] is [T.action s t].
+     - [Array.unsafe_get aa (Array.unsafe_get ad s + t)] is [T.action s t].
        It can be consulted only if [T.error s t] is 1. Its two least
        significant bits are an opcode: 0b10 means shift and discard the
        current token; 0b11 means shift without discarding; 0b01 means
        reduce. The remaining bits are the target state or the production.
 
-     - [unpack2 gd_k gd_s ga_k ga_s s (unpack lhs_k lhs_s prod) - 1] is
-       [ET.goto_prod s prod], the target of the transition out of [s]
+     - [Array.unsafe_get ga (Array.unsafe_get gd s + Array.unsafe_get lhs prod)]
+       is [ET.goto_prod s prod], the target of the transition out of [s]
        labeled with the left-hand side of [prod].
 
      - [stack_action.(prod - start_productions) env.stack env.current] is
@@ -497,9 +478,9 @@ module Make (T : TableFormat.PACKED_TABLES) = struct
 
   let check_for_default_reduction (env : 'a env) : 'a checkpoint =
     let s = env.current in
-    let code = unpack dr_k dr_s s in
+    let code = Array.unsafe_get dr s in
     if code <> 0 then
-      announce_reduce env (code - 1)
+      announce_reduce env (code lsr 2)
     (* This is [check_for_error_token]. *)
     else if env.error then begin
       if log then
@@ -510,7 +491,7 @@ module Make (T : TableFormat.PACKED_TABLES) = struct
       let (token, _, _) = env.triple in
       let terminal = token2terminal token in
       if PackedIntArray.get1 error_s (width * s + terminal) = 1 then
-        let action = unpack2 ad_k ad_s aa_k aa_s s terminal in
+        let action = Array.unsafe_get aa (Array.unsafe_get ad s + terminal) in
         let opcode = action land 0b11
         and param = action lsr 2 in
         if opcode >= 0b10 then
@@ -551,7 +532,8 @@ module Make (T : TableFormat.PACKED_TABLES) = struct
       stack_action.(prod - start_productions) env.stack env.current
     in
     let current =
-      unpack2 gd_k gd_s ga_k ga_s stack.state (unpack lhs_k lhs_s prod) - 1
+      Array.unsafe_get ga
+        (Array.unsafe_get gd stack.state + Array.unsafe_get lhs prod)
     in
     let env = { env with stack; current } in
     (* This is [run env false]. *)
@@ -563,7 +545,7 @@ module Make (T : TableFormat.PACKED_TABLES) = struct
     assert env.error;
     let s = env.current in
     if PackedIntArray.get1 error_s (width * s + error_terminal) = 1 then
-      let action = unpack2 ad_k ad_s aa_k aa_s s error_terminal in
+      let action = Array.unsafe_get aa (Array.unsafe_get ad s + error_terminal) in
       let opcode = action land 0b11
       and param = action lsr 2 in
       if opcode >= 0b10 then begin
@@ -663,69 +645,116 @@ module Make (T : TableFormat.PACKED_TABLES) = struct
      run, the [error] flag is false, so the state of the automaton boils down
      to the triple of [triple], [stack], and [current], and because a
      semantic action needs just [stack] and [current]. An environment is
-     built only when an error is detected.
+     built only when an error is detected. [terminal] caches [token2terminal]
+     for [triple] (-1 when not yet computed).
 
      These functions do not log, so they must not be used when [log] is
      true. *)
 
   let rec fast_run :
-    'a . supplier -> token * position * position ->
+    'a . supplier -> token * position * position -> int ->
          (state, semantic_value) stack -> state -> 'a checkpoint
-  = fun read triple stack current ->
-      (* Determine which action must be taken. It is encoded in the same way
-         as an entry in the action table, so that a default reduction and a
-         reduction that is found in the action table are dealt with by the
-         same code below. The code 0, which does not appear in the action
-         table, indicates an error. *)
-      let action =
-        (* This is [check_for_default_reduction]. *)
-        let code = unpack dr_k dr_s current in
-        if code <> 0 then
-          ((code - 1) lsl 2) lor 0b01
-        else
-          (* This is [check_for_error_token]. *)
-          let (token, _, _) = triple in
-          let terminal = token2terminal token in
-          if PackedIntArray.get1 error_s (width * current + terminal) = 1 then
-            unpack2 ad_k ad_s aa_k aa_s current terminal
-          else
-            0
-      in
-      let opcode = action land 0b11
-      and param = action lsr 2 in
-      if opcode = 0b01 then
-        (* This is [announce_reduce], followed with [accept] or [reduce]. *)
-        if param < start_productions then
-          (* This is the cast that is discussed above. *)
-          Accepted (Obj.obj stack.semv)
-        else
-          let stack = stack_action.(param - start_productions) stack current in
-          let current =
-            unpack2 gd_k gd_s ga_k ga_s stack.state (unpack lhs_k lhs_s param) - 1
-          in
-          fast_run read triple stack current
-      else if opcode >= 0b10 then begin
-        (* This is [shift], followed with [run]. *)
-        let (token, startp, endp) = triple in
-        let stack = {
-          state = current;
-          semv = token2value token;
-          startp;
-          endp;
-          next = stack;
-        } in
-        if opcode = 0b10 then
-          (* This is [discard]. *)
-          fast_run read (read()) stack param
-        else
-          fast_run read triple stack param
-      end
+  = fun read triple terminal stack current ->
+      let code = Array.unsafe_get dr current in
+      if code <> 0 then
+        fast_reduce read triple terminal stack current (code lsr 2)
       else
-        (* This is [initiate]. *)
-        HandlingError { error = true; triple; stack; current }
+        let terminal =
+          if terminal >= 0 then terminal
+          else
+            let (token, _, _) = triple in
+            token2terminal token
+        in
+        if PackedIntArray.get1 error_s (width * current + terminal) = 1 then
+          let action = Array.unsafe_get aa (Array.unsafe_get ad current + terminal) in
+          let opcode = action land 0b11
+          and param = action lsr 2 in
+          if opcode = 0b01 then
+            fast_reduce read triple terminal stack current param
+          else
+            let (token, startp, endp) = triple in
+            let stack = {
+              state = current;
+              semv = token2value token;
+              startp;
+              endp;
+              next = stack;
+            } in
+            if opcode = 0b10 then
+              fast_run read (read ()) (-1) stack param
+            else
+              fast_run read triple terminal stack param
+        else
+          HandlingError { error = true; triple; stack; current }
+
+  and fast_reduce :
+    'a . supplier -> token * position * position -> int ->
+         (state, semantic_value) stack -> state -> production -> 'a checkpoint
+  = fun read triple terminal stack current prod ->
+      if prod < start_productions then
+        Accepted (Obj.obj stack.semv)
+      else
+        let stack = stack_action.(prod - start_productions) stack current in
+        let current =
+          Array.unsafe_get ga
+            (Array.unsafe_get gd stack.state + Array.unsafe_get lhs prod)
+        in
+        fast_run read triple terminal stack current
 
   let fast_discard read stack current =
-    fast_run read (read()) stack current
+    fast_run read (read ()) (-1) stack current
+
+  (* Zero-tuple fast path for [entry]: reads tokens directly from [lexer] and
+     [lexbuf] without allocating [(token, startp, endp)] triples or supplier
+     closures. *)
+
+  let rec fast_entry_run lexer lexbuf token startp endp terminal stack current
+      : semantic_value checkpoint =
+    let code = Array.unsafe_get dr current in
+    if code <> 0 then
+      fast_entry_reduce lexer lexbuf token startp endp terminal stack current (code lsr 2)
+    else
+      let terminal =
+        if terminal >= 0 then terminal else token2terminal token
+      in
+      if PackedIntArray.get1 error_s (width * current + terminal) = 1 then
+        let action = Array.unsafe_get aa (Array.unsafe_get ad current + terminal) in
+        let opcode = action land 0b11
+        and param = action lsr 2 in
+        if opcode = 0b01 then
+          fast_entry_reduce lexer lexbuf token startp endp terminal stack current param
+        else
+          let stack = {
+            state = current;
+            semv = token2value token;
+            startp;
+            endp;
+            next = stack;
+          } in
+          if opcode = 0b10 then
+            fast_entry_discard lexer lexbuf stack param
+          else
+            fast_entry_run lexer lexbuf token startp endp terminal stack param
+      else
+        HandlingError { error = true; triple = (token, startp, endp); stack; current }
+
+  and fast_entry_reduce lexer lexbuf token startp endp terminal stack current prod
+      : semantic_value checkpoint =
+    if prod < start_productions then
+      Accepted (Obj.obj stack.semv)
+    else
+      let stack = stack_action.(prod - start_productions) stack current in
+      let current =
+        Array.unsafe_get ga
+          (Array.unsafe_get gd stack.state + Array.unsafe_get lhs prod)
+      in
+      fast_entry_run lexer lexbuf token startp endp terminal stack current
+
+  and fast_entry_discard lexer lexbuf stack current : semantic_value checkpoint =
+    let token = lexer lexbuf in
+    let startp = lexbuf.Lexing.lex_start_p
+    and endp = lexbuf.Lexing.lex_curr_p in
+    fast_entry_run lexer lexbuf token startp endp (-1) stack current
 
   (* ------------------------------------------------------------------------ *)
 
@@ -764,7 +793,35 @@ module Make (T : TableFormat.PACKED_TABLES) = struct
 
   let entry strategy (s : state) lexer lexbuf : semantic_value =
     let initial = lexbuf.Lexing.lex_curr_p in
-    loop_ strategy (lexer_lexbuf_to_supplier lexer lexbuf) (start s initial)
+    if log then
+      loop_ strategy (lexer_lexbuf_to_supplier lexer lexbuf) (start s initial)
+    else
+      let rec empty = {
+        state = s;
+        semv = error_value;
+        startp = initial;
+        endp = initial;
+        next = empty;
+      } in
+      let rec entry_loop checkpoint =
+        match checkpoint with
+        | InputNeeded env ->
+            entry_loop (fast_entry_discard lexer lexbuf env.stack env.current)
+        | Shifting (_, env, please_discard) ->
+            if please_discard then
+              entry_loop (fast_entry_discard lexer lexbuf env.stack env.current)
+            else
+              entry_loop (run env false)
+        | AboutToReduce (env, prod) ->
+            entry_loop (reduce env prod)
+        | HandlingError env ->
+            entry_loop (error strategy env)
+        | Accepted v ->
+            v
+        | Rejected ->
+            raise Error
+      in
+      entry_loop (fast_entry_discard lexer lexbuf empty s)
 
   let rec loop_handle succeed fail read checkpoint =
     match checkpoint with
@@ -784,17 +841,82 @@ module Make (T : TableFormat.PACKED_TABLES) = struct
     | Accepted v ->
         succeed v
 
-  (* [loop_handle_undo] must pass the last [InputNeeded] checkpoint to the
-     failure continuation, so it does not take the fast path, where this
-     checkpoint does not exist. The two checkpoints are two separate
-     arguments (as opposed to a pair, as in [Engine]), which saves an
-     allocation at every step. *)
+  (* When [not log], [loop_handle_undo] runs on a zero-checkpoint fast path
+     that only records the state of the most recent [InputNeeded] checkpoint
+     and materializes it if an error is encountered. *)
+
+  let rec fast_undo_run succeed fail read last_cp prev_triple last_stack last_current
+      triple terminal stack current =
+    let code = Array.unsafe_get dr current in
+    if code <> 0 then
+      fast_undo_reduce succeed fail read last_cp prev_triple last_stack last_current
+        triple terminal stack current (code lsr 2)
+    else
+      let terminal =
+        if terminal >= 0 then terminal
+        else
+          let (token, _, _) = triple in
+          token2terminal token
+      in
+      if PackedIntArray.get1 error_s (width * current + terminal) = 1 then
+        let action = Array.unsafe_get aa (Array.unsafe_get ad current + terminal) in
+        let opcode = action land 0b11
+        and param = action lsr 2 in
+        if opcode = 0b01 then
+          fast_undo_reduce succeed fail read last_cp prev_triple last_stack last_current
+            triple terminal stack current param
+        else
+          let (token, startp, endp) = triple in
+          let stack = {
+            state = current;
+            semv = token2value token;
+            startp;
+            endp;
+            next = stack;
+          } in
+          if opcode = 0b10 then
+            fast_undo_run succeed fail read Rejected triple stack param
+              (read ()) (-1) stack param
+          else
+            fast_undo_run succeed fail read last_cp prev_triple last_stack last_current
+              triple terminal stack param
+      else
+        let inputneeded =
+          match last_cp with
+          | Rejected ->
+              InputNeeded {
+                error = false;
+                triple = prev_triple;
+                stack = last_stack;
+                current = last_current;
+              }
+          | _ ->
+              last_cp
+        in
+        fail inputneeded (HandlingError { error = true; triple; stack; current })
+
+  and fast_undo_reduce succeed fail read last_cp prev_triple last_stack last_current
+      triple terminal stack current prod =
+    if prod < start_productions then
+      succeed (Obj.obj stack.semv)
+    else
+      let stack = stack_action.(prod - start_productions) stack current in
+      let current =
+        Array.unsafe_get ga
+          (Array.unsafe_get gd stack.state + Array.unsafe_get lhs prod)
+      in
+      fast_undo_run succeed fail read last_cp prev_triple last_stack last_current
+        triple terminal stack current
 
   let rec loop_handle_undo_ succeed fail read inputneeded checkpoint =
     match checkpoint with
     | InputNeeded env ->
-        (* Update the last recorded [InputNeeded] checkpoint. *)
-        loop_handle_undo_ succeed fail read checkpoint (discard env (read()))
+        if log then
+          (* Update the last recorded [InputNeeded] checkpoint. *)
+          loop_handle_undo_ succeed fail read checkpoint (discard env (read()))
+        else
+          fast_undo_run succeed fail read checkpoint env.triple env.stack env.current
+            (read ()) (-1) env.stack env.current
     | Shifting (_, env, please_discard) ->
         loop_handle_undo_ succeed fail read inputneeded (run env please_discard)
     | AboutToReduce (env, prod) ->
