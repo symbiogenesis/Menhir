@@ -1,13 +1,13 @@
 # Menhir performance: detailed results
 
-- **Origin:** Local run on a developer machine that was shared with other compilation and test jobs at the time, so the timings are noisy; see the load average and the noise figures below.
-- **Date:** 2026-12-01 20:35 UTC
+- **Origin:** GitHub Actions run https://github.com/symbiogenesis/Menhir/actions/runs/46801877341 on a hosted ubuntu-24.04 runner.
+- **Date:** 2026-12-02 03:21 UTC
 - **Baseline:** `37749ba2` (Use OCaml 5.5.2 in [make versions].)
-- **Candidate:** `c29e46f1` (ci: add performance benchmark workflow and runner scripts)
-- **Machine and toolchain:** Intel(R) Core(TM) Ultra 7 268V (8 logical CPUs), Ubuntu 24.04.5 LTS under WSL2; OCaml 5.5.2, Dune 3.25.0, Rocq 9.3.0 with Stdlib 9.2.0
-- **Load average (1 min) when the suite started and ended:** 9.99 and 7.27
+- **Candidate:** `a44e77d0` (Optimize Rocq completeness validator using PositiveSet and PositiveMap)
+- **Machine and toolchain:** AMD EPYC 9V45 96-Core Processor (4 logical CPUs), Ubuntu 24.04.5 LTS; OCaml 5.5.2, Dune 3.25.0, Rocq 9.3.0 with Stdlib 9.2.0
+- **Load average (1 min) when the suite started and ended:** 2.46 and 1.21
 - **Samples:** 7 per build and workload (3 for the compilation of generated parsers and of `Parser.v`)
-- **Benchmark suite:** `c29e46f1` with local modifications (ci: add performance benchmark workflow and runner scripts)
+- **Benchmark suite:** `a44e77d0` (Optimize Rocq completeness validator using PositiveSet and PositiveMap)
 
 ## Summary
 
@@ -15,31 +15,27 @@ How each area changed from the baseline to the candidate. The sections below sho
 
 | Area | Workloads | Typical change in time | Best to worst workload | Faster / within noise / slower / same executable | Typical change in memory |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Generating parsers | 10 | 1.12× faster | 3.1× faster to 1.07× slower | 5 / 5 / 0 / 0 | peak memory: -4.9% (-53.6% to +11.2%) |
-| Running parsers: code back-end | 8 | same executables | – | 0 / 0 / 0 / 8 | allocation: 0.0% |
-| Running parsers: table back-end, monolithic API | 8 | 1.35× faster | 1.46× faster to 1.08× faster | 5 / 3 / 0 / 0 | allocation: -38.6% (-42.7% to -34.0%) |
-| Running parsers: table back-end, incremental API | 12 | 1.17× faster | 1.43× faster to 1.19× slower | 2 / 10 / 0 / 0 | allocation: -36.4% (-42.7% to 0.0%) |
-| Running parsers: GLR back-end, deterministic grammars | 4 | 1.08× faster | 1.13× faster to 1.04× faster | 0 / 4 / 0 / 0 | allocation: -21.5% (-21.7% to -20.0%) |
-| Running parsers: GLR back-end, synthetic workloads | 5 | 1.58× faster | 112× faster to 1.05× faster | 4 / 1 / 0 / 0 | allocation: -27.9% (-98.9% to -22.1%) |
-| Syntax errors: detection and recovery | 10 | 1.27× faster | 1.47× faster to no change | 4 / 4 / 0 / 2 | allocation: -38.7% (-41.1% to 0.0%) |
-| End to end: ocamllex lexer and source locations | 4 | 1.04× faster | 1.15× faster to 1.12× slower | 1 / 2 / 0 / 1 | allocation: -22.2% (-28.1% to 0.0%) |
-| Rocq back-end: CompCert's C parser | 4 | 1.46× faster | 35× faster to 1.02× faster | 2 / 2 / 0 / 0 | – |
+| Generating parsers | 10 | 2.6× faster | 5.7× faster to 2.0× faster | 10 / 0 / 0 / 0 | peak memory: -27.1% (-56.9% to -11.6%) |
+| Running parsers: code back-end | 8 | no change | 1.01× faster to 1.01× slower | 1 / 7 / 0 / 0 | allocation: 0.0% |
+| Running parsers: table back-end, monolithic API | 8 | 2.4× faster | 2.5× faster to 1.49× faster | 8 / 0 / 0 / 0 | allocation: -69.6% (-73.8% to -62.1%) |
+| Running parsers: table back-end, incremental API | 12 | 1.62× faster | 2.4× faster to 1.22× faster | 12 / 0 / 0 / 0 | allocation: -58.5% (-64.6% to -8.0%) |
+| Running parsers: GLR back-end, deterministic grammars | 4 | 2.0× faster | 2.2× faster to 1.60× faster | 4 / 0 / 0 / 0 | allocation: -41.1% (-41.8% to -38.2%) |
+| Running parsers: GLR back-end, synthetic workloads | 5 | 5.3× faster | 201× faster to 3.7× faster | 5 / 0 / 0 / 0 | allocation: -49.1% (-99.1% to -41.8%) |
+| Syntax errors: detection and recovery | 10 | 2.4× faster | 2.6× faster to 1.02× slower | 8 / 2 / 0 / 0 | allocation: -61.2% (-70.5% to 0.0%) |
+| End to end: ocamllex lexer and source locations | 4 | 1.22× faster | 1.30× faster to 1.03× faster | 3 / 1 / 0 / 0 | allocation: -37.4% (-49.7% to 0.0%) |
+| Rocq back-end: CompCert's C parser | 4 | 2.5× faster | 38× faster to 1.22× faster | 4 / 0 / 0 / 0 | – |
 
 | Largest gains | Before | After |  |
 | --- | ---: | ---: | ---: |
-| GLR back-end · per-parse setup cost: 2-token input, automaton with 2,000 unused alternatives | 24,196 ns/token | 211 ns/token | **112× faster** |
-| Rocq back-end · `safe_validator`: safety validator, `vm_compute` | 5.416 s | 148.0 ms | **35× faster** |
-| `menhir` · `sysver.mly` · `--table` | 11.67 s | 3.591 s | **3.1× faster** |
-| GLR back-end · ambiguous: 100 operands, 16 padding tokens per operator | 216,627 ns/token | 75,355 ns/token | **2.9× faster** |
-| `menhir` · `cca_cpp.mly` · `--table` | 25.38 s | 12.75 s | **1.99× faster** |
-| Rocq back-end · `rocq c Parser.v`: checking the generated parser, proofs included | 50.35 s | 35.82 s | **1.54× faster** |
+| GLR back-end · per-parse setup cost: 2-token input, automaton with 2,000 unused alternatives | 6,837 ns/token | 34.0 ns/token | **201× faster** |
+| Rocq back-end · `safe_validator`: safety validator, `vm_compute` | 1.925 s | 51.0 ms | **38× faster** |
+| GLR back-end · ambiguous: 100 operands, 16 padding tokens per operator | 67,941 ns/token | 8,892 ns/token | **7.6× faster** |
+| `menhir` · `cca_fortran.mly` · `--GLR` | 1.243 s | 220.5 ms | **5.7× faster** |
+| `menhir` · `sysver.mly` · `--table` | 3.849 s | 792.4 ms | **4.9× faster** |
+| Rocq back-end · `complete_validator`: completeness validator, `vm_compute` | 3.930 s | 1.317 s | **3.0× faster** |
 
-Confirmed regressions:
-
-- `menhir` · `cca_fortran.mly` · `--GLR`: 11% more peak memory
-
-- Generated files, compared byte for byte: the builds differ in 1 of the 11 generator workloads (`menhir --rocq`: generating `Parser.v`).
-- Generated files, compared byte for byte: the builds agree in all 25 parsers that the runtime workloads are built from.
+- Generated files, compared byte for byte: the builds differ in 11 of the 11 generator workloads (`sysver.mly` · `--table`; `cca_cpp.mly` · `--table`; `oxcaml.mly` · `--table`; `ocaml.mly` · `--table`; `oxcaml.mly` · code back-end; `ocaml.mly` · code back-end; `cca_fortran.mly` · code back-end; `cca_fortran.mly` · `--GLR`; `ocaml.mly` · `--GLR`; `cryptolineParser.mly` · `--GLR`; `menhir --rocq`: generating `Parser.v`).
+- Generated files, compared byte for byte: the builds differ in 25 of the 25 parsers that the runtime workloads are built from (`calc` · code back-end; `calc` · code back-end, -O 0; `calc` · code back-end, -O 1; `calc` · GLR back-end; `calc` · table back-end; `calc-stratified` · code back-end; `calc-stratified` · code back-end, -O 0; `calc-stratified` · code back-end, -O 1; `calc-stratified` · GLR back-end; `calc-stratified` · table back-end; `houblix` · code back-end; `houblix` · code back-end, -O 0; `houblix` · code back-end, -O 1; `houblix` · GLR back-end; `houblix` · table back-end; `json` · code back-end; `json` · code back-end, -O 0; `json` · code back-end, -O 1; `json` · GLR back-end; `json` · table back-end; `json-text` · code back-end; `json-text` · GLR back-end; `json-text` · table back-end; `recovery` · table back-end, legacy strategy; `synthetic` · GLR back-end).
 
 ## How to read this report
 
@@ -58,16 +54,16 @@ Time and memory of one run of `menhir` on a grammar of `test/static/good`. Both 
 
 | Workload | CPU time: baseline → candidate | Change | Peak memory: baseline → candidate | Change | Identical output |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `sysver.mly` · `--table` | 11.67 s → 3.591 s | 3.1× faster (2.9× to 3.4×) | 462.3 MiB → 214.7 MiB | -53.6% (-53.6% to -53.5%) | yes |
-| `cca_cpp.mly` · `--table` | 25.38 s → 12.75 s | 1.99× faster (1.86× to 3.2×) | 580.0 MiB → 379.3 MiB | -34.6% (-34.6% to -34.5%) | yes |
-| `oxcaml.mly` · `--table` | 2.860 s → 1.999 s | 1.39× faster (1.33× to 1.64×) | 85.9 MiB → 62.4 MiB | -27.5% (-27.6% to -27.4%) | yes |
-| `ocaml.mly` · `--table` | 776.5 ms → 509.3 ms | 1.62× faster (1.27× to 1.66×) | 37.5 MiB → 28.7 MiB | -23.4% (-23.7% to -23.1%) | yes |
-| `oxcaml.mly` · code back-end | 19.03 s → 20.85 s | ≈ 1.28× slower to 1.10× faster | 333.2 MiB → 317.3 MiB | -4.8% (-4.8% to -4.7%) | yes |
-| `ocaml.mly` · code back-end | 3.925 s → 4.093 s | ≈ 1.41× slower to 1.10× faster | 98.5 MiB → 93.6 MiB | -5.1% (-5.3% to -4.5%) | yes |
-| `cca_fortran.mly` · code back-end | 4.552 s → 4.831 s | ≈ 1.08× slower to 1.24× faster | 157.0 MiB → 152.3 MiB | -3.0% (-3.2% to -2.8%) | yes |
-| `cca_fortran.mly` · `--GLR` | 3.567 s → 3.376 s | ≈ 1.44× slower to 1.43× faster | 144.9 MiB → 161.1 MiB | +11.2% (+11.1% to +11.4%) | yes |
-| `ocaml.mly` · `--GLR` | 624.9 ms → 487.6 ms | 1.24× faster (1.05× to 1.64×) | 45.3 MiB → 45.7 MiB | +0.8% (+0.4% to +1.0%) | yes |
-| `cryptolineParser.mly` · `--GLR` | 355.8 ms → 320.2 ms | ≈ 1.29× slower to 1.54× faster | 28.8 MiB → 29.6 MiB | +3.0% (+2.1% to +3.1%) | yes |
+| `sysver.mly` · `--table` | 3.849 s → 792.4 ms | 4.9× faster (4.7× to 5.0×) | 462.8 MiB → 199.5 MiB | -56.9% | **no** |
+| `cca_cpp.mly` · `--table` | 6.948 s → 1.842 s | 3.8× faster (3.7× to 4.0×) | 580.5 MiB → 289.9 MiB | -50.1% (-50.1% to -50.0%) | **no** |
+| `oxcaml.mly` · `--table` | 465.6 ms → 173.7 ms | 2.7× faster | 86.4 MiB → 55.4 MiB | -35.8% (-36.0% to -35.7%) | **no** |
+| `ocaml.mly` · `--table` | 127.6 ms → 62.4 ms | 2.0× faster (2.0× to 2.1×) | 37.8 MiB → 27.5 MiB | -27.1% (-27.4% to -26.9%) | **no** |
+| `oxcaml.mly` · code back-end | 1.564 s → 624.4 ms | 2.5× faster | 173.2 MiB → 146.5 MiB | -15.4% (-15.5% to -15.4%) | **no** |
+| `ocaml.mly` · code back-end | 409.2 ms → 194.9 ms | 2.1× faster | 65.1 MiB → 57.5 MiB | -11.6% (-11.8% to -11.6%) | **no** |
+| `cca_fortran.mly` · code back-end | 1.318 s → 562.5 ms | 2.3× faster (2.3× to 2.4×) | 157.5 MiB → 137.2 MiB | -12.8% (-12.9% to -12.8%) | **no** |
+| `cca_fortran.mly` · `--GLR` | 1.243 s → 220.5 ms | 5.7× faster (5.6× to 6.0×) | 145.4 MiB → 64.8 MiB | -55.5% (-55.6% to -55.3%) | **no** |
+| `ocaml.mly` · `--GLR` | 189.6 ms → 88.7 ms | 2.1× faster (2.1× to 2.2×) | 45.5 MiB → 33.6 MiB | -26.2% (-26.3% to -25.9%) | **no** |
+| `cryptolineParser.mly` · `--GLR` | 111.0 ms → 41.9 ms | 2.6× faster (1.67× to 3.5×) | 29.2 MiB → – | – | **no** |
 
 ## Running parsers: code back-end
 
@@ -75,14 +71,14 @@ The code back-end is Menhir's default. Tokens come from an array in memory, so t
 
 | Workload | Time (ns/token): baseline → candidate | Change | Allocation (bytes/token): baseline → candidate | Change |
 | --- | ---: | ---: | ---: | ---: |
-| `calc` · 1 sentence of 100k tokens | 21.3 → 19.6 | same executable | 16.8 → 16.8 | 0.0% |
-| `calc` · 100 sentences of 1k tokens | 22.4 → 29.4 | same executable | 17.0 → 17.0 | 0.0% |
-| `calc-stratified` · 1 sentence of 100k tokens | 23.8 → 26.4 | same executable | 16.3 → 16.3 | 0.0% |
-| `calc-stratified` · 100 sentences of 1k tokens | 38.1 → 40.5 | same executable | 16.5 → 16.5 | 0.0% |
-| `json` · 1 sentence of 100k tokens | 72.1 → 58.7 | same executable | 33.0 → 33.0 | 0.0% |
-| `json` · 100 sentences of 1k tokens | 18.0 → 19.6 | same executable | 33.3 → 33.3 | 0.0% |
-| `houblix` · 1 sentence of 100k tokens | 319 → 301 | same executable | 91.4 → 91.4 | 0.0% |
-| `houblix` · 100 sentences of 1k tokens | 68.9 → 95.1 | same executable | 92.9 → 92.9 | 0.0% |
+| `calc` · 1 sentence of 100k tokens | 9.22 → 9.25 | ≈ 1.04× slower to 1.01× faster | 16.9 → 16.9 | 0.0% |
+| `calc` · 100 sentences of 1k tokens | 9.76 → 9.75 | ≈ 1.01× slower to 1.01× faster | 17.1 → 17.1 | 0.0% |
+| `calc-stratified` · 1 sentence of 100k tokens | 10.5 → 10.5 | ≈ 1.01× slower to 1.03× faster | 16.4 → 16.4 | 0.0% |
+| `calc-stratified` · 100 sentences of 1k tokens | 11.1 → 11.2 | ≈ 1.01× slower to 1.01× faster | 16.6 → 16.6 | 0.0% |
+| `json` · 1 sentence of 100k tokens | 19.9 → 20.0 | ≈ 1.02× slower to 1.02× faster | 33.2 → 33.2 | 0.0% |
+| `json` · 100 sentences of 1k tokens | 7.68 → 7.67 | ≈ 1.02× slower to 1.02× faster | 33.4 → 33.4 | 0.0% |
+| `houblix` · 1 sentence of 100k tokens | 58.4 → 58.6 | ≈ 1.07× slower to 1.06× faster | 91.5 → 91.5 | 0.0% |
+| `houblix` · 100 sentences of 1k tokens | 12.9 → 12.8 | 1.01× faster (1.00× to 1.03×) | 93.1 → 93.1 | 0.0% |
 
 ## Running parsers: table back-end, monolithic API
 
@@ -90,14 +86,14 @@ The code back-end is Menhir's default. Tokens come from an array in memory, so t
 
 | Workload | Time (ns/token): baseline → candidate | Change | Allocation (bytes/token): baseline → candidate | Change |
 | --- | ---: | ---: | ---: | ---: |
-| `calc` · 1 sentence of 100k tokens | 103 → 77.7 | ≈ 1.07× slower to 1.60× faster | 350 → 201 | -42.7% |
-| `calc` · 100 sentences of 1k tokens | 117 → 91.8 | 1.37× faster (1.19× to 1.52×) | 351 → 201 | -42.6% |
-| `calc-stratified` · 1 sentence of 100k tokens | 145 → 106 | 1.42× faster (1.13× to 1.90×) | 434 → 266 | -38.8% |
-| `calc-stratified` · 100 sentences of 1k tokens | 153 → 113 | 1.33× faster (1.15× to 1.52×) | 435 → 267 | -38.6% |
-| `json` · 1 sentence of 100k tokens | 207 → 143 | ≈ 1.04× slower to 1.60× faster | 414 → 254 | -38.6% |
-| `json` · 100 sentences of 1k tokens | 129 → 87.6 | 1.46× faster (1.17× to 1.93×) | 416 → 256 | -38.5% |
-| `houblix` · 1 sentence of 100k tokens | 480 → 408 | ≈ 1.10× slower to 1.46× faster | 497 → 327 | -34.2% |
-| `houblix` · 100 sentences of 1k tokens | 171 → 135 | 1.18× faster (1.13× to 1.27×) | 495 → 327 | -34.0% |
+| `calc` · 1 sentence of 100k tokens | 42.9 → 17.8 | 2.4× faster (2.4× to 2.5×) | 351 → 92.1 | -73.8% |
+| `calc` · 100 sentences of 1k tokens | 43.8 → 18.4 | 2.4× faster (2.3× to 2.9×) | 351 → 92.6 | -73.7% |
+| `calc-stratified` · 1 sentence of 100k tokens | 55.4 → 22.4 | 2.5× faster (2.4× to 2.8×) | 434 → 128 | -70.6% |
+| `calc-stratified` · 100 sentences of 1k tokens | 56.8 → 23.2 | 2.5× faster (2.4× to 2.6×) | 435 → 128 | -70.5% |
+| `json` · 1 sentence of 100k tokens | 67.4 → 38.0 | 1.77× faster (1.76× to 1.78×) | 415 → 130 | -68.7% |
+| `json` · 100 sentences of 1k tokens | 50.5 → 20.5 | 2.5× faster (2.4× to 2.5×) | 416 → 131 | -68.6% |
+| `houblix` · 1 sentence of 100k tokens | 119 → 80.0 | 1.49× faster (1.45× to 1.63×) | 497 → 186 | -62.6% |
+| `houblix` · 100 sentences of 1k tokens | 65.2 → 26.0 | 2.5× faster | 495 → 188 | -62.1% |
 
 ## Running parsers: table back-end, incremental API
 
@@ -105,18 +101,18 @@ The same parsers, driven through `MenhirInterpreter`: by `loop`, by `loop_handle
 
 | Workload | Time (ns/token): baseline → candidate | Change | Allocation (bytes/token): baseline → candidate | Change |
 | --- | ---: | ---: | ---: | ---: |
-| `calc` · `loop` · 1 sentence of 100k tokens | 123 → 116 | ≈ 1.14× slower to 1.63× faster | 350 → 201 | -42.7% |
-| `calc` · `loop_handle` · 1 sentence of 100k tokens | 144 → 100 | 1.38× faster (1.20× to 2.0×) | 350 → 201 | -42.7% |
-| `calc` · manual `offer`/`resume` loop · 1 sentence of 100k tokens | 148 → 159 | ≈ 1.45× slower to 1.41× faster | 350 → 350 | 0.0% |
-| `calc-stratified` · `loop` · 1 sentence of 100k tokens | 180 → 120 | 1.43× faster (1.08× to 1.81×) | 434 → 266 | -38.8% |
-| `calc-stratified` · `loop_handle` · 1 sentence of 100k tokens | 138 → 113 | ≈ 1.06× slower to 1.45× faster | 434 → 266 | -38.8% |
-| `calc-stratified` · manual `offer`/`resume` loop · 1 sentence of 100k tokens | 134 → 135 | ≈ 1.05× slower to 1.15× faster | 434 → 434 | 0.0% |
-| `json` · `loop` · 1 sentence of 100k tokens | 207 → 155 | ≈ 1.29× slower to 2.3× faster | 414 → 254 | -38.6% |
-| `json` · `loop_handle` · 1 sentence of 100k tokens | 144 → 112 | ≈ 1.70× slower to 1.40× faster | 414 → 254 | -38.6% |
-| `json` · manual `offer`/`resume` loop · 1 sentence of 100k tokens | 261 → 258 | ≈ 1.24× slower to 1.19× faster | 414 → 414 | 0.0% |
-| `houblix` · `loop` · 1 sentence of 100k tokens | 326 → 307 | ≈ 1.07× slower to 1.22× faster | 497 → 327 | -34.2% |
-| `houblix` · `loop_handle` · 1 sentence of 100k tokens | 391 → 417 | ≈ 1.17× slower to 1.46× faster | 497 → 327 | -34.2% |
-| `houblix` · manual `offer`/`resume` loop · 1 sentence of 100k tokens | 351 → 316 | ≈ 1.34× slower to 1.29× faster | 497 → 497 | 0.0% |
+| `calc` · `loop` · 1 sentence of 100k tokens | 43.5 → 18.7 | 2.3× faster (2.3× to 3.1×) | 351 → 124 | -64.6% |
+| `calc` · `loop_handle` · 1 sentence of 100k tokens | 43.2 → 18.4 | 2.3× faster (2.3× to 2.5×) | 351 → 124 | -64.6% |
+| `calc` · manual `offer`/`resume` loop · 1 sentence of 100k tokens | 43.3 → 28.2 | 1.53× faster (1.51× to 1.58×) | 351 → 311 | -11.4% |
+| `calc-stratified` · `loop` · 1 sentence of 100k tokens | 56.7 → 23.9 | 2.4× faster (2.3× to 2.4×) | 434 → 160 | -63.2% |
+| `calc-stratified` · `loop_handle` · 1 sentence of 100k tokens | 54.9 → 23.2 | 2.4× faster (2.3× to 2.4×) | 434 → 160 | -63.2% |
+| `calc-stratified` · manual `offer`/`resume` loop · 1 sentence of 100k tokens | 55.2 → 36.2 | 1.52× faster (1.49× to 1.57×) | 434 → 394 | -9.2% |
+| `json` · `loop` · 1 sentence of 100k tokens | 68.5 → 39.8 | 1.71× faster (1.47× to 1.84×) | 415 → 162 | -61.0% |
+| `json` · `loop_handle` · 1 sentence of 100k tokens | 68.0 → 39.6 | 1.72× faster (1.71× to 1.73×) | 415 → 162 | -61.0% |
+| `json` · manual `offer`/`resume` loop · 1 sentence of 100k tokens | 66.7 → 51.4 | 1.30× faster (1.28× to 1.31×) | 415 → 375 | -9.6% |
+| `houblix` · `loop` · 1 sentence of 100k tokens | 118 → 78.8 | 1.50× faster (1.40× to 1.53×) | 497 → 218 | -56.1% |
+| `houblix` · `loop_handle` · 1 sentence of 100k tokens | 118 → 82.4 | 1.43× faster (1.42× to 1.49×) | 497 → 218 | -56.1% |
+| `houblix` · manual `offer`/`resume` loop · 1 sentence of 100k tokens | 120 → 99.2 | 1.22× faster (1.20× to 1.30×) | 497 → 457 | -8.0% |
 
 ## Running parsers: GLR back-end, deterministic grammars
 
@@ -124,10 +120,10 @@ The same parsers, driven through `MenhirInterpreter`: by `loop`, by `loop_handle
 
 | Workload | Time (ns/token): baseline → candidate | Change | Allocation (bytes/token): baseline → candidate | Change |
 | --- | ---: | ---: | ---: | ---: |
-| `calc` · 1 sentence of 100k tokens | 233 → 209 | ≈ 1.15× slower to 1.30× faster | 420 → 329 | -21.7% |
-| `calc-stratified` · 1 sentence of 100k tokens | 243 → 250 | ≈ 1.09× slower to 1.81× faster | 585 → 458 | -21.7% |
-| `json` · 1 sentence of 100k tokens | 599 → 528 | ≈ 1.17× slower to 1.17× faster | 561 → 441 | -21.3% |
-| `houblix` · 1 sentence of 100k tokens | 963 → 875 | ≈ 1.67× slower to 1.17× faster | 649 → 519 | -20.0% |
+| `calc` · 1 sentence of 100k tokens | 80.5 → 36.6 | 2.2× faster (2.1× to 2.3×) | 422 → 246 | -41.7% |
+| `calc-stratified` · 1 sentence of 100k tokens | 94.9 → 43.1 | 2.2× faster (2.1× to 2.4×) | 586 → 341 | -41.8% |
+| `json` · 1 sentence of 100k tokens | 119 → 62.1 | 1.90× faster (1.77× to 2.4×) | 561 → 335 | -40.4% |
+| `houblix` · 1 sentence of 100k tokens | 189 → 118 | 1.60× faster (1.57× to 1.61×) | 649 → 401 | -38.2% |
 
 ## Running parsers: GLR back-end, synthetic workloads
 
@@ -135,11 +131,11 @@ A grammar written for the purpose: a deterministic list, an ambiguous expression
 
 | Workload | Time (ns/token): baseline → candidate | Change | Allocation (bytes/token): baseline → candidate | Change |
 | --- | ---: | ---: | ---: | ---: |
-| per-parse setup cost: 2-token input, automaton with 2,000 unused alternatives | 24,196 → 211 | 112× faster (83× to 174×) | 49,108 → 535 | -98.9% |
-| deterministic: 100,001 tokens | 251 → 270 | ≈ 1.18× slower to 1.34× faster | 441 → 343 | -22.1% |
-| ambiguous: 100 operands, every bracketing valid | 926,551 → 578,852 | 1.58× faster (1.13× to 1.82×) | 138,127 → 104,154 | -24.6% |
-| ambiguous: 100 operands, 16 padding tokens per operator | 216,627 → 75,355 | 2.9× faster (2.4× to 3.5×) | 19,066 → 12,954 | -32.1% |
-| into and out of ambiguity: 2,000 ambiguous islands of 5 operands between deterministic runs of 20 tokens | 442 → 379 | 1.16× faster (1.01× to 1.27×) | 895 → 645 | -27.9% |
+| per-parse setup cost: 2-token input, automaton with 2,000 unused alternatives | 6,837 → 34.0 | 201× faster (194× to 203×) | 49,108 → 456 | -99.1% |
+| deterministic: 100,001 tokens | 95.6 → 25.9 | 3.8× faster (2.6× to 3.9×) | 441 → 256 | -41.8% |
+| ambiguous: 100 operands, every bracketing valid | 365,034 → 69,988 | 5.3× faster (5.1× to 5.4×) | 138,785 → 70,793 | -49.0% |
+| ambiguous: 100 operands, 16 padding tokens per operator | 67,941 → 8,892 | 7.6× faster (7.2× to 7.7×) | 19,346 → 9,129 | -52.8% |
+| into and out of ambiguity: 2,000 ambiguous islands of 5 operands between deterministic runs of 20 tokens | 203 → 55.1 | 3.7× faster (3.6× to 3.7×) | 895 → 456 | -49.1% |
 
 ## Syntax errors: detection and recovery
 
@@ -147,16 +143,16 @@ Detection: 100 sentences, each damaged in one place; a parse must stop at exactl
 
 | Workload | Time (ns/token): baseline → candidate | Change | Allocation (bytes/token): baseline → candidate | Change |
 | --- | ---: | ---: | ---: | ---: |
-| `calc-stratified` · code · 100 damaged sentences of 1k tokens, 69 rejected | 37.8 → 47.6 | same executable | 16.7 → 16.7 | 0.0% |
-| `calc-stratified` · table · 100 damaged sentences of 1k tokens, 69 rejected | 229 → 189 | ≈ 1.04× slower to 1.58× faster | 436 → 267 | -38.8% |
-| `calc-stratified` · table, `loop_handle` · 100 damaged sentences of 1k tokens, 69 rejected | 220 → 165 | ≈ 1.06× slower to 1.67× faster | 434 → 266 | -38.6% |
-| `calc-stratified` · GLR · 100 damaged sentences of 1k tokens, 69 rejected | 423 → 363 | ≈ 1.10× slower to 1.79× faster | 557 → 428 | -23.1% |
-| `json` · code · 100 damaged sentences of 1k tokens, 96 rejected | 33.0 → 32.6 | same executable | 32.6 → 32.6 | 0.0% |
-| `json` · table · 100 damaged sentences of 1k tokens, 96 rejected | 208 → 144 | 1.39× faster (1.26× to 1.70×) | 418 → 251 | -40.0% |
-| `json` · table, `loop_handle` · 100 damaged sentences of 1k tokens, 96 rejected | 205 → 116 | 1.47× faster (1.22× to 2.4×) | 406 → 248 | -38.8% |
-| `json` · GLR · 100 damaged sentences of 1k tokens, 96 rejected | 326 → 341 | ≈ 1.11× slower to 1.27× faster | 518 → 402 | -22.3% |
-| `recovery` · table · 4,000 lines, 773 with a syntax error | 217 → 151 | 1.47× faster (1.01× to 2.2×) | 487 → 287 | -41.1% |
-| `recovery` · table, `loop` · 4,000 lines, 773 with a syntax error | 263 → 179 | 1.47× faster (1.22× to 2.1×) | 487 → 287 | -41.1% |
+| `calc-stratified` · code · 100 damaged sentences of 1k tokens, 69 rejected | 10.9 → 11.1 | ≈ 1.07× slower to 1.02× faster | 16.7 → 16.7 | 0.0% |
+| `calc-stratified` · table · 100 damaged sentences of 1k tokens, 69 rejected | 56.7 → 23.3 | 2.4× faster (2.4× to 2.5×) | 437 → 129 | -70.5% |
+| `calc-stratified` · table, `loop_handle` · 100 damaged sentences of 1k tokens, 69 rejected | 56.2 → 24.0 | 2.3× faster (2.3× to 2.4×) | 434 → 160 | -63.1% |
+| `calc-stratified` · GLR · 100 damaged sentences of 1k tokens, 69 rejected | 80.6 → 38.8 | 2.1× faster (2.0× to 2.1×) | 557 → 345 | -38.1% |
+| `json` · code · 100 damaged sentences of 1k tokens, 96 rejected | 7.33 → 7.44 | ≈ 1.03× slower to no change | 32.8 → 32.8 | 0.0% |
+| `json` · table · 100 damaged sentences of 1k tokens, 96 rejected | 48.7 → 20.1 | 2.4× faster (2.4× to 3.1×) | 418 → 130 | -69.0% |
+| `json` · table, `loop_handle` · 100 damaged sentences of 1k tokens, 96 rejected | 48.6 → 20.1 | 2.4× faster (2.4× to 2.5×) | 406 → 158 | -61.0% |
+| `json` · GLR · 100 damaged sentences of 1k tokens, 96 rejected | 73.4 → 35.9 | 2.0× faster (1.91× to 2.1×) | 519 → 327 | -36.9% |
+| `recovery` · table · 4,000 lines, 773 with a syntax error | 58.6 → 22.4 | 2.6× faster (2.5× to 2.7×) | 488 → 158 | -67.7% |
+| `recovery` · table, `loop` · 4,000 lines, 773 with a syntax error | 57.8 → 23.7 | 2.4× faster (2.4× to 2.7×) | 488 → 188 | -61.5% |
 
 ## End to end: ocamllex lexer and source locations
 
@@ -164,10 +160,10 @@ JSON text is read by an ocamllex lexer that tracks line numbers, and every seman
 
 | Workload | Time (ns/token): baseline → candidate | Change | Allocation (bytes/token): baseline → candidate | Change |
 | --- | ---: | ---: | ---: | ---: |
-| `json-text` · code · JSON text, 1.8 MB | 590 → 672 | same executable | 194 → 194 | 0.0% |
-| `json-text` · table · JSON text, 1.8 MB | 842 → 706 | ≈ 1.28× slower to 1.37× faster | 559 → 402 | -28.1% |
-| `json-text` · table, `loop_handle` · JSON text, 1.8 MB | 882 → 755 | 1.15× faster (1.05× to 1.64×) | 559 → 402 | -28.1% |
-| `json-text` · GLR · JSON text, 1.8 MB | 1,178 → 1,323 | ≈ 1.35× slower to 1.06× faster | 679 → 568 | -16.3% |
+| `json-text` · code · JSON text, 1.8 MB | 144 → 141 | ≈ 1.22× slower to 1.04× faster | 194 → 194 | 0.0% |
+| `json-text` · table · JSON text, 1.8 MB | 194 → 157 | 1.24× faster (1.23× to 1.28×) | 559 → 282 | -49.7% |
+| `json-text` · table, `loop_handle` · JSON text, 1.8 MB | 194 → 159 | 1.21× faster (1.03× to 1.22×) | 559 → 314 | -43.9% |
+| `json-text` · GLR · JSON text, 1.8 MB | 296 → 226 | 1.30× faster (1.27× to 1.32×) | 681 → 470 | -30.9% |
 
 ## Rocq back-end: CompCert's C parser
 
@@ -175,10 +171,10 @@ JSON text is read by an ocamllex lexer that tracks line numbers, and every seman
 
 | Workload | CPU time: baseline → candidate | Change | Identical output |
 | --- | ---: | ---: | ---: |
-| `menhir --rocq`: generating `Parser.v` | 150.6 ms → 144.2 ms | ≈ 1.24× slower to 1.18× faster | **no** |
-| `rocq c Parser.v`: checking the generated parser, proofs included | 50.35 s → 35.82 s | 1.54× faster (1.41× to 1.91×) | – |
-| `safe_validator`: safety validator, `vm_compute` | 5.416 s → 148.0 ms | 35× faster (24× to 42×) | – |
-| `complete_validator`: completeness validator, `vm_compute` | 12.17 s → 8.658 s | ≈ 1.02× slower to 1.64× faster | – |
+| `menhir --rocq`: generating `Parser.v` | 54.5 ms → 44.5 ms | 1.22× faster (1.21× to 1.25×) | **no** |
+| `rocq c Parser.v`: checking the generated parser, proofs included | 17.38 s → 8.156 s | 2.1× faster | – |
+| `safe_validator`: safety validator, `vm_compute` | 1.925 s → 51.0 ms | 38× faster (37× to 38×) | – |
+| `complete_validator`: completeness validator, `vm_compute` | 3.930 s → 1.317 s | 3.0× faster (3.0× to 3.1×) | – |
 
 ## Running parsers: code back-end at lower optimization levels
 
@@ -186,14 +182,14 @@ The code back-end with `-O 0` and `-O 1` (the default is `-O 2`).
 
 | Workload | Time (ns/token): baseline → candidate | Change | Allocation (bytes/token): baseline → candidate | Change |
 | --- | ---: | ---: | ---: | ---: |
-| `calc` · code, `-O 0` · 1 sentence of 100k tokens | 26.1 → 28.0 | same executable | 46.1 → 46.1 | 0.0% |
-| `calc` · code, `-O 1` · 1 sentence of 100k tokens | 23.2 → 24.2 | same executable | 16.8 → 16.8 | 0.0% |
-| `calc-stratified` · code, `-O 0` · 1 sentence of 100k tokens | 26.4 → 27.6 | same executable | 69.5 → 69.5 | 0.0% |
-| `calc-stratified` · code, `-O 1` · 1 sentence of 100k tokens | 22.0 → 22.1 | same executable | 16.3 → 16.3 | 0.0% |
-| `json` · code, `-O 0` · 1 sentence of 100k tokens | 91.7 → 78.7 | same executable | 73.3 → 73.3 | 0.0% |
-| `json` · code, `-O 1` · 1 sentence of 100k tokens | 84.3 → 92.0 | same executable | 33.0 → 33.0 | 0.0% |
-| `houblix` · code, `-O 0` · 1 sentence of 100k tokens | 204 → 196 | same executable | 163 → 163 | 0.0% |
-| `houblix` · code, `-O 1` · 1 sentence of 100k tokens | 159 → 156 | same executable | 91.4 → 91.4 | 0.0% |
+| `calc` · code, `-O 0` · 1 sentence of 100k tokens | 9.44 → 9.47 | ≈ 1.03× slower to 1.01× faster | 46.3 → 46.3 | 0.0% |
+| `calc` · code, `-O 1` · 1 sentence of 100k tokens | 9.29 → 9.30 | ≈ 1.01× slower to 1.02× faster | 16.9 → 16.9 | 0.0% |
+| `calc-stratified` · code, `-O 0` · 1 sentence of 100k tokens | 10.9 → 10.9 | ≈ 1.01× slower to 1.01× faster | 69.6 → 69.6 | 0.0% |
+| `calc-stratified` · code, `-O 1` · 1 sentence of 100k tokens | 10.6 → 10.6 | ≈ 1.01× slower to 1.03× faster | 16.4 → 16.4 | 0.0% |
+| `json` · code, `-O 0` · 1 sentence of 100k tokens | 24.0 → 24.1 | ≈ 1.17× slower to 1.01× faster | 73.4 → 73.4 | 0.0% |
+| `json` · code, `-O 1` · 1 sentence of 100k tokens | 20.1 → 20.0 | ≈ 1.01× slower to 1.07× faster | 33.2 → 33.2 | 0.0% |
+| `houblix` · code, `-O 0` · 1 sentence of 100k tokens | 64.4 → 67.4 | ≈ 1.06× slower to 1.01× faster | 163 → 163 | 0.0% |
+| `houblix` · code, `-O 1` · 1 sentence of 100k tokens | 57.9 → 58.3 | ≈ 1.02× slower to no change | 91.5 → 91.5 | 0.0% |
 
 ## Size and compilation time of the generated parsers
 
@@ -201,38 +197,37 @@ The generated `parser.ml`, the object file that `ocamlopt -c` makes of it, and t
 
 | Workload | `ocamlopt -c` CPU time: baseline → candidate | Change | Size of `parser.ml`: baseline → candidate | Change | Size of `parser.o`: baseline → candidate | Change | Identical output |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `calc` · code back-end | 73.1 ms → 71.4 ms | ≈ 1.10× slower to 2.1× faster | 14.6 KiB → 14.6 KiB | 0.0% | 23.2 KiB → 23.2 KiB | 0.0% | yes |
-| `calc` · code back-end, -O 0 | 80.3 ms → 70.1 ms | ≈ 1.02× slower to 1.23× faster | 15.2 KiB → 15.2 KiB | 0.0% | 22.4 KiB → 22.4 KiB | 0.0% | yes |
-| `calc` · code back-end, -O 1 | 83.0 ms → 85.6 ms | 1.10× slower (1.00× to 1.18×) | 14.6 KiB → 14.6 KiB | 0.0% | 23.2 KiB → 23.2 KiB | 0.0% | yes |
-| `calc` · GLR back-end | 100.1 ms → 94.2 ms | ≈ 1.47× slower to 1.56× faster | 12.0 KiB → 12.0 KiB | 0.0% | 23.7 KiB → 23.6 KiB | -0.2% | yes |
-| `calc` · table back-end | 92.1 ms → 110.7 ms | ≈ 2.8× slower to 1.12× faster | 14.4 KiB → 14.4 KiB | 0.0% | 18.5 KiB → 18.5 KiB | -0.2% | yes |
-| `calc-stratified` · code back-end | 74.5 ms → 71.6 ms | 1.05× faster (1.04× to 1.14×) | 17.0 KiB → 17.0 KiB | 0.0% | 27.0 KiB → 27.0 KiB | 0.0% | yes |
-| `calc-stratified` · code back-end, -O 0 | 66.4 ms → 85.2 ms | ≈ 1.41× slower to 1.43× faster | 18.4 KiB → 18.4 KiB | 0.0% | 26.6 KiB → 26.6 KiB | 0.0% | yes |
-| `calc-stratified` · code back-end, -O 1 | 86.3 ms → 75.0 ms | ≈ 1.10× slower to 1.24× faster | 17.0 KiB → 17.0 KiB | 0.0% | 27.0 KiB → 27.0 KiB | 0.0% | yes |
-| `calc-stratified` · GLR back-end | 82.0 ms → 83.4 ms | ≈ 1.15× slower to 1.39× faster | 13.6 KiB → 13.6 KiB | 0.0% | 25.6 KiB → 25.6 KiB | -0.2% | yes |
-| `calc-stratified` · table back-end | 77.2 ms → 64.2 ms | ≈ 1.37× slower to 1.43× faster | 17.2 KiB → 17.2 KiB | 0.0% | 19.5 KiB → 19.5 KiB | -0.2% | yes |
-| `houblix` · code back-end | 1.198 s → 1.310 s | ≈ 1.25× slower to 1.17× faster | 413.7 KiB → 413.7 KiB | 0.0% | 439.2 KiB → 439.2 KiB | 0.0% | yes |
-| `houblix` · code back-end, -O 0 | 1.280 s → 1.192 s | ≈ 1.12× slower to 1.08× faster | 451.1 KiB → 451.1 KiB | 0.0% | 454.0 KiB → 454.0 KiB | 0.0% | yes |
-| `houblix` · code back-end, -O 1 | 1.077 s → 1.102 s | ≈ 1.23× slower to 1.08× faster | 413.7 KiB → 413.7 KiB | 0.0% | 439.2 KiB → 439.2 KiB | 0.0% | yes |
-| `houblix` · GLR back-end | 608.5 ms → 589.4 ms | ≈ 1.25× slower to 1.05× faster | 420.7 KiB → 420.7 KiB | 0.0% | 359.1 KiB → 359.1 KiB | 0.0% | yes |
-| `houblix` · table back-end | 418.1 ms → 382.4 ms | ≈ 1.12× slower to 1.23× faster | 304.9 KiB → 304.9 KiB | 0.0% | 111.8 KiB → 111.8 KiB | 0.0% | yes |
-| `json` · code back-end | 83.3 ms → 85.0 ms | ≈ 1.13× slower to 1.22× faster | 20.1 KiB → 20.1 KiB | 0.0% | 34.4 KiB → 34.4 KiB | 0.0% | yes |
-| `json` · code back-end, -O 0 | 94.6 ms → 110.5 ms | ≈ 1.30× slower to 1.05× faster | 25.3 KiB → 25.3 KiB | 0.0% | 35.0 KiB → 35.0 KiB | 0.0% | yes |
-| `json` · code back-end, -O 1 | 89.7 ms → 70.9 ms | 1.18× faster (1.07× to 1.82×) | 20.1 KiB → 20.1 KiB | 0.0% | 34.4 KiB → 34.4 KiB | 0.0% | yes |
-| `json` · GLR back-end | 105.0 ms → 83.1 ms | ≈ 1.01× slower to 1.30× faster | 22.5 KiB → 22.5 KiB | 0.0% | 33.4 KiB → 33.3 KiB | -0.1% | yes |
-| `json` · table back-end | 68.0 ms → 78.6 ms | 1.21× slower (1.09× to 1.32×) | 27.2 KiB → 27.2 KiB | 0.0% | 23.0 KiB → 22.9 KiB | -0.1% | yes |
-| `json-text` · code back-end | 98.3 ms → 89.8 ms | ≈ 1.12× slower to 1.39× faster | 21.9 KiB → 21.9 KiB | 0.0% | 35.1 KiB → 35.1 KiB | 0.0% | yes |
-| `json-text` · GLR back-end | 82.4 ms → 73.8 ms | 1.12× faster (1.08× to 1.17×) | 21.5 KiB → 21.5 KiB | 0.0% | 35.0 KiB → 35.0 KiB | -0.1% | yes |
-| `json-text` · table back-end | 77.3 ms → 72.4 ms | ≈ 1.47× slower to 1.23× faster | 26.0 KiB → 26.0 KiB | 0.0% | 22.6 KiB → 22.6 KiB | -0.1% | yes |
-| `recovery` · table back-end, legacy strategy | 67.5 ms → 80.4 ms | ≈ 1.23× slower to 1.03× faster | 22.0 KiB → 22.0 KiB | 0.0% | 21.4 KiB → 21.3 KiB | -0.1% | yes |
-| `synthetic` · GLR back-end | 4.526 s → 4.963 s | ≈ 1.10× slower to 1.22× faster | 13.4 MiB → 13.4 MiB | 0.0% | 7.04 MiB → 7.04 MiB | 0.0% | yes |
+| `calc` · code back-end | 24.4 ms → 24.4 ms | no change (1.00× to 1.02×) | 14.6 KiB → 14.6 KiB | +0.5% | 23.2 KiB → 23.2 KiB | 0.0% | **no** |
+| `calc` · code back-end, -O 0 | 24.3 ms → 24.3 ms | ≈ 1.01× slower to 1.01× faster | 15.2 KiB → 15.3 KiB | +0.5% | 22.4 KiB → 22.4 KiB | 0.0% | **no** |
+| `calc` · code back-end, -O 1 | 23.8 ms → 23.8 ms | ≈ no change to 1.03× faster | 14.6 KiB → 14.6 KiB | +0.5% | 23.2 KiB → 23.2 KiB | 0.0% | **no** |
+| `calc` · GLR back-end | 23.5 ms → 25.8 ms | 1.10× slower (1.09× to 1.10×) | 12.0 KiB → 13.8 KiB | +15.0% | 23.7 KiB → 31.7 KiB | +33.8% | **no** |
+| `calc` · table back-end | 23.2 ms → 23.3 ms | ≈ 1.02× slower to no change | 14.4 KiB → 14.3 KiB | -0.4% | 18.5 KiB → 20.9 KiB | +12.7% | **no** |
+| `calc-stratified` · code back-end | 26.1 ms → 25.8 ms | 1.01× faster (1.00× to 1.01×) | 17.0 KiB → 17.1 KiB | +0.6% | 27.0 KiB → 27.0 KiB | 0.0% | **no** |
+| `calc-stratified` · code back-end, -O 0 | 26.1 ms → 26.2 ms | ≈ 1.04× slower to 1.01× faster | 18.4 KiB → 18.5 KiB | +0.5% | 26.6 KiB → 26.6 KiB | 0.0% | **no** |
+| `calc-stratified` · code back-end, -O 1 | 25.4 ms → 25.4 ms | no change | 17.0 KiB → 17.1 KiB | +0.6% | 27.0 KiB → 27.0 KiB | 0.0% | **no** |
+| `calc-stratified` · GLR back-end | 24.1 ms → 26.4 ms | 1.10× slower (1.09× to 1.10×) | 13.6 KiB → 15.5 KiB | +13.6% | 25.6 KiB → 33.6 KiB | +31.1% | **no** |
+| `calc-stratified` · table back-end | 23.7 ms → 23.8 ms | ≈ 1.01× slower to 1.01× faster | 17.2 KiB → 17.0 KiB | -1.4% | 19.5 KiB → 22.0 KiB | +12.6% | **no** |
+| `houblix` · code back-end | 333.4 ms → 340.1 ms | 1.02× slower (1.01× to 1.03×) | 413.7 KiB → 414.9 KiB | +0.3% | 439.2 KiB → 452.7 KiB | +3.1% | **no** |
+| `houblix` · code back-end, -O 0 | 356.3 ms → 369.5 ms | 1.01× slower (1.01× to 1.05×) | 451.1 KiB → 452.4 KiB | +0.3% | 454.0 KiB → 468.0 KiB | +3.1% | **no** |
+| `houblix` · code back-end, -O 1 | 337.2 ms → 339.9 ms | ≈ 1.02× slower to 1.01× faster | 413.7 KiB → 414.9 KiB | +0.3% | 439.2 KiB → 452.7 KiB | +3.1% | **no** |
+| `houblix` · GLR back-end | 200.3 ms → 188.5 ms | 1.06× faster | 420.7 KiB → 293.3 KiB | -30.3% | 359.1 KiB → 283.4 KiB | -21.1% | **no** |
+| `houblix` · table back-end | 125.2 ms → 121.2 ms | 1.03× faster (1.03× to 1.04×) | 304.9 KiB → 296.3 KiB | -2.8% | 111.8 KiB → 117.9 KiB | +5.5% | **no** |
+| `json` · code back-end | 28.3 ms → 28.3 ms | ≈ 1.01× slower to 1.02× faster | 20.1 KiB → 20.3 KiB | +0.9% | 34.4 KiB → 34.4 KiB | 0.0% | **no** |
+| `json` · code back-end, -O 0 | 30.6 ms → 30.7 ms | ≈ no change to 1.01× faster | 25.3 KiB → 25.4 KiB | +0.7% | 35.0 KiB → 35.0 KiB | 0.0% | **no** |
+| `json` · code back-end, -O 1 | 28.2 ms → 28.0 ms | 1.01× faster (1.01× to 1.02×) | 20.1 KiB → 20.3 KiB | +0.9% | 34.4 KiB → 34.4 KiB | 0.0% | **no** |
+| `json` · GLR back-end | 27.3 ms → 29.4 ms | 1.07× slower (1.07× to 1.08×) | 22.5 KiB → 24.1 KiB | +7.3% | 33.4 KiB → 41.3 KiB | +23.6% | **no** |
+| `json` · table back-end | 26.8 ms → 26.6 ms | ≈ 1.03× slower to 1.01× faster | 27.2 KiB → 26.3 KiB | -3.3% | 23.0 KiB → 25.7 KiB | +11.7% | **no** |
+| `json-text` · code back-end | 31.1 ms → 30.8 ms | 1.01× faster (1.00× to 1.02×) | 21.9 KiB → 22.0 KiB | +0.8% | 35.1 KiB → 34.7 KiB | -1.0% | **no** |
+| `json-text` · GLR back-end | 29.1 ms → 31.6 ms | 1.13× slower (1.07× to 1.15×) | 21.5 KiB → 23.2 KiB | +7.7% | 35.0 KiB → 42.3 KiB | +20.6% | **no** |
+| `json-text` · table back-end | 26.8 ms → 26.9 ms | ≈ 1.01× slower to 1.03× faster | 26.0 KiB → 25.1 KiB | -3.2% | 22.6 KiB → 25.3 KiB | +11.7% | **no** |
+| `recovery` · table back-end, legacy strategy | 26.2 ms → 25.8 ms | 1.03× faster (1.00× to 1.04×) | 22.0 KiB → 21.5 KiB | -2.4% | 21.4 KiB → 23.9 KiB | +12.0% | **no** |
+| `synthetic` · GLR back-end | 1.428 s → 1.264 s | 1.14× faster (1.12× to 1.14×) | 13.4 MiB → 9.52 MiB | -29.1% | 7.04 MiB → 3.19 MiB | -54.7% | **no** |
 
 ## Noise in this run
 
-- Control: 19 workloads run the very same executable in both builds, so the candidate cannot differ from the baseline there, and what they show is the noise that every other row is subject to. Their per-pair ratios range from -42.3% to +74.2%; the median ratio of a workload is off by 5.5% at the median and by 23.5% at worst; 0 of the 19 controls would have passed for a confirmed change.
-- `generator` suite, 20 series of time samples: (max − min) / median has median 38.9% and maximum 139.7%.
-- `runtime` suite, 118 series of time samples: (max − min) / median has median 48.7% and maximum 136.9%.
-- `rocq` suite, 8 series of time samples: (max − min) / median has median 46.8% and maximum 93.2%.
+- `generator` suite, 20 series of time samples: (max − min) / median has median 2.6% and maximum 60.8%.
+- `runtime` suite, 118 series of time samples: (max − min) / median has median 2.7% and maximum 45.7%.
+- `rocq` suite, 8 series of time samples: (max − min) / median has median 2.2% and maximum 3.3%.
 
 ## Verification and inputs
 
