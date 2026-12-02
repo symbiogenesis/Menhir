@@ -36,6 +36,137 @@ module Tables = struct
   
   include MenhirBasics
   
+  let _menhir_action_1 =
+    fun e ->
+      (* main -> expr EOL *)
+      let e : (Expr.uexpr) = Obj.magic e in
+      let _v : (Expr.uexpr) = 
+# 22 "demos/calc-GLR/parser.mly"
+    ( e )
+# 47 "demos/calc-GLR/parser.ml"
+       in
+      Obj.repr _v
+  
+  let _menhir_action_2 =
+    fun i ->
+      (* expr -> INT *)
+      let i : 
+# 1 "demos/calc-GLR/parser.mly"
+       (int)
+# 57 "demos/calc-GLR/parser.ml"
+       = Obj.magic i in
+      let _v : (Expr.uexpr) = 
+# 29 "demos/calc-GLR/parser.mly"
+    ( make @@ EIntConst i )
+# 62 "demos/calc-GLR/parser.ml"
+       in
+      Obj.repr _v
+  
+  let _menhir_action_3 =
+    fun e ->
+      (* expr -> LPAREN expr RPAREN *)
+      let e : (Expr.uexpr) = Obj.magic e in
+      let _v : (Expr.uexpr) = 
+# 31 "demos/calc-GLR/parser.mly"
+    ( e )
+# 73 "demos/calc-GLR/parser.ml"
+       in
+      Obj.repr _v
+  
+  let _menhir_action_4 =
+    fun e1 e2 ->
+      (* expr -> expr PLUS expr *)
+      let e1 : (Expr.uexpr) = Obj.magic e1 in
+      let e2 : (Expr.uexpr) = Obj.magic e2 in
+      let _v =
+        let op = 
+# 45 "demos/calc-GLR/parser.mly"
+        ( Add )
+# 86 "demos/calc-GLR/parser.ml"
+         in
+        (
+# 33 "demos/calc-GLR/parser.mly"
+    ( make @@ EBinOp (e1, op, e2) )
+# 91 "demos/calc-GLR/parser.ml"
+         : (Expr.uexpr))
+      in
+      Obj.repr _v
+  
+  let _menhir_action_5 =
+    fun e1 e2 ->
+      (* expr -> expr MINUS expr *)
+      let e1 : (Expr.uexpr) = Obj.magic e1 in
+      let e2 : (Expr.uexpr) = Obj.magic e2 in
+      let _v =
+        let op = 
+# 46 "demos/calc-GLR/parser.mly"
+        ( Neg )
+# 105 "demos/calc-GLR/parser.ml"
+         in
+        (
+# 33 "demos/calc-GLR/parser.mly"
+    ( make @@ EBinOp (e1, op, e2) )
+# 110 "demos/calc-GLR/parser.ml"
+         : (Expr.uexpr))
+      in
+      Obj.repr _v
+  
+  let _menhir_action_6 =
+    fun e1 e2 ->
+      (* expr -> expr TIMES expr *)
+      let e1 : (Expr.uexpr) = Obj.magic e1 in
+      let e2 : (Expr.uexpr) = Obj.magic e2 in
+      let _v =
+        let op = 
+# 47 "demos/calc-GLR/parser.mly"
+        ( Mul )
+# 124 "demos/calc-GLR/parser.ml"
+         in
+        (
+# 33 "demos/calc-GLR/parser.mly"
+    ( make @@ EBinOp (e1, op, e2) )
+# 129 "demos/calc-GLR/parser.ml"
+         : (Expr.uexpr))
+      in
+      Obj.repr _v
+  
+  let _menhir_action_7 =
+    fun e1 e2 ->
+      (* expr -> expr DIV expr *)
+      let e1 : (Expr.uexpr) = Obj.magic e1 in
+      let e2 : (Expr.uexpr) = Obj.magic e2 in
+      let _v =
+        let op = 
+# 48 "demos/calc-GLR/parser.mly"
+        ( Div )
+# 143 "demos/calc-GLR/parser.ml"
+         in
+        (
+# 33 "demos/calc-GLR/parser.mly"
+    ( make @@ EBinOp (e1, op, e2) )
+# 148 "demos/calc-GLR/parser.ml"
+         : (Expr.uexpr))
+      in
+      Obj.repr _v
+  
+  let _menhir_action_8 =
+    fun e ->
+      (* expr -> MINUS expr *)
+      let e : (Expr.uexpr) = Obj.magic e in
+      let _v =
+        let op = 
+# 42 "demos/calc-GLR/parser.mly"
+        ( UNeg )
+# 161 "demos/calc-GLR/parser.ml"
+         in
+        (
+# 35 "demos/calc-GLR/parser.mly"
+    ( make @@ EUnOp (op, e) )
+# 166 "demos/calc-GLR/parser.ml"
+         : (Expr.uexpr))
+      in
+      Obj.repr _v
+  
   let semantic_action =
     [|
       (fun _menhir_input _menhir_path ->
@@ -43,25 +174,8 @@ module Tables = struct
         match _menhir_path with
         | MenhirGLR.Path.Edge ({
           MenhirGLR.GSS.semv = e;
-          MenhirGLR.GSS.node = {
-            MenhirGLR.GSS.date = _menhir_date_0;
-          };
-        }, MenhirGLR.Path.Edge ({
-          MenhirGLR.GSS.semv = _2;
-          MenhirGLR.GSS.node = {
-            MenhirGLR.GSS.date = _menhir_date_1;
-          };
-        }, MenhirGLR.Path.Empty {
-          MenhirGLR.GSS.date = _menhir_date_2;
-        })) ->
-            let e : (Expr.uexpr) = Obj.magic e in
-            let _2 : unit = Obj.magic _2 in
-            let _v : (Expr.uexpr) = 
-# 22 "demos/calc-GLR/parser.mly"
-    ( e )
-# 63 "demos/calc-GLR/parser.ml"
-             in
-            Obj.repr _v
+        }, MenhirGLR.Path.Edge (_, MenhirGLR.Path.Empty _)) ->
+            _menhir_action_1 e
         | _ ->
             assert false);
       (fun _menhir_input _menhir_path ->
@@ -69,55 +183,17 @@ module Tables = struct
         match _menhir_path with
         | MenhirGLR.Path.Edge ({
           MenhirGLR.GSS.semv = i;
-          MenhirGLR.GSS.node = {
-            MenhirGLR.GSS.date = _menhir_date_0;
-          };
-        }, MenhirGLR.Path.Empty {
-          MenhirGLR.GSS.date = _menhir_date_1;
-        }) ->
-            let i : 
-# 1 "demos/calc-GLR/parser.mly"
-       (int)
-# 82 "demos/calc-GLR/parser.ml"
-             = Obj.magic i in
-            let _v : (Expr.uexpr) = 
-# 29 "demos/calc-GLR/parser.mly"
-    ( make @@ EIntConst i )
-# 87 "demos/calc-GLR/parser.ml"
-             in
-            Obj.repr _v
+        }, MenhirGLR.Path.Empty _) ->
+            _menhir_action_2 i
         | _ ->
             assert false);
       (fun _menhir_input _menhir_path ->
         (* expr -> LPAREN expr RPAREN *)
         match _menhir_path with
-        | MenhirGLR.Path.Edge ({
-          MenhirGLR.GSS.semv = _1;
-          MenhirGLR.GSS.node = {
-            MenhirGLR.GSS.date = _menhir_date_0;
-          };
-        }, MenhirGLR.Path.Edge ({
+        | MenhirGLR.Path.Edge (_, MenhirGLR.Path.Edge ({
           MenhirGLR.GSS.semv = e;
-          MenhirGLR.GSS.node = {
-            MenhirGLR.GSS.date = _menhir_date_1;
-          };
-        }, MenhirGLR.Path.Edge ({
-          MenhirGLR.GSS.semv = _3;
-          MenhirGLR.GSS.node = {
-            MenhirGLR.GSS.date = _menhir_date_2;
-          };
-        }, MenhirGLR.Path.Empty {
-          MenhirGLR.GSS.date = _menhir_date_3;
-        }))) ->
-            let _1 : unit = Obj.magic _1 in
-            let e : (Expr.uexpr) = Obj.magic e in
-            let _3 : unit = Obj.magic _3 in
-            let _v : (Expr.uexpr) = 
-# 31 "demos/calc-GLR/parser.mly"
-    ( e )
-# 119 "demos/calc-GLR/parser.ml"
-             in
-            Obj.repr _v
+        }, MenhirGLR.Path.Edge (_, MenhirGLR.Path.Empty _))) ->
+            _menhir_action_3 e
         | _ ->
             assert false);
       (fun _menhir_input _menhir_path ->
@@ -125,38 +201,10 @@ module Tables = struct
         match _menhir_path with
         | MenhirGLR.Path.Edge ({
           MenhirGLR.GSS.semv = e1;
-          MenhirGLR.GSS.node = {
-            MenhirGLR.GSS.date = _menhir_date_0;
-          };
-        }, MenhirGLR.Path.Edge ({
-          MenhirGLR.GSS.semv = _1;
-          MenhirGLR.GSS.node = {
-            MenhirGLR.GSS.date = _menhir_date_1;
-          };
-        }, MenhirGLR.Path.Edge ({
+        }, MenhirGLR.Path.Edge (_, MenhirGLR.Path.Edge ({
           MenhirGLR.GSS.semv = e2;
-          MenhirGLR.GSS.node = {
-            MenhirGLR.GSS.date = _menhir_date_2;
-          };
-        }, MenhirGLR.Path.Empty {
-          MenhirGLR.GSS.date = _menhir_date_3;
-        }))) ->
-            let e1 : (Expr.uexpr) = Obj.magic e1 in
-            let _1 : unit = Obj.magic _1 in
-            let e2 : (Expr.uexpr) = Obj.magic e2 in
-            let _v =
-              let op = 
-# 45 "demos/calc-GLR/parser.mly"
-        ( Add )
-# 152 "demos/calc-GLR/parser.ml"
-               in
-              (
-# 33 "demos/calc-GLR/parser.mly"
-    ( make @@ EBinOp (e1, op, e2) )
-# 157 "demos/calc-GLR/parser.ml"
-               : (Expr.uexpr))
-            in
-            Obj.repr _v
+        }, MenhirGLR.Path.Empty _))) ->
+            _menhir_action_4 e1 e2
         | _ ->
             assert false);
       (fun _menhir_input _menhir_path ->
@@ -164,38 +212,10 @@ module Tables = struct
         match _menhir_path with
         | MenhirGLR.Path.Edge ({
           MenhirGLR.GSS.semv = e1;
-          MenhirGLR.GSS.node = {
-            MenhirGLR.GSS.date = _menhir_date_0;
-          };
-        }, MenhirGLR.Path.Edge ({
-          MenhirGLR.GSS.semv = _1;
-          MenhirGLR.GSS.node = {
-            MenhirGLR.GSS.date = _menhir_date_1;
-          };
-        }, MenhirGLR.Path.Edge ({
+        }, MenhirGLR.Path.Edge (_, MenhirGLR.Path.Edge ({
           MenhirGLR.GSS.semv = e2;
-          MenhirGLR.GSS.node = {
-            MenhirGLR.GSS.date = _menhir_date_2;
-          };
-        }, MenhirGLR.Path.Empty {
-          MenhirGLR.GSS.date = _menhir_date_3;
-        }))) ->
-            let e1 : (Expr.uexpr) = Obj.magic e1 in
-            let _1 : unit = Obj.magic _1 in
-            let e2 : (Expr.uexpr) = Obj.magic e2 in
-            let _v =
-              let op = 
-# 46 "demos/calc-GLR/parser.mly"
-        ( Neg )
-# 191 "demos/calc-GLR/parser.ml"
-               in
-              (
-# 33 "demos/calc-GLR/parser.mly"
-    ( make @@ EBinOp (e1, op, e2) )
-# 196 "demos/calc-GLR/parser.ml"
-               : (Expr.uexpr))
-            in
-            Obj.repr _v
+        }, MenhirGLR.Path.Empty _))) ->
+            _menhir_action_5 e1 e2
         | _ ->
             assert false);
       (fun _menhir_input _menhir_path ->
@@ -203,38 +223,10 @@ module Tables = struct
         match _menhir_path with
         | MenhirGLR.Path.Edge ({
           MenhirGLR.GSS.semv = e1;
-          MenhirGLR.GSS.node = {
-            MenhirGLR.GSS.date = _menhir_date_0;
-          };
-        }, MenhirGLR.Path.Edge ({
-          MenhirGLR.GSS.semv = _1;
-          MenhirGLR.GSS.node = {
-            MenhirGLR.GSS.date = _menhir_date_1;
-          };
-        }, MenhirGLR.Path.Edge ({
+        }, MenhirGLR.Path.Edge (_, MenhirGLR.Path.Edge ({
           MenhirGLR.GSS.semv = e2;
-          MenhirGLR.GSS.node = {
-            MenhirGLR.GSS.date = _menhir_date_2;
-          };
-        }, MenhirGLR.Path.Empty {
-          MenhirGLR.GSS.date = _menhir_date_3;
-        }))) ->
-            let e1 : (Expr.uexpr) = Obj.magic e1 in
-            let _1 : unit = Obj.magic _1 in
-            let e2 : (Expr.uexpr) = Obj.magic e2 in
-            let _v =
-              let op = 
-# 47 "demos/calc-GLR/parser.mly"
-        ( Mul )
-# 230 "demos/calc-GLR/parser.ml"
-               in
-              (
-# 33 "demos/calc-GLR/parser.mly"
-    ( make @@ EBinOp (e1, op, e2) )
-# 235 "demos/calc-GLR/parser.ml"
-               : (Expr.uexpr))
-            in
-            Obj.repr _v
+        }, MenhirGLR.Path.Empty _))) ->
+            _menhir_action_6 e1 e2
         | _ ->
             assert false);
       (fun _menhir_input _menhir_path ->
@@ -242,73 +234,57 @@ module Tables = struct
         match _menhir_path with
         | MenhirGLR.Path.Edge ({
           MenhirGLR.GSS.semv = e1;
-          MenhirGLR.GSS.node = {
-            MenhirGLR.GSS.date = _menhir_date_0;
-          };
-        }, MenhirGLR.Path.Edge ({
-          MenhirGLR.GSS.semv = _1;
-          MenhirGLR.GSS.node = {
-            MenhirGLR.GSS.date = _menhir_date_1;
-          };
-        }, MenhirGLR.Path.Edge ({
+        }, MenhirGLR.Path.Edge (_, MenhirGLR.Path.Edge ({
           MenhirGLR.GSS.semv = e2;
-          MenhirGLR.GSS.node = {
-            MenhirGLR.GSS.date = _menhir_date_2;
-          };
-        }, MenhirGLR.Path.Empty {
-          MenhirGLR.GSS.date = _menhir_date_3;
-        }))) ->
-            let e1 : (Expr.uexpr) = Obj.magic e1 in
-            let _1 : unit = Obj.magic _1 in
-            let e2 : (Expr.uexpr) = Obj.magic e2 in
-            let _v =
-              let op = 
-# 48 "demos/calc-GLR/parser.mly"
-        ( Div )
-# 269 "demos/calc-GLR/parser.ml"
-               in
-              (
-# 33 "demos/calc-GLR/parser.mly"
-    ( make @@ EBinOp (e1, op, e2) )
-# 274 "demos/calc-GLR/parser.ml"
-               : (Expr.uexpr))
-            in
-            Obj.repr _v
+        }, MenhirGLR.Path.Empty _))) ->
+            _menhir_action_7 e1 e2
         | _ ->
             assert false);
       (fun _menhir_input _menhir_path ->
         (* expr -> MINUS expr *)
         match _menhir_path with
-        | MenhirGLR.Path.Edge ({
-          MenhirGLR.GSS.semv = _1;
-          MenhirGLR.GSS.node = {
-            MenhirGLR.GSS.date = _menhir_date_0;
-          };
-        }, MenhirGLR.Path.Edge ({
+        | MenhirGLR.Path.Edge (_, MenhirGLR.Path.Edge ({
           MenhirGLR.GSS.semv = e;
-          MenhirGLR.GSS.node = {
-            MenhirGLR.GSS.date = _menhir_date_1;
-          };
-        }, MenhirGLR.Path.Empty {
-          MenhirGLR.GSS.date = _menhir_date_2;
-        })) ->
-            let _1 : unit = Obj.magic _1 in
-            let e : (Expr.uexpr) = Obj.magic e in
-            let _v =
-              let op = 
-# 42 "demos/calc-GLR/parser.mly"
-        ( UNeg )
-# 302 "demos/calc-GLR/parser.ml"
-               in
-              (
-# 35 "demos/calc-GLR/parser.mly"
-    ( make @@ EUnOp (op, e) )
-# 307 "demos/calc-GLR/parser.ml"
-               : (Expr.uexpr))
-            in
-            Obj.repr _v
+        }, MenhirGLR.Path.Empty _)) ->
+            _menhir_action_8 e
         | _ ->
             assert false);
+    |]
+  
+  let flat_action =
+    [|
+      (fun _menhir_input _menhir_semvs _menhir_dates _menhir_sp ->
+        (* main -> expr EOL *)
+        let _menhir_base = _menhir_sp - 2 in
+        _menhir_action_1 (Array.unsafe_get _menhir_semvs _menhir_base));
+      (fun _menhir_input _menhir_semvs _menhir_dates _menhir_sp ->
+        (* expr -> INT *)
+        let _menhir_base = _menhir_sp - 1 in
+        _menhir_action_2 (Array.unsafe_get _menhir_semvs _menhir_base));
+      (fun _menhir_input _menhir_semvs _menhir_dates _menhir_sp ->
+        (* expr -> LPAREN expr RPAREN *)
+        let _menhir_base = _menhir_sp - 3 in
+        _menhir_action_3 (Array.unsafe_get _menhir_semvs (_menhir_base + 1)));
+      (fun _menhir_input _menhir_semvs _menhir_dates _menhir_sp ->
+        (* expr -> expr PLUS expr *)
+        let _menhir_base = _menhir_sp - 3 in
+        _menhir_action_4 (Array.unsafe_get _menhir_semvs _menhir_base) (Array.unsafe_get _menhir_semvs (_menhir_base + 2)));
+      (fun _menhir_input _menhir_semvs _menhir_dates _menhir_sp ->
+        (* expr -> expr MINUS expr *)
+        let _menhir_base = _menhir_sp - 3 in
+        _menhir_action_5 (Array.unsafe_get _menhir_semvs _menhir_base) (Array.unsafe_get _menhir_semvs (_menhir_base + 2)));
+      (fun _menhir_input _menhir_semvs _menhir_dates _menhir_sp ->
+        (* expr -> expr TIMES expr *)
+        let _menhir_base = _menhir_sp - 3 in
+        _menhir_action_6 (Array.unsafe_get _menhir_semvs _menhir_base) (Array.unsafe_get _menhir_semvs (_menhir_base + 2)));
+      (fun _menhir_input _menhir_semvs _menhir_dates _menhir_sp ->
+        (* expr -> expr DIV expr *)
+        let _menhir_base = _menhir_sp - 3 in
+        _menhir_action_7 (Array.unsafe_get _menhir_semvs _menhir_base) (Array.unsafe_get _menhir_semvs (_menhir_base + 2)));
+      (fun _menhir_input _menhir_semvs _menhir_dates _menhir_sp ->
+        (* expr -> MINUS expr *)
+        let _menhir_base = _menhir_sp - 2 in
+        _menhir_action_8 (Array.unsafe_get _menhir_semvs (_menhir_base + 1)));
     |]
   
   let _menhir_nt_name =
@@ -332,7 +308,7 @@ module Tables = struct
     ( fun e1 e2 ->
         let range = (_startpos, _endpos) in
         make @@ disj range e1 e2 )
-# 336 "demos/calc-GLR/parser.ml"
+# 312 "demos/calc-GLR/parser.ml"
            _menhir__v1 _menhir__v2 in
           Obj.repr (_v : (Expr.uexpr))
       | 1 ->
@@ -342,7 +318,7 @@ module Tables = struct
           let _v = 
 # 25 "demos/calc-GLR/parser.mly"
        ( fun _e1 _e2 -> assert false )
-# 346 "demos/calc-GLR/parser.ml"
+# 322 "demos/calc-GLR/parser.ml"
            _menhir__v1 _menhir__v2 in
           Obj.repr (_v : (Expr.uexpr))
       | _ ->
@@ -385,12 +361,18 @@ module Tables = struct
           Obj.repr (_v : 
 # 1 "demos/calc-GLR/parser.mly"
        (int)
-# 389 "demos/calc-GLR/parser.ml"
+# 365 "demos/calc-GLR/parser.ml"
           )
       | EOL ->
           Obj.repr ()
       | DIV ->
           Obj.repr ()
+  
+  let packed_token_has_value =
+    (1, "\002\000")
+  
+  let needs_positions =
+    true
   
   let start =
     1

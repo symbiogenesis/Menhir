@@ -26,6 +26,10 @@ type 'a input
    lexing buffer [lexbuf]. *)
 val create : (lexbuf -> 'a) -> lexbuf -> 'a input
 
+(**[create_nopos lexer lexbuf] creates an input stream out of the lexer [lexer]
+   and lexing buffer [lexbuf], without recording token positions. *)
+val create_nopos : (lexbuf -> 'a) -> lexbuf -> 'a input
+
 (**[lookahead input] returns the first token of the input stream, without
    consuming it. *)
 val lookahead : 'a input -> 'a

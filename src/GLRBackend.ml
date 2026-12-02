@@ -72,6 +72,9 @@ let glr_make_packed =
 let input_create =
   qualified "Input" "create"
 
+let input_create_nopos =
+  qualified "Input" "create_nopos"
+
 let lookahead_terminal =
   qualified "Input" "lookahead_terminal"
 
@@ -132,40 +135,54 @@ let convert_endp (input : var) (i : int) : expr =
 (* [edge_pattern prod i] constructs a pattern that matches a GSS edge.
    This edge corresponds to the [i]-th element in the right-hand side
    of the production [prod]. The pattern binds the semantic-value
-   variable [ids.(i)] and the date variable [date_var i]. *)
+   variable [ids.(i)] and/or the date variable [date_var i] as needed. *)
 
-let edge_pattern prod i : pattern =
+let edge_pattern prod i ~need_semv ~need_date : pattern =
   let ids = Production.identifiers prod in
-  PRecord [ (* edge *)
-    fsemv, PVar ids.(i);
-    fnode, PRecord [ (* node *)
-      fdate, PVar (date_var i)
-    ]
-  ]
+  match need_semv, need_date with
+  | true, true ->
+      PRecord [ (* edge *)
+        fsemv, PVar ids.(i);
+        fnode, PRecord [ (* node *)
+          fdate, PVar (date_var i)
+        ]
+      ]
+  | true, false ->
+      PRecord [ (* edge *)
+        fsemv, PVar ids.(i)
+      ]
+  | false, true ->
+      PRecord [ (* edge *)
+        fnode, PRecord [ (* node *)
+          fdate, PVar (date_var i)
+        ]
+      ]
+  | false, false ->
+      PWildcard
 
 (* [path_cons_pattern prod i tail] constructs a pattern that matches a
    subpath. This subpath corresponds to the production suffix defined by
    [prod] and [i]. It is assumed that [tail] is the pattern that corresponds
-   to the suffix defined by [prod] and [i+1]. The pattern that is returned
-   binds the semantic-value variables [ids.(j)] and the date variables
-   [date_var j] for all [j] such that [i <= j]. *)
+   to the suffix defined by [prod] and [i+1]. *)
 
-let path_cons_pattern prod i (tail : pattern) : pattern =
+let path_cons_pattern prod i ~need_semv ~need_date (tail : pattern) : pattern =
   PData (c_path_cons, [
-    edge_pattern prod i;
+    edge_pattern prod i ~need_semv ~need_date;
     tail
   ])
 
 (* [path_nil_pattern n] constructs a pattern that matches an empty subpath.
-   This subpath corresponds to an empty production suffix. The pattern that
-   is returned binds just the date variable [date_var n]. *)
+   This subpath corresponds to an empty production suffix. *)
 
-let path_nil_pattern n : pattern =
-  PData (c_path_nil, [
-    PRecord [ (* node *)
-      fdate, PVar (date_var n)
-    ]
-  ])
+let path_nil_pattern n ~need_date : pattern =
+  if need_date then
+    PData (c_path_nil, [
+      PRecord [ (* node *)
+        fdate, PVar (date_var n)
+      ]
+    ])
+  else
+    PData (c_path_nil, [ PWildcard ])
 
 (* [filter action posbindings] filters the list [posbindings] by keeping only
    the bindings (of position variables) that the semantic action [action]
@@ -182,48 +199,110 @@ let filter action (posbindings : (var * expr) list) : (pattern * expr) list =
   |> List.filter needed
   |> List.map (fun (x, e) -> (PVar x, e))
 
+let action_helper_name prod =
+  prefix (sprintf "action_%d" (Production.encode prod))
+
+let production_action_info prod =
+  assert (not (Production.is_start prod));
+  let nt, rhs = Production.def prod
+  and ids = Production.identifiers prod
+  and n = Production.length prod
+  and action = Production.action prod in
+  let vars = Action.vars action
+  and posvars = Action.posvars action in
+  let need_semv i = StringSet.mem ids.(i) vars in
+  let need_date j =
+    if n = 0 then
+      StringSet.mem beforeendp posvars
+    else if j = 0 then
+      StringSet.mem beforeendp posvars || StringSet.mem (startpos ids 0) posvars
+    else if j = n then
+      StringSet.mem (endpos ids (n - 1)) posvars
+    else
+      StringSet.mem (endpos ids (j - 1)) posvars || StringSet.mem (startpos ids j) posvars
+  in
+  let semv_params =
+    List.filter need_semv (List.init n (fun i -> i))
+  and date_params =
+    List.filter need_date (List.init (n + 1) (fun j -> j))
+  in
+  let input = prefix "input" in
+  let posbindings : (var * expr) list =
+    (beforeendp, convert_endp input 0) ::
+    List.init n (fun i -> startpos ids i, convert_startp input i) @
+    List.init n (fun i -> endpos ids i,   convert_endp input (i+1))
+  in
+  let needed_posbindings = filter action posbindings in
+  let has_pos = needed_posbindings <> [] in
+  nt, rhs, ids, n, action, need_semv, need_date,
+  semv_params, date_params, input, needed_posbindings, has_pos
+
+(* [action_helper prod] defines [_menhir_action_<prod>], factoring the
+   production's semantic action body so [semantic_action] and [flat_action]
+   share one copy without code duplication. *)
+
+let action_helper prod : valdef =
+  let nt, rhs, ids, _n, action, _need_semv, _need_date,
+      semv_params, date_params, input, needed_posbindings, has_pos =
+    production_action_info prod
+  in
+  let casts =
+    List.map (fun i -> bcast ids.(i) (semvtype1 rhs.(i))) semv_params
+  in
+  let semv_pats = List.map (fun i -> PVar ids.(i)) semv_params in
+  let pos_pats =
+    if has_pos then PVar input :: List.map (fun j -> PVar (date_var j)) date_params
+    else []
+  in
+  let params =
+    match semv_pats @ pos_pats with
+    | [] -> [ PUnit ]
+    | ps -> ps
+  in
+  def (action_helper_name prod) @@
+  efun params @@
+  ecomment (Production.print prod) @@
+  blet (
+    casts @
+    needed_posbindings @
+    [ PVar semv, annotate (semvtype nt) (Action.expr action) ]
+  ) @@
+  ERepr (EVar semv)
+
 (* [semantic_action prod] is the semantic action function for the production
    [prod]. Its parameters are [input], which offers access to the input
    stream, and [path], which offers access to the reduction path, a sequence
    of GSS edges. See [MenhirGLR.GLRAPI]. *)
 
 let semantic_action prod : expr =
-  assert (not (Production.is_start prod));
-  let nt, rhs = Production.def prod
-  and ids = Production.identifiers prod
-  and n = Production.length prod
-  and action = Production.action prod in
-
-  (* [input] and [path] are the parameters of the semantic action function. *)
-  let input = prefix "input"
-  and path = prefix "path" in
+  let _nt, rhs, ids, n, _action, need_semv, need_date,
+      semv_params, date_params, input, _needed_posbindings, has_pos =
+    production_action_info prod
+  in
+  let path = prefix "path" in
 
   (* Build a pattern that extracts the desired data out of a GLR path. A path
      is a list of edges, where the head of the list represents the deepest
      edge, that is, the edge that corresponds to the leftmost symbol in the
      right-hand side of the production [prod]. *)
 
-  (* Because the pattern must be built bottom up, we want a [fold] that begins
-     with the deepest cells in the path, that is, the rightmost end of the
-     array [rhs]. We must fold from right to left on [rhs] is appropriate. *)
-
-  let (_ : int), pat, casts =
-    Array.fold_right (fun symbol (i, pat, casts) ->
+  let (_ : int), pat =
+    Array.fold_right (fun _symbol (i, pat) ->
       i - 1,
-      path_cons_pattern prod i pat,
-      bcast ids.(i) (semvtype1 symbol) :: casts
-    ) rhs (n - 1, path_nil_pattern n, [])
+      path_cons_pattern prod i
+        ~need_semv:(need_semv i) ~need_date:(need_date i) pat
+    ) rhs (n - 1, path_nil_pattern n ~need_date:(need_date n))
   in
 
-  (* Bind all of the conventional position variables, namely [beforeendp],
-     [$startpos(i)], [$endpos(i)]. We compute a suitable value for each such
-     variable by relying on the date variables [date_var i], which have been
-     bound by the pattern [pat] above. *)
-
-  let posbindings : (var * expr) list =
-    (beforeendp, convert_endp input 0) ::
-    List.init n (fun i -> startpos ids i, convert_startp input i) @
-    List.init n (fun i -> endpos ids i,   convert_endp input (i+1))
+  let semv_args = List.map (fun i -> EVar ids.(i)) semv_params in
+  let pos_args =
+    if has_pos then EVar input :: List.map (fun j -> EVar (date_var j)) date_params
+    else []
+  in
+  let args =
+    match semv_args @ pos_args with
+    | [] -> [ EUnit ]
+    | es -> es
   in
 
   (* This is the complete semantic action function. *)
@@ -231,16 +310,45 @@ let semantic_action prod : expr =
   ecomment (Production.print prod) @@
   (* Destructure the path. *)
   non_exhaustive_let pat (EVar path) @@
-  blet (
-    (* Perform the type casts planned above. *)
-    casts @
-    (* Bind the position variables. *)
-    filter action posbindings @
-    (* Execute the semantic action, annotated with its expected type. *)
-    [ PVar semv, annotate (semvtype nt) (Action.expr action) ]
-  ) @@
-  (* Cast the result to the type [Obj.t]. *)
-  ERepr (EVar semv)
+  eapp (EVar (action_helper_name prod)) args
+
+(* [flat_action prod] is the flat-array semantic action function for [prod],
+   with signature [token input -> Obj.t array -> int array -> int -> Obj.t]. *)
+
+let flat_action prod : expr =
+  let _nt, _rhs, _ids, n, _action, _need_semv, _need_date,
+      semv_params, date_params, input, _needed_posbindings, has_pos =
+    production_action_info prod
+  in
+  let semvs = prefix "semvs"
+  and dates = prefix "dates"
+  and sp = prefix "sp"
+  and base = prefix "base" in
+  let eadd e1 e2 = eapp (EVar "(+)") [ e1; e2 ]
+  and esub e1 e2 = eapp (EVar "(-)") [ e1; e2 ]
+  and eunsafe_get arr idx = eapp (EVar "Array.unsafe_get") [ EVar arr; idx ] in
+  let offset k =
+    if k = 0 then EVar base else eadd (EVar base) (EIntConst k)
+  in
+  let semv_args =
+    List.map (fun i -> eunsafe_get semvs (offset i)) semv_params
+  in
+  let pos_args =
+    if has_pos then
+      EVar input :: List.map (fun j -> eunsafe_get dates (offset j)) date_params
+    else []
+  in
+  let body =
+    match semv_args @ pos_args with
+    | [] ->
+        eapp (EVar (action_helper_name prod)) [ EUnit ]
+    | args ->
+        blet [ PVar base, if n = 0 then EVar sp else esub (EVar sp) (EIntConst n) ] @@
+        eapp (EVar (action_helper_name prod)) args
+  in
+  efun [ PVar input; PVar semvs; PVar dates; PVar sp ] @@
+  ecomment (Production.print prod) @@
+  body
 
 (* -------------------------------------------------------------------------- *)
 
@@ -599,10 +707,45 @@ let length =
   Production.init @@ fun prod ->
   Production.length prod
 
+let action_helpers =
+  (* Non-start productions only. *)
+  Production.mapx action_helper
+
 let semantic_action =
   def "semantic_action" @@
   (* Non-start productions only. *)
   EArray (Production.mapx semantic_action)
+
+let flat_action =
+  def "flat_action" @@
+  (* Non-start productions only. *)
+  EArray (Production.mapx flat_action)
+
+let packed_token_has_value =
+  let data =
+    Terminal.initx @@ fun tok ->
+    match Terminal.ocamltype tok with
+    | None -> 0
+    | Some _ -> 1
+  in
+  let bits, text = MenhirLib.PackedIntArray.pack data in
+  define_and_measure "packed_token_has_value"
+    (ETuple [ EIntConst bits; EStringConst text ])
+
+let needs_positions =
+  Production.foldx (fun prod acc ->
+    acc || not (StringSet.is_empty (Action.posvars (Production.action prod)))
+  ) false
+  ||
+  Nonterminal.foldx (fun nt acc ->
+    match Nonterminal.merge_function nt with
+    | Some action -> acc || not (StringSet.is_empty (Action.posvars action))
+    | None -> acc
+  ) false
+  ||
+  (match grammar.default_merge with
+   | Some mfl -> not (StringSet.is_empty (Action.posvars (Located.value mfl)))
+   | None -> false)
 
 (* -------------------------------------------------------------------------- *)
 
@@ -823,8 +966,9 @@ end (* Merge *)
 let monolithic_entry_point state nt ty =
   def (Nonterminal.print true nt) @@
   let lexer, lexbuf, input = "lexer", "lexbuf", "input" in
+  let create_fn = if needs_positions then input_create else input_create_nopos in
   efun [ PVar lexer; PVar lexbuf ] @@
-  blet [ PVar input, EApp (EVar input_create, [ EVar lexer; EVar lexbuf ]) ] @@
+  blet [ PVar input, EApp (EVar create_fn, [ EVar lexer; EVar lexbuf ]) ] @@
   annotate (TypTextual ty) @@
   emagic @@
   eapp (EVar entry) [
@@ -884,11 +1028,16 @@ let program =
            function may need to access the table that is defined above it. The
            semantic actions come first so as to avoid a name collision. *)
         List.map valdef (
+          action_helpers @
           semantic_action ::
+          flat_action ::
           nt_name_def ::
           Merge.merge() ::
           token2terminal ::
           token2value ::
+          packed_token_has_value ::
+          def "needs_positions"
+            (EData ((if needs_positions then "true" else "false"), [])) ::
           def "start" (EIntConst Production.start) ::
           lhs @
           length @

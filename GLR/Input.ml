@@ -96,9 +96,12 @@ type 'token input = {
   (**The initial position. This position is obtained from the lexing buffer
      at the very beginning. *)
 
+  record_positions: bool;
+  (**Whether [consume] records token positions into [chunk]/[spine]. *)
+
 }
 
-let create lexer lexbuf =
+let make_input lexer lexbuf record_positions =
   (* This dummy token is never read, because [terminal] is [empty]. *)
   let lookahead_token = Obj.magic ()
   and terminal = empty
@@ -106,7 +109,14 @@ let create lexer lexbuf =
   and chunk = [||]
   and spine = [||]
   and initp = lexbuf.lex_curr_p in
-  { lexer; lexbuf; lookahead_token; terminal; count; chunk; spine; initp }
+  { lexer; lexbuf; lookahead_token; terminal; count; chunk; spine; initp;
+    record_positions }
+
+let create lexer lexbuf =
+  make_input lexer lexbuf true
+
+let create_nopos lexer lexbuf =
+  make_input lexer lexbuf false
 
 (* [new_chunk input c] allocates the chunk whose index is [c], installs it in
    the spine, and makes it the current chunk. The spine is reallocated if it
@@ -163,19 +173,21 @@ let[@inline] consume input =
      consider this situation an error. *)
   assert (input.terminal <> empty);
   (* Store the positions of the current lookahead symbol (which we are about
-     to consume) in the current chunk. *)
+     to consume) in the current chunk, if position recording is enabled. *)
   let count = input.count in
-  let i = 2 * (count land chunk_mask) in
-  let chunk =
-    if i = 0 then new_chunk input (count lsr chunk_bits)
-    else
-      let chunk = input.chunk in
-      (* Only the first chunk can be shorter than [chunk_size]. *)
-      if i < Array.length chunk then chunk else grow_first_chunk input
-  in
-  let lexbuf = input.lexbuf in
-  chunk.(i) <- lexbuf.lex_start_p;
-  chunk.(i + 1) <- lexbuf.lex_curr_p;
+  if input.record_positions then begin
+    let i = 2 * (count land chunk_mask) in
+    let chunk =
+      if i = 0 then new_chunk input (count lsr chunk_bits)
+      else
+        let chunk = input.chunk in
+        (* Only the first chunk can be shorter than [chunk_size]. *)
+        if i < Array.length chunk then chunk else grow_first_chunk input
+    in
+    let lexbuf = input.lexbuf in
+    chunk.(i) <- lexbuf.lex_start_p;
+    chunk.(i + 1) <- lexbuf.lex_curr_p
+  end;
   input.count <- count + 1;
   (* Record the fact that we have not yet read the next token. *)
   input.terminal <- empty
@@ -259,6 +271,7 @@ let[@inline] get input i offset =
   Array.unsafe_get chunk (2 * (i land chunk_mask) + offset)
 
 let[@inline] end_position input date =
+  assert input.record_positions;
   assert (0 <= date && date <= input.count);
   if 0 < date then
     get input (date - 1) 1
@@ -271,6 +284,7 @@ let[@inline] end_position input date =
     input.initp
 
 let[@inline] start_position input date =
+  assert input.record_positions;
   assert (0 <= date && date <= input.count);
   if date < input.count then
     get input date 0

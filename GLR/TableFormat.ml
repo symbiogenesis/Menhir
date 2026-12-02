@@ -189,4 +189,17 @@ module type PACKED_TABLES = sig
   val packed_goto_displacement: PackedIntArray.t
   val packed_goto_data: PackedIntArray.t
 
+  (**The flat semantic action table, indexed by [prod - start].
+     [flat_action.(prod - start) input semvs dates sp] executes the
+     semantic action of [prod] (of length [n]) reading RHS semantic values
+     from [semvs.(sp - n + i)] and dates from [dates.(sp - n + i)]. *)
+  val flat_action: (token input -> Obj.t array -> int array -> int -> Obj.t) array
+
+  (**A 1-bit packed array indexed by terminal code indicating whether each
+     terminal carries a semantic value. *)
+  val packed_token_has_value: PackedIntArray.t
+
+  (**Whether any semantic action or merge function uses positions. *)
+  val needs_positions: bool
+
 end
