@@ -98,222 +98,330 @@ type index =
  type group =
    index list
 
-(**[merge_rows rows cols] determines which rows in the array [rows] are
-   compatible and therefore can be merged. [cols] is the common logical
-   width of all rows. *)
+(**A value table maps cell values within a single column to sets of row
+   indices. Parameterizing compression over this signature lets integer tables
+   avoid OCaml's polymorphic [caml_hash] and [caml_equal]. *)
+module type VAL_TBL = sig
+  type key
+  type 'b t
+  val create : int -> 'b t
+  val find : 'b t -> key -> 'b
+  val add : 'b t -> key -> 'b -> unit
+  val equal : key -> key -> bool
+end
 
-let merge_rows (type a) (rows : a sparse_row array) (cols : int) : group list =
-  let module M = struct
+module IntValTbl : VAL_TBL with type key = int = struct
+  include Hashtbl.Make(struct
+    type t = int
+    let equal (x : int) (y : int) = x = y
+    let hash (x : int) =
+      (* Mix bits in pure OCaml so sequential/aligned integers spread well
+         across power-of-two buckets without calling C [caml_hash]. *)
+      let x = x lxor (x lsr 16) in
+      x * 0x45d9f3b
+  end)
+  let equal (x : int) (y : int) = x = y
+end
 
-  (* This function is quite long, so, for syntactic comfort,
-     we write its body as a local module. *)
+(**[MakeMerge(ValTbl).merge_rows rows cols] determines which rows in the array
+   [rows] are compatible and therefore can be merged. [cols] is the common
+   logical width of all rows. *)
+module MakeMerge (ValTbl : VAL_TBL) = struct
 
-  (* A rich row, or ranked row, is a row that has been decorated with:
+  let merge_rows (rows : ValTbl.key sparse_row array) (cols : int) : group list =
+    let module M = struct
 
-     - the index of this row in the original array of rows;
-     - its rank, that is, the number of its nonempty cells.
+    (* This function is quite long, so, for syntactic comfort,
+       we write its body as a local module. *)
 
-     We sort the array [rows] in place, which is why a row must be
-     explicitly decorated with its original index. Outside of this
-     specific field, when we use row indices, these are indices
-     into the *sorted* array [rows]. *)
-  type 'a rrow = {
-    index: int;
-    rank: int;
-    cells: 'a sparse_row;
-  }
+    (* A rich row, or ranked row, is a row that has been decorated with:
 
-  (* Enrich each row with its index and rank. *)
-  let enrich index cells =
-    let rank = List.length cells in
-    { index; rank; cells }
-  let rows : a rrow array = Array.mapi enrich rows
+       - the index of this row in the original array of rows;
+       - its rank, that is, the number of its nonempty cells.
 
-  (* Sort the rows by decreasing rank. *)
-  let decreasing_rank r1 r2 = Int.compare r2.rank r1.rank
-  let () = Array.sort decreasing_rank rows
+       We sort the array [rows] in place, which is why a row must be
+       explicitly decorated with its original index. Outside of this
+       specific field, when we use row indices, these are indices
+       into the *sorted* array [rows]. *)
+    type 'a rrow = {
+      index: int;
+      rank: int;
+      cells: 'a sparse_row;
+    }
 
-  (* Compute two mappings, [compatible] and [defined].
+    (* Enrich each row with its index and rank. *)
+    let enrich index cells =
+      let rank = List.length cells in
+      { index; rank; cells }
+    let rows : ValTbl.key rrow array = Array.mapi enrich rows
 
-     The function [compatible] maps a cell to a set of all rows that
-     have this cell. (This cell must exist in some row.)
+    (* Sort the rows by decreasing rank. *)
+    let decreasing_rank r1 r2 = Int.compare r2.rank r1.rank
+    let () = Array.sort decreasing_rank rows
 
-     The array [defined] maps a column to the set of all rows that
-     have a cell in this column. *)
+    (* Compute two mappings, [compatibility] and [defined].
 
-  let
-    (compatible_ref : a cell -> S.t ref),
-    (defined : S.t array)
-  =
+       [compatibility.(j)] maps a value [v] occurring in column [j] to a ref
+       holding the set of all rows that have cell [(j, v)]. Indexing by column
+       avoids allocating and hashing [(j, v)] pairs.
 
-    (* We use a single hash table whose keys are cells, sized to avoid
-       repeated resizing on large grammars. *)
-    let compatibility = Hashtbl.create (max 16 (cols * 4)) in
-    let defined = Array.make cols S.empty in
+       The array [defined] maps a column to the set of all rows that
+       have a cell in this column. *)
 
-    (* [register i cell] registers the existence of cell [cell] in row [i]. *)
-    let register i cell =
-      (* Extract the column index [j]. *)
-      let j, _ = cell in
-      (* Record that this row is defined on column [j]. *)
-      defined.(j) <- S.add i defined.(j);
-      (* Record that the cell [cell] appears in row [i]. *)
-      match Hashtbl.find compatibility cell with
-      | rows ->
-          rows := S.add i !rows
-      | exception Not_found ->
-          let rows = ref (S.singleton i) in
-          Hashtbl.add compatibility cell rows
-    in
+    let
+      (compatibility : S.t ref ValTbl.t array),
+      (defined : S.t array)
+    =
+      let compatibility = Array.init cols (fun _ -> ValTbl.create 4) in
+      let defined = Array.make cols S.empty in
 
-    (* Treat each row in turn. [i] is the row's index. Within each row, treat
-       each cell in turn. *)
-    for i = Array.length rows - 1 downto 0 do
-      List.iter (register i) rows.(i).cells
-    done;
+      (* [register i (j, v)] registers the existence of cell [(j, v)] in row [i]. *)
+      let register i (j, v) =
+        (* Record that this row is defined on column [j]. *)
+        defined.(j) <- S.add i defined.(j);
+        (* Record that the cell [(j, v)] appears in row [i]. *)
+        let tbl = compatibility.(j) in
+        match ValTbl.find tbl v with
+        | rows ->
+            rows := S.add i !rows
+        | exception Not_found ->
+            let rows = ref (S.singleton i) in
+            ValTbl.add tbl v rows
+      in
 
-    let compatible_ref cell = Hashtbl.find compatibility cell in
-    compatible_ref, defined
+      (* Treat each row in turn. [i] is the row's index. Within each row, treat
+         each cell in turn. *)
+      for i = Array.length rows - 1 downto 0 do
+        List.iter (register i) rows.(i).cells
+      done;
 
-  (* During the construction of a merge plan, a row is available until it
-     becomes part of a group; then, it is no longer available. We track
-     availability both per-row and as a compact bitset so finding the next
-     available candidate scans 63 rows per word without closures/exceptions. *)
+      compatibility, defined
 
-  let n_rows =
-    Array.length rows
+    (* During the construction of a merge plan, a row is available until it
+       becomes part of a group; then, it is no longer available. We track
+       availability both per-row and as a compact bitset so finding the next
+       available candidate scans 63 rows per word without closures/exceptions. *)
 
-  let available =
-    Array.make n_rows true
+    let n_rows =
+      Array.length rows
 
-  let available_bits : A.t array =
-    let n_words = (n_rows + A.bound - 1) / A.bound in
-    Array.make n_words all_ones
+    let available =
+      Array.make n_rows true
 
-  let[@inline] mark_unavailable i =
-    available.(i) <- false;
-    let w_idx = i / A.bound in
-    let bit_pos = i - w_idx * A.bound in
-    available_bits.(w_idx) <- A.remove bit_pos available_bits.(w_idx)
+    let n_words =
+      (n_rows + A.bound - 1) / A.bound
 
-  let rec find_first_available (s : S.t) : int option =
-    match S.view s with
-    | S.N ->
-        None
-    | S.C (o, w, qs) ->
-        let m = A.inter w available_bits.(o / A.bound) in
-        if not (A.is_empty m) then
-          Some (o + A.minimum m)
-        else
-          find_first_available qs
+    let available_bits : A.t array =
+      Array.make n_words all_ones
 
-  (* [build_group i] builds a new group, which contains at least the row [i].
-     The array [available] is updated: the rows in the new group are marked as
-     no longer available. *)
+    let[@inline] mark_unavailable i =
+      available.(i) <- false;
+      let w_idx = i / A.bound in
+      let bit_pos = i - w_idx * A.bound in
+      available_bits.(w_idx) <- A.remove bit_pos available_bits.(w_idx)
 
-  let build_group (i : index) : group =
+    (* Reusable scratch bitsets for [build_group], avoiding persistent
+       [SparseBitSet] allocations during group construction. [dirty] records
+       each word index touched so clearing takes time proportional to touched
+       words rather than [n_words]. *)
 
-    (* Accumulate the rows that are candidates for inclusion in the current
-       group. This set grows; but, because we are interested only in rows
-       above the current row [i], we remove rows whose index is less than [i];
-       and, because an incompatible row is not a suitable candidate, we also
-       (lazily) remove incompatible rows. *)
-    let candidates = ref S.empty in
-    (* Accumulate the rows that are incompatible with the current group.
-       This set grows; but, because we are interested only in rows above
-       the current row [i], we remove rows whose index is less than [i]. *)
-    let incompatible = ref S.empty in
+    let cand_bits = Array.make n_words 0
+    let incomp_bits = Array.make n_words 0
+    let dirty = Array.make n_words 0
+    let dirty_len = ref 0
 
     let rec drop_before base s =
       match S.view s with
       | S.C (o, _, qs) when o < base -> drop_before base qs
       | _ -> s
-    in
 
-    (* [update is_root i cell] updates the sets [candidates] and [incompatible]
-       so as to reflect the existence in row [i] of the cell [cell].
-       When [is_root] is true, [i] is the increasing outer-loop root, so no
-       future query will ever inspect chunks below [i - (i mod A.bound)]; we
-       prune dead whole-word prefixes in place without creating minor->major
-       pointers. *)
-    let update is_root i cell =
-      let (j, _) = cell in
-      let compat_ref = compatible_ref cell in
-      let compat = !compat_ref in
-      let def_j = defined.(j) in
-      let compat, def_j =
-        if is_root then begin
-          let base = i - (i mod A.bound) in
-          let compat' = drop_before base compat in
-          if compat' != compat then compat_ref := compat';
-          let def_j' = drop_before base def_j in
-          if def_j' != def_j then defined.(j) <- def_j';
-          compat', def_j'
-        end else
-          compat, def_j
+    (* [build_group i] builds a new group, which contains at least the row [i].
+       The array [available] is updated: the rows in the new group are marked as
+       no longer available. *)
+
+    let build_group (i : index) : group =
+      let max_cand_word = ref (-1) in
+
+      let[@inline] emit_word w new_c new_i =
+        if new_c <> 0 || new_i <> 0 then begin
+          if cand_bits.(w) = 0 && incomp_bits.(w) = 0 then begin
+            let n = !dirty_len in
+            dirty.(n) <- w;
+            dirty_len := n + 1
+          end;
+          if new_c <> 0 then begin
+            cand_bits.(w) <- cand_bits.(w) lor new_c;
+            if w > !max_cand_word then max_cand_word := w
+          end;
+          if new_i <> 0 then
+            incomp_bits.(w) <- incomp_bits.(w) lor new_i
+        end
       in
-      (* Restricting our attention to rows whose index is above [i], compute
-         which rows are compatible / incompatible with this cell. *)
-      let compatible_at_j = S.above i compat
-      and defined_at_j = S.above i def_j in
-      let incompatible_at_j = S.diff defined_at_j compatible_at_j in
-      (* The compatible cells become new candidates for inclusion in this
-         group. The incompatible cells are recorded. *)
-      candidates := S.union compatible_at_j !candidates;
-      incompatible := S.union incompatible_at_j !incompatible
-    in
 
-    (* [add_row is_root group i] adds the row [i] to the group [group], then
-       continues extending this group with rows whose indices lie above [i]. *)
-    let rec add_row is_root group i : group =
-      (* Mark the row [i] as unavailable. *)
-      assert available.(i);
-      mark_unavailable i;
-      (* Fetch the row whose index is [i]. Extend the group with its index.
-         (A group is a list of *original* indices.) *)
-      let row = rows.(i) in
-      let group = row.index :: group in
-      (* Update the sets [incompatible] and [candidates]. *)
-      List.iter (update is_root i) row.cells;
-      candidates := S.diff !candidates !incompatible;
-      (* Find the first (available) candidate, if there are any. *)
-      match find_first_available !candidates with
-      | None ->
+      (* [update_bits is_root base_o above_mask (j, v)] merges [compat] and
+         [def_j] strictly above the current row into [cand_bits] and
+         [incomp_bits] in a single allocation-free pass.
+         When [is_root] is true, [i] is the increasing outer-loop root, so no
+         future query will inspect chunks below [base_o]; we prune dead
+         whole-word prefixes in place without creating minor->major pointers. *)
+      let update_bits is_root base_o above_mask (j, v) =
+        let compat_ref = ValTbl.find compatibility.(j) v in
+        let compat = !compat_ref in
+        let def_j = defined.(j) in
+        let compat, def_j =
+          if is_root then begin
+            let compat' = drop_before base_o compat in
+            if compat' != compat then compat_ref := compat';
+            let def_j' = drop_before base_o def_j in
+            if def_j' != def_j then defined.(j) <- def_j';
+            compat', def_j'
+          end else
+            drop_before base_o compat, drop_before base_o def_j
+        in
+        let rec walk_incomp s =
+          match S.view s with
+          | S.N ->
+              ()
+          | S.C (o2, w2, qs2) ->
+              let d2 = (w2 :> int) in
+              let new_i = if o2 = base_o then d2 land above_mask else d2 in
+              emit_word (o2 / A.bound) 0 new_i;
+              walk_incomp qs2
+        in
+        let rec walk c s =
+          match S.view c, S.view s with
+          | S.N, S.N ->
+              ()
+          | S.N, S.C _ ->
+              walk_incomp s
+          | S.C (o1, w1, qs1), S.N ->
+              (* Unreachable because [compat] is a subset of [def_j]. *)
+              let c1 = (w1 :> int) in
+              let new_c = if o1 = base_o then c1 land above_mask else c1 in
+              emit_word (o1 / A.bound) new_c 0;
+              walk qs1 S.empty
+          | S.C (o1, w1, qs1), S.C (o2, w2, qs2) ->
+              if o1 = o2 then begin
+                let c1 = (w1 :> int) in
+                let d2 = (w2 :> int) in
+                let new_c, new_i =
+                  if o1 = base_o then
+                    c1 land above_mask, (d2 land (lnot c1)) land above_mask
+                  else
+                    c1, d2 land (lnot c1)
+                in
+                emit_word (o1 / A.bound) new_c new_i;
+                walk qs1 qs2
+              end else if o2 < o1 then begin
+                let d2 = (w2 :> int) in
+                let new_i = if o2 = base_o then d2 land above_mask else d2 in
+                emit_word (o2 / A.bound) 0 new_i;
+                walk c qs2
+              end else begin
+                (* Unreachable because [compat] is a subset of [def_j]. *)
+                let c1 = (w1 :> int) in
+                let new_c = if o1 = base_o then c1 land above_mask else c1 in
+                emit_word (o1 / A.bound) new_c 0;
+                walk qs1 s
+              end
+        in
+        walk compat def_j
+      in
+
+      let find_first_available cur_w above_mask =
+        let max_w = !max_cand_word in
+        if cur_w > max_w then
+          -1
+        else
+          let c = cand_bits.(cur_w) in
+          let m =
+            if c = 0 then 0
+            else
+              c land (lnot incomp_bits.(cur_w))
+              land (available_bits.(cur_w) :> int) land above_mask
+          in
+          if m <> 0 then
+            cur_w * A.bound + A.minimum (Obj.magic m : A.t)
+          else
+            let rec scan w =
+              if w > max_w then
+                -1
+              else
+                let c = cand_bits.(w) in
+                let m =
+                  if c = 0 then 0
+                  else
+                    c land (lnot incomp_bits.(w))
+                    land (available_bits.(w) :> int)
+                in
+                if m <> 0 then
+                  w * A.bound + A.minimum (Obj.magic m : A.t)
+                else
+                  scan (w + 1)
+            in
+            scan (cur_w + 1)
+      in
+
+      (* [add_row is_root group i] adds the row [i] to the group [group], then
+         continues extending this group with rows whose indices lie above [i]. *)
+      let rec add_row is_root group i : group =
+        (* Mark the row [i] as unavailable. *)
+        assert available.(i);
+        mark_unavailable i;
+        (* Fetch the row whose index is [i]. Extend the group with its index.
+           (A group is a list of *original* indices.) *)
+        let row = rows.(i) in
+        let group = row.index :: group in
+        (* Update [cand_bits] and [incomp_bits] for rows strictly above [i]. *)
+        let base_w = i / A.bound in
+        let bit_i = i - base_w * A.bound in
+        let base_o = base_w * A.bound in
+        (* Safe for all [0 <= bit_i < A.bound], including [bit_i = A.bound - 1]
+           where [1 lsl bit_i = min_int] and [b lor (b - 1) = -1]. *)
+        let above_mask = lnot (let b = 1 lsl bit_i in b lor (b - 1)) in
+        List.iter (update_bits is_root base_o above_mask) row.cells;
+        (* Find the first (available) candidate strictly above [i], if any. *)
+        let next_i = find_first_available base_w above_mask in
+        if next_i < 0 then
           (* Done. *)
           group
-      | Some i ->
-          (* The next candidate is row [i]. Prune the sets [incompatible] and
-             [candidate] by removing now-irrelevant rows. Then, add row [i] to
-             the group and continue. *)
-          incompatible := S.above i !incompatible;
-          candidates := S.above i !candidates;
-          add_row false group i
-    in
+        else
+          add_row false group next_i
+      in
 
-    (* Start with the row [i] and build a group for it. *)
-    add_row true [] i
+      (* Start with the row [i] and build a group for it. *)
+      let group = add_row true [] i in
+      for k = 0 to !dirty_len - 1 do
+        let w = dirty.(k) in
+        cand_bits.(w) <- 0;
+        incomp_bits.(w) <- 0
+      done;
+      dirty_len := 0;
+      group
 
-  (* A merge plan is a partition of the rows; it is represented as a list of
-     groups. The rows within a group are compatible with each other. We are
-     now ready to build a merge plan.  *)
+    (* A merge plan is a partition of the rows; it is represented as a list of
+       groups. The rows within a group are compatible with each other. We are
+       now ready to build a merge plan.  *)
 
-  let merge_plan : group list =
+    let merge_plan : group list =
 
-    (* Process each row in turn. For each available row, greedily build a new
-       group, which contains at least this row. Because the arrays [rows] has
-       been sorted by decreasing rank, we begin with the rows that have higher
-       ranks. *)
-    let merge_plan = ref [] in
-    for i = 0 to Array.length rows - 1 do
-      if available.(i) then
-        let group = build_group i in
-        merge_plan := group :: !merge_plan
-    done;
-    !merge_plan
+      (* Process each row in turn. For each available row, greedily build a new
+         group, which contains at least this row. Because the arrays [rows] has
+         been sorted by decreasing rank, we begin with the rows that have higher
+         ranks. *)
+      let merge_plan = ref [] in
+      for i = 0 to Array.length rows - 1 do
+        if available.(i) then
+          let group = build_group i in
+          merge_plan := group :: !merge_plan
+      done;
+      !merge_plan
 
-  end (* M *)
-  (* Return the merge plan. *)
-  in M.merge_plan
+    end (* M *)
+    (* Return the merge plan. *)
+    in M.merge_plan
+
+end (* MakeMerge *)
 
 (* -------------------------------------------------------------------------- *)
 
@@ -358,15 +466,30 @@ module Pack : sig
 
 end = struct
 
+  module SparseBitSetTbl = Hashtbl.Make(struct
+    type t = S.t
+    let equal = S.equal
+    let hash s =
+      let rec loop acc s =
+        match S.view s with
+        | S.N -> acc
+        | S.C (o, w, qs) ->
+            let acc = acc * 65599 + o in
+            let acc = acc * 65599 + (w :> int) in
+            loop acc qs
+      in
+      loop 0 s
+  end)
+
   type table = {
     occupancy: V.vector;
-    last_offset: (S.t, int) Hashtbl.t;
+    last_offset: int SparseBitSetTbl.t;
     mutable first_free_word: int;
   }
 
   let create () = {
     occupancy = V.create ();
-    last_offset = Hashtbl.create 16;
+    last_offset = SparseBitSetTbl.create 16;
     first_free_word = 0;
   }
 
@@ -491,31 +614,52 @@ end = struct
   (* The array [elements0] is either empty or the array of the nonzero
      elements of [mask0]. If it is nonempty, and if there are more than two
      candidates, then the shifts at which [mask0] does not fit are removed
-     from [free] in one go, using [collisions]. Otherwise, each candidate is
-     tested individually, in [try_shifts]. (This test is redundant, but
-     cheap, for a candidate that has survived the filter.) In a large table,
-     the search spends most of its time scanning words that have many free
-     bits (often half of them), none of which is a shift where a mask of a
-     dozen elements or more fits: there, testing the candidates one by one
-     costs several times more than filtering them. *)
+     from [free] in one go, using [collisions], and [try_shifts_filtered]
+     skips the redundant [compatible cells0 cells1 mask0 cand] check.
+     Otherwise, each candidate is tested individually in
+     [try_shifts_unfiltered]. When [rest] is empty ([S.N]), both functions
+     accept the first valid candidate without calling [fit_rest]. *)
 
-  let rec try_shifts occ len oaddr cells0 cells1 elements0 mask0 rest free =
+  let rec try_shifts_filtered occ len oaddr elements0 mask0 rest free =
+    if free = 0 then
+      find_fit occ len (oaddr + 1) 0 elements0 mask0 rest
+    else
+      let lsb = free land (-free) in
+      let cand = A.minimum (Obj.magic lsb : A.t) in
+      match S.view rest with
+      | S.N ->
+          (oaddr, cand)
+      | S.C _ ->
+          let cand' = fit_rest occ len oaddr free cand rest in
+          if cand' = cand then
+            (oaddr, cand)
+          else if cand' < A.bound then
+            try_shifts_filtered occ len oaddr elements0 mask0 rest
+              (free land (lnot ((1 lsl cand') - 1)))
+          else
+            find_fit occ len (oaddr + 1) 0 elements0 mask0 rest
+
+  and try_shifts_unfiltered occ len oaddr cells0 cells1 elements0 mask0 rest free =
     if free = 0 then
       find_fit occ len (oaddr + 1) 0 elements0 mask0 rest
     else
       let lsb = free land (-free) in
       let cand = A.minimum (Obj.magic lsb : A.t) in
       if not (compatible cells0 cells1 mask0 cand) then
-        try_shifts occ len oaddr cells0 cells1 elements0 mask0 rest (free lxor lsb)
+        try_shifts_unfiltered occ len oaddr cells0 cells1 elements0 mask0 rest (free lxor lsb)
       else
-        let cand' = fit_rest occ len oaddr free cand rest in
-        if cand' = cand then
-          (oaddr, cand)
-        else if cand' < A.bound then
-          try_shifts occ len oaddr cells0 cells1 elements0 mask0 rest
-            (free land (lnot ((1 lsl cand') - 1)))
-        else
-          find_fit occ len (oaddr + 1) 0 elements0 mask0 rest
+        match S.view rest with
+        | S.N ->
+            (oaddr, cand)
+        | S.C _ ->
+            let cand' = fit_rest occ len oaddr free cand rest in
+            if cand' = cand then
+              (oaddr, cand)
+            else if cand' < A.bound then
+              try_shifts_unfiltered occ len oaddr cells0 cells1 elements0 mask0 rest
+                (free land (lnot ((1 lsl cand') - 1)))
+            else
+              find_fit occ len (oaddr + 1) 0 elements0 mask0 rest
 
   and find_fit occ len oaddr shift elements0 mask0 rest =
     if oaddr >= len then
@@ -528,15 +672,13 @@ end = struct
         find_fit occ len (oaddr + 1) 0 elements0 mask0 rest
       else
         let cells1 = if oaddr + 1 < len then V.get occ (oaddr + 1) else A.empty in
-        let free =
-          (* [free land (free - 1)] is [free] deprived of its least element. *)
-          let free' = free land (free - 1) in
-          if Array.length elements0 > 0 && free' land (free' - 1) <> 0 then
-            free land (lnot (collisions cells0_int (cells1 :> int) elements0))
-          else
-            free
-        in
-        try_shifts occ len oaddr cells0 cells1 elements0 mask0 rest free
+        (* [free land (free - 1)] is [free] deprived of its least element. *)
+        let free' = free land (free - 1) in
+        if Array.length elements0 > 0 && free' land (free' - 1) <> 0 then
+          let free = free land (lnot (collisions cells0_int (cells1 :> int) elements0)) in
+          try_shifts_filtered occ len oaddr elements0 mask0 rest free
+        else
+          try_shifts_unfiltered occ len oaddr cells0 cells1 elements0 mask0 rest free
 
   (* [nonzero_elements mask0] is the array [elements0] that is passed to
      [find_fit]. It is empty if [mask0] is more than half full: then, the
@@ -560,9 +702,9 @@ end = struct
     | S.C (base0, mask0, rest) ->
         assert (base0 = 0 && A.mem 0 mask0);
         let cached_start =
-          match Hashtbl.find_opt table.last_offset cells with
-          | None -> 0
-          | Some offset -> offset + 1
+          match SparseBitSetTbl.find table.last_offset cells with
+          | offset -> offset + 1
+          | exception Not_found -> 0
         in
         let start = max cached_start (table.first_free_word * A.bound) in
         let occ = table.occupancy in
@@ -580,7 +722,7 @@ end = struct
           table.first_free_word <- table.first_free_word + 1
         done;
         let offset = oaddr * A.bound + shift in
-        Hashtbl.replace table.last_offset cells offset;
+        SparseBitSetTbl.replace table.last_offset cells offset;
         offset - index
 
 end (* Pack *)
@@ -595,88 +737,111 @@ end (* Pack *)
    - Based on this information,
      construct a displacement table and a data table. *)
 
+module MakeCompress (ValTbl : VAL_TBL) = struct
+
+  module Merge = MakeMerge(ValTbl)
+
+  let compress_sparse ~cols (dummy : ValTbl.key)
+      (rows : ValTbl.key sparse_row array) : ValTbl.key table =
+    let module C = struct
+
+    (* Construct a merge plan; that is, gather compatible rows in groups. *)
+
+    let merge_plan : group list =
+      Merge.merge_rows rows cols
+
+    (* [compare_cells] compares two cells that originate in two rows that we
+       wish to merge. Because we assume that the two rows are compatible, if
+       the column indices [j1] and [j2] are equal then the pieces of data [a1]
+       and [a2] must be equal as well. Thus, two cells can be compared based
+       on [j1] and [j2] alone. *)
+
+    let compare_cells (j1, a1) (j2, a2) =
+      let c = Int.compare j1 j2 in
+      (* Sanity check: only two equal values can be merged. *)
+      assert (c <> 0 || ValTbl.equal a1 a2);
+      c
+
+    (* The type ['a rgroup] is analogous to the type ['a rrow] that was used
+       earlier, except it represents a group of merged rows, as opposed to a
+       single row. Therefore, instead of an [index] field, it carries a [group]
+       field, a list of indices. *)
+
+    type 'a rgroup = {
+      group: group;
+      rank: int;
+      cells: 'a sparse_row;
+    }
+
+    (* [enrich] converts a group (a list of row indices) to a rich group,
+       as described above. *)
+
+    let enrich (group : group) : ValTbl.key rgroup =
+      (* Gather every row in this group. *)
+      let rows : ValTbl.key sparse_row list = List.map (Array.get rows) group in
+      (* Merge these rows into a single row using via merge sort. *)
+      let cells : ValTbl.key sparse_row =
+        MList.reduce [] (MList.merge_uniq compare_cells) rows in
+      (* Done. *)
+      let rank = List.length cells in
+      { group; rank; cells }
+
+    (* Construct a list of rich groups. Sort it by decreasing rank. *)
+
+    let decreasing_rank rgroup1 rgroup2 =
+      Int.compare rgroup2.rank rgroup1.rank
+
+    let rgroups : ValTbl.key rgroup list =
+      List.map enrich merge_plan
+      |> List.sort decreasing_rank
+
+    (* Pack each rich group in turn into a one-dimensional table.
+       This yields a list [offsets], which maps each rich group
+       to an offset, and an integer [width], which is the length
+       of the necessary table. *)
+
+    let v = Pack.create ()
+    let add rgroup = Pack.add v rgroup.cells
+    let offsets : int list = List.map add rgroups
+    let width : int = Pack.width v
+
+    (* Allocate and populate the displacement and data arrays. *)
+
+    let displacement : int array = Array.make (Array.length rows) 0
+    let data : ValTbl.key array = Array.make width dummy
+
+    let store offset rgroup =
+      (* Store an (encoded) offset in the displacement table. *)
+      let code = encode offset in
+      List.iter (fun row -> displacement.(row) <- code) rgroup.group;
+      (* Store the content of the data cells in the data table. *)
+      List.iter (fun (j, a) -> data.(offset + j) <- a) rgroup.cells
+
+    let () =
+      List.iter2 store offsets rgroups
+
+    end (* C *)
+    (* Return the compressed tables. *)
+    in C.(displacement, data)
+
+end (* MakeCompress *)
+
+module IntCompress = MakeCompress(IntValTbl)
+
+let compress_sparse_int ~cols dummy rows =
+  IntCompress.compress_sparse ~cols dummy rows
+
 let compress_sparse (type a) ~cols (dummy : a) (rows : a sparse_row array)
 : a table =
-  let module C = struct
-
-  (* Construct a merge plan; that is, gather compatible rows in groups. *)
-
-  let merge_plan : group list =
-    merge_rows rows cols
-
-  (* [compare_cells] compares two cells that originate in two rows that we
-     wish to merge. Because we assume that the two rows are compatible, if
-     the column indices [j1] and [j2] are equal then the pieces of data [a1]
-     and [a2] must be equal as well. Thus, two cells can be compared based
-     on [j1] and [j2] alone. *)
-
-  let compare_cells (j1, a1) (j2, a2) =
-    let c = Int.compare j1 j2 in
-    (* Sanity check: only two equal values can be merged. *)
-    assert (c <> 0 || a1 = a2);
-    c
-
-  (* The type ['a rgroup] is analogous to the type ['a rrow] that was used
-     earlier, except it represents a group of merged rows, as opposed to a
-     single row. Therefore, instead of an [index] field, it carries a [group]
-     field, a list of indices. *)
-
-  type 'a rgroup = {
-    group: group;
-    rank: int;
-    cells: 'a sparse_row;
-  }
-
-  (* [enrich] converts a group (a list of row indices) to a rich group,
-     as described above. *)
-
-  let enrich (group : group) : a rgroup =
-    (* Gather every row in this group. *)
-    let rows : a sparse_row list = List.map (Array.get rows) group in
-    (* Merge these rows into a single row using via merge sort. *)
-    let cells : a sparse_row =
-      MList.reduce [] (MList.merge_uniq compare_cells) rows in
-    (* Done. *)
-    let rank = List.length cells in
-    { group; rank; cells }
-
-  (* Construct a list of rich groups. Sort it by decreasing rank. *)
-
-  let decreasing_rank rgroup1 rgroup2 =
-    Int.compare rgroup2.rank rgroup1.rank
-
-  let rgroups : a rgroup list =
-    List.map enrich merge_plan
-    |> List.sort decreasing_rank
-
-  (* Pack each rich group in turn into a one-dimensional table.
-     This yields a list [offsets], which maps each rich group
-     to an offset, and an integer [width], which is the length
-     of the necessary table. *)
-
-  let v = Pack.create ()
-  let add rgroup = Pack.add v rgroup.cells
-  let offsets : int list = List.map add rgroups
-  let width : int = Pack.width v
-
-  (* Allocate and populate the displacement and data arrays. *)
-
-  let displacement : int array = Array.make (Array.length rows) 0
-  let data : a array = Array.make width dummy
-
-  let store offset rgroup =
-    (* Store an (encoded) offset in the displacement table. *)
-    let code = encode offset in
-    List.iter (fun row -> displacement.(row) <- code) rgroup.group;
-    (* Store the content of the data cells in the data table. *)
-    List.iter (fun (j, a) -> data.(offset + j) <- a) rgroup.cells
-
-  let () =
-    List.iter2 store offsets rgroups
-
-  end (* C *)
-  (* Return the compressed tables. *)
-  in C.(displacement, data)
+  let module C = MakeCompress(struct
+    type key = a
+    type 'b t = (a, 'b) Hashtbl.t
+    let create n = Hashtbl.create n
+    let find = Hashtbl.find
+    let add = Hashtbl.add
+    let equal = (=)
+  end) in
+  C.compress_sparse ~cols dummy rows
 
 let compress insignificant dummy t =
   let rec sparsify line j row =

@@ -42,3 +42,8 @@ val compress :
    are listed in order of strictly increasing column index, with each column
    index between zero (included) and [cols] (excluded). *)
 val compress_sparse : cols:int -> 'a -> (int * 'a) list array -> 'a table
+
+(**[compress_sparse_int ~cols dummy rows] is a specialization of
+   {!compress_sparse} to integer entries, avoiding polymorphic hashing and
+   equality. *)
+val compress_sparse_int : cols:int -> int -> (int * int) list array -> int table

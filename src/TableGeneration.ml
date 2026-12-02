@@ -268,7 +268,7 @@ let marshal_2D_sparse_rows ?expose name x ~width rows =
     if Settings.pack_classic then
       RowDisplacementEncodeClassic.compress_sparse ((=) 0) 0 rows
     else
-      RowDisplacementEncode.compress_sparse ~cols:width 0 rows
+      RowDisplacementEncode.compress_sparse_int ~cols:width 0 rows
   in
   let population =
     Array.fold_left (fun total row -> total + List.length row) 0 rows
