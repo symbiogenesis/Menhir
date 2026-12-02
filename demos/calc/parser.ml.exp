@@ -110,7 +110,7 @@ let[@inline] _menhir_action_4 =
 # 111 "demos/calc/parser.ml"
      : (int))
 
-let[@inline] _menhir_action_5 =
+let _menhir_action_5 =
   fun e1 e2 ->
     (* expr -> expr TIMES expr *)
     (
@@ -119,7 +119,7 @@ let[@inline] _menhir_action_5 =
 # 120 "demos/calc/parser.ml"
      : (int))
 
-let[@inline] _menhir_action_6 =
+let _menhir_action_6 =
   fun e1 e2 ->
     (* expr -> expr DIV expr *)
     (
@@ -128,7 +128,7 @@ let[@inline] _menhir_action_6 =
 # 129 "demos/calc/parser.ml"
      : (int))
 
-let[@inline] _menhir_action_7 =
+let _menhir_action_7 =
   fun e ->
     (* expr -> MINUS expr *)
     (
@@ -178,13 +178,14 @@ include struct
   let rec _menhir_run_01 : type  ttv_stack. ttv_stack -> _ -> _ -> (ttv_stack, _menhir_box_main) _menhir_state -> _menhir_box_main =
     fun _menhir_stack _menhir_lexbuf _menhir_lexer _menhir_s ->
       (* State 1: *)
-      let _menhir_stack = MenhirCell1_MINUS (_menhir_stack, _menhir_s) in
       let _tok = _menhir_lexer _menhir_lexbuf in
       match (_tok : MenhirBasics.token) with
       | MINUS ->
+          let _menhir_stack = MenhirCell1_MINUS (_menhir_stack, _menhir_s) in
           (* Shifting (MINUS) to state 1 *)
           _menhir_run_01 _menhir_stack _menhir_lexbuf _menhir_lexer MenhirState01
       | LPAREN ->
+          let _menhir_stack = MenhirCell1_MINUS (_menhir_stack, _menhir_s) in
           (* Shifting (LPAREN) to state 2 *)
           _menhir_run_02 _menhir_stack _menhir_lexbuf _menhir_lexer MenhirState01
       | INT _v ->
@@ -192,9 +193,15 @@ include struct
           (* State 3: *)
           let _tok = _menhir_lexer _menhir_lexbuf in
           (* Reducing production expr -> INT *)
-          let i = _v in
-          let _v = _menhir_action_1 i in
-          _menhir_run_14 _menhir_stack _menhir_lexbuf _menhir_lexer _v _tok
+          let _v =
+            let i = _v in
+            _menhir_action_1 i
+          in
+          (* State 14: *)
+          (* Reducing production expr -> MINUS expr *)
+          let e = _v in
+          let _v = _menhir_action_7 e in
+          _menhir_goto_expr _menhir_stack _menhir_lexbuf _menhir_lexer _v _menhir_s _tok
       | _ ->
           (* Initiating error handling *)
           _eRR ()
@@ -274,19 +281,15 @@ include struct
           (* Reducing production expr -> INT *)
           let i = _v in
           let _v = _menhir_action_1 i in
-          _menhir_run_06 _menhir_stack _menhir_lexbuf _menhir_lexer _v _tok
+          (* State 6: *)
+          let MenhirCell1_expr (_menhir_stack, _menhir_s, e1) = _menhir_stack in
+          (* Reducing production expr -> expr TIMES expr *)
+          let e2 = _v in
+          let _v = _menhir_action_5 e1 e2 in
+          _menhir_goto_expr _menhir_stack _menhir_lexbuf _menhir_lexer _v _menhir_s _tok
       | _ ->
           (* Initiating error handling *)
           _eRR ()
-  
-  and _menhir_run_06 : type  ttv_stack. (ttv_stack, _menhir_box_main) _menhir_cell1_expr -> _ -> _ -> _ -> _ -> _menhir_box_main =
-    fun _menhir_stack _menhir_lexbuf _menhir_lexer _v _tok ->
-      (* State 6: *)
-      let MenhirCell1_expr (_menhir_stack, _menhir_s, e1) = _menhir_stack in
-      (* Reducing production expr -> expr TIMES expr *)
-      let e2 = _v in
-      let _v = _menhir_action_5 e1 e2 in
-      _menhir_goto_expr _menhir_stack _menhir_lexbuf _menhir_lexer _v _menhir_s _tok
   
   and _menhir_goto_expr : type  ttv_stack. ttv_stack -> _ -> _ -> _ -> (ttv_stack, _menhir_box_main) _menhir_state -> _ -> _menhir_box_main =
     fun _menhir_stack _menhir_lexbuf _menhir_lexer _v _menhir_s _tok ->
@@ -305,6 +308,15 @@ include struct
           _menhir_run_14 _menhir_stack _menhir_lexbuf _menhir_lexer _v _tok
       | MenhirState00 ->
           _menhir_run_16 _menhir_stack _menhir_lexbuf _menhir_lexer _v _menhir_s _tok
+  
+  and _menhir_run_06 : type  ttv_stack. (ttv_stack, _menhir_box_main) _menhir_cell1_expr -> _ -> _ -> _ -> _ -> _menhir_box_main =
+    fun _menhir_stack _menhir_lexbuf _menhir_lexer _v _tok ->
+      (* State 6: *)
+      let MenhirCell1_expr (_menhir_stack, _menhir_s, e1) = _menhir_stack in
+      (* Reducing production expr -> expr TIMES expr *)
+      let e2 = _v in
+      let _v = _menhir_action_5 e1 e2 in
+      _menhir_goto_expr _menhir_stack _menhir_lexbuf _menhir_lexer _v _menhir_s _tok
   
   and _menhir_run_09 : type  ttv_stack. ((ttv_stack, _menhir_box_main) _menhir_cell1_expr as 'stack) -> _ -> _ -> _ -> ('stack, _menhir_box_main) _menhir_state -> _ -> _menhir_box_main =
     fun _menhir_stack _menhir_lexbuf _menhir_lexer _v _menhir_s _tok ->
@@ -346,7 +358,12 @@ include struct
           (* Reducing production expr -> INT *)
           let i = _v in
           let _v = _menhir_action_1 i in
-          _menhir_run_11 _menhir_stack _menhir_lexbuf _menhir_lexer _v _tok
+          (* State 11: *)
+          let MenhirCell1_expr (_menhir_stack, _menhir_s, e1) = _menhir_stack in
+          (* Reducing production expr -> expr DIV expr *)
+          let e2 = _v in
+          let _v = _menhir_action_6 e1 e2 in
+          _menhir_goto_expr _menhir_stack _menhir_lexbuf _menhir_lexer _v _menhir_s _tok
       | _ ->
           (* Initiating error handling *)
           _eRR ()
