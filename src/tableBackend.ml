@@ -123,25 +123,97 @@ let ti =
 
 (* Code generation for semantic actions. *)
 
-(* Things are slightly more regular here than in the code back-end, since
-   there is no optimization: every stack cell has the same structure and
-   holds a state, a semantic value, and a pair of positions. *)
+(* Each non-start production's user semantic action body is factored into a
+   single helper [_menhir_action_<prod>] taking only the RHS semantic-value
+   and position variables actually used by the action, so user code is never
+   duplicated between [stack_action] and [flat_action]. *)
+
+let action_fun_name prod =
+  sprintf "_menhir_action_%d" (Production.encode prod)
+
+type posvar_source =
+  | PosBeforeEnd
+  | PosStart of int
+  | PosEnd of int
+
+(* Compute the needed semantic-value parameters [(id, ty, rhs_index)] and
+   needed position parameters [(var, source)] for a non-start production. *)
+let production_action_vars prod =
+  let _nt, rhs = Production.def prod
+  and ids = Production.identifiers prod
+  and length = Production.length prod
+  and action = Production.action prod in
+  let semvars = Action.semvars action
+  and posvars = Action.posvars action in
+  let needed_semvars =
+    let acc = ref [] in
+    for i = 0 to length - 1 do
+      if StringSet.mem ids.(i) semvars then
+        acc := (ids.(i), semvtype1 rhs.(i), i) :: !acc
+    done;
+    List.rev !acc
+  in
+  let needed_posvars =
+    let acc = ref [] in
+    if Action.has_beforeend action then
+      acc := (beforeendp, PosBeforeEnd) :: !acc;
+    for i = 0 to length - 1 do
+      let spv = startpos ids i in
+      if StringSet.mem spv posvars then
+        acc := (spv, PosStart i) :: !acc;
+      let epv = endpos ids i in
+      if StringSet.mem epv posvars then
+        acc := (epv, PosEnd i) :: !acc
+    done;
+    List.rev !acc
+  in
+  needed_semvars, needed_posvars
+
+let action_def prod =
+  assert (not (Production.is_start prod));
+  let nt, _rhs = Production.def prod
+  and action = Production.action prod in
+  let needed_semvars, needed_posvars = production_action_vars prod in
+  let params =
+    match needed_semvars, needed_posvars with
+    | [], [] ->
+        [ PUnit ]
+    | _ ->
+        List.map (fun (v, _, _) -> PVar v) needed_semvars @
+        List.map (fun (v, _) -> PVar v) needed_posvars
+  in
+  let casts =
+    List.map (fun (v, ty, _) -> bcast v ty) needed_semvars
+  in
+  let act =
+    annotate (semvtype nt) @@
+    Action.expr action
+  in
+  def (action_fun_name prod) @@
+  efun params @@
+  ecomment (Production.print prod) @@
+  blet (
+    casts @
+    [ PVar semv, act ]
+  ) @@
+  ERepr (EVar semv)
 
 (* [reducecellparams] constructs a pattern that describes the contents
    of a stack cell. If this is the bottom cell, the variable [state]
-   is bound to the state found in the cell. If [ids.(i)] is used in
-   the semantic action, then it is bound to the semantic value. The
-   position variables are always bound. *)
+   is bound to the state found in the cell. Only semantic-value and
+   position fields needed by the action or output cell are bound. *)
 
-let reducecellparams prod i _symbol (next : pattern) : pattern =
+let reducecellparams prod semvars posvars length i _symbol (next : pattern) : pattern =
 
   let ids = Production.identifiers prod in
+  let spv = startpos ids i
+  and epv = endpos ids i in
 
   PRecord [
     fstate, (if i = 0 then PVar state else PWildcard);
-    fsemv, PVar ids.(i);
-    fstartp, PVar (sprintf "_startpos_%s_" ids.(i));
-    fendp, PVar (sprintf "_endpos_%s_" ids.(i));
+    fsemv, (if StringSet.mem ids.(i) semvars then PVar ids.(i) else PWildcard);
+    fstartp, (if (length > 0 && i = 0) || StringSet.mem spv posvars then PVar spv else PWildcard);
+    fendp, (if (length > 0 && i = length - 1) || StringSet.mem epv posvars then PVar epv else PWildcard);
     fnext, next;
   ]
 
@@ -151,81 +223,69 @@ let reducecellparams prod i _symbol (next : pattern) : pattern =
 let endpos_of_top_stack_cell =
   ERecordAccess(EVar stack, fendp)
 
-(* This is the body of the [reduce] function associated with production
-   [prod]. It assumes that the variable [stack] is bound. *)
+(* This is the body of the [stack_action] function associated with production
+   [prod]. It assumes that the variables [stack] and [state] are bound. *)
 
 let reducebody prod =
 
-  let nt, rhs = Production.def prod
+  assert (not (Production.is_start prod));
+  let _nt, rhs = Production.def prod
   and ids = Production.identifiers prod
-  and length = Production.length prod in
+  and length = Production.length prod
+  and action = Production.action prod in
+  let semvars = Action.semvars action
+  and posvars = Action.posvars action in
+  let needed_semvars, needed_posvars = production_action_vars prod in
 
-  (* Build a pattern that represents the shape of the stack. Out of
-     the stack, we extract a state (except when the production is an
-     epsilon production) and a number of semantic values. *)
-
-  (* At the same time, build a series of casts. The semantic value
-     variables bound by the pattern [pat] have type [Obj.t]. They
-     must be cast to the correct type. *)
-
-  (* We want a [fold] that begins with the deepest cells in the stack.
-     Folding from left to right on [rhs] is appropriate. *)
-
-  let (_ : int), pat, casts =
-    Array.fold_left (fun (i, pat, casts) symbol ->
+  let (_ : int), pat =
+    Array.fold_left (fun (i, pat) symbol ->
       i + 1,
-      reducecellparams prod i symbol pat,
-      bcast ids.(i) (semvtype1 symbol) :: casts
-    ) (0, PVar stack, []) rhs
+      reducecellparams prod semvars posvars length i symbol pat
+    ) (0, PVar stack) rhs
   in
 
-  (* Bind the conventional variable [beforeendp], for use by the semantic
-     action. If the semantic action does not use this variable, then this
-     binding is dead code and can be ignored by the OCaml compiler. Bind the
-     variables [startp] and [endp] for our own use below; they are used in the
-     construction of a new stack cell. The semantic action cannot use them,
-     because the keywords [$startpos] and [$endpos] are expanded away. *)
+  let has_beforeend = Action.has_beforeend action in
 
   let posbindings =
-    ( PVar beforeendp,
-      endpos_of_top_stack_cell
-    ) ::
+    (if has_beforeend then
+       [ PVar beforeendp, endpos_of_top_stack_cell ]
+     else
+       []) @
     ( PVar startp,
       if length > 0 then
-        EVar (sprintf "_startpos_%s_" ids.(0))
+        EVar (startpos ids 0)
+      else if has_beforeend then
+        EVar beforeendp
       else
         endpos_of_top_stack_cell
     ) ::
     ( PVar endp,
       if length > 0 then
-        EVar (sprintf "_endpos_%s_" ids.(length - 1))
+        EVar (endpos ids (length - 1))
       else
         EVar startp
     ) :: []
   in
 
-  (* This cannot be one of the start productions. *)
-  assert (not (Production.is_start prod));
-
-  (* This is a regular production. Perform a reduction. *)
-
-  let act =
-    annotate (semvtype nt) @@
-    Action.expr (Production.action prod)
+  let args =
+    match needed_semvars, needed_posvars with
+    | [], [] ->
+        [ EUnit ]
+    | _ ->
+        List.map (fun (v, _, _) -> EVar v) needed_semvars @
+        List.map (fun (v, _) -> EVar v) needed_posvars
   in
 
-  ecomment (Production.print prod) @@
   blet (
-    (pat, EVar stack) ::                (* destructure the stack *)
-    casts @                             (* perform type casts *)
-    posbindings @                       (* bind [startp] and [endp] *)
-    [ PVar semv, act ]                  (* run the user's code and bind [semv] *)
+    (pat, EVar stack) ::
+    posbindings @
+    [ PVar semv, eapp (EVar (action_fun_name prod)) args ]
   ) @@
 
   (* Return a new stack, onto which we have pushed a new stack cell. *)
   ERecord [                             (* the new stack cell *)
     fstate, EVar state;                 (* the current state after popping; it will be updated by [goto] *)
-    fsemv, ERepr (EVar semv);           (* the newly computed semantic value *)
+    fsemv, EVar semv;                   (* the newly computed semantic value *)
     fstartp, EVar startp;               (* the newly computed start and end positions *)
     fendp, EVar endp;
     fnext, EVar stack;                  (* this is the stack after popping *)
@@ -243,6 +303,49 @@ let reducebody prod =
 
 let stack_action prod =
   EFun ([ PVar stack; PVar state ], reducebody prod)
+
+(* This is the flat-array semantic action associated with production [prod].
+   Slot 0 of [endps] holds the bottom/initial end position and [sp >= 1] is
+   the next free slot, so RHS symbol [i] ([0 <= i < len]) lives at index
+   [sp - len + i], and [$endpos($0)] lives at [endps.(sp - len - 1)]. *)
+
+let flat_semvs = "_menhir_semvs"
+let flat_startps = "_menhir_startps"
+let flat_endps = "_menhir_endps"
+let flat_sp = "_menhir_sp"
+
+let flat_array_get arr offset =
+  EApp (
+    EVar "Stdlib.Array.unsafe_get",
+    [ EVar arr; EApp (EVar "(-)", [ EVar flat_sp; EIntConst offset ]) ]
+  )
+
+let flat_action_entry prod =
+  assert (not (Production.is_start prod));
+  let length = Production.length prod in
+  let needed_semvars, needed_posvars = production_action_vars prod in
+  let args =
+    match needed_semvars, needed_posvars with
+    | [], [] ->
+        [ EUnit ]
+    | _ ->
+        List.map (fun (_, _, i) ->
+          flat_array_get flat_semvs (length - i)
+        ) needed_semvars @
+        List.map (fun (_, src) ->
+          match src with
+          | PosBeforeEnd ->
+              flat_array_get flat_endps (length + 1)
+          | PosStart i ->
+              flat_array_get flat_startps (length - i)
+          | PosEnd i ->
+              flat_array_get flat_endps (length - i)
+        ) needed_posvars
+  in
+  EFun (
+    [ PVar flat_semvs; PVar flat_startps; PVar flat_endps; PVar flat_sp ],
+    eapp (EVar (action_fun_name prod)) args
+  )
 
 (* Export the number of start productions. *)
 
@@ -418,10 +521,50 @@ let lhs =
   Production.init @@ fun prod ->
   Nonterminal.encode (Production.nt prod)
 
+let action_defs =
+  Production.mapx action_def
+
 let stack_action =
   def "stack_action" @@
   (* Non-start productions only. *)
   EArray (Production.mapx stack_action)
+
+let flat_action_type =
+  TypApp ("array", [
+    marrow [
+      TypApp ("array", [ tobj ]);
+      TypApp ("array", [ tposition ]);
+      TypApp ("array", [ tposition ]);
+      tint;
+    ] tobj
+  ])
+
+let flat_action =
+  def "flat_action" @@
+  (* Non-start productions only. *)
+  annotate flat_action_type @@
+  EArray (Production.mapx flat_action_entry)
+
+let marshal_packed_tuple name a =
+  let bits, text = MenhirLib.PackedIntArray.pack a in
+  def name (ETuple [ EIntConst bits; EStringConst text ])
+
+let packed_length =
+  marshal_packed_tuple "packed_length" @@
+  Production.init Production.length
+
+let packed_token_has_value =
+  marshal_packed_tuple "packed_token_has_value" @@
+  Terminal.initx @@ fun tok ->
+  encode_bool (Terminal.ocamltype tok <> None)
+
+let needs_positions =
+  let b =
+    Production.foldx (fun prod accu ->
+      accu || not (StringSet.is_empty (Action.posvars (Production.action prod)))
+    ) false
+  in
+  def "needs_positions" (EData ((if b then "true" else "false"), []))
 
 (* The table [semantic_action], which the signature [TableFormat.TABLES]
    requires, and where every action expects an environment, is derived from
@@ -868,7 +1011,9 @@ let program =
            function may need to access the table that is defined above it. The
            semantic actions come first so as to avoid a name collision. *)
         List.map valdef (
+          action_defs @
           stack_action ::
+          flat_action ::
           semantic_action ::
           def "terminal_count" (EIntConst (Terminal.n - 1)) ::
           token2terminal ::
@@ -880,6 +1025,9 @@ let program =
           action @
           lhs @
           goto @
+          packed_length ::
+          packed_token_has_value ::
+          needs_positions ::
           trace ::
           []
         )

@@ -169,4 +169,29 @@ module type PACKED_TABLES = sig
                      int ->
                      (int, Obj.t) EngineTypes.stack) array
 
+  (**The semantic action table under a flat-array calling convention.
+     An action receives [(semvs, startps, endps, sp)] where [sp >= 1] is the
+     next free stack slot, RHS symbol [i] ([0 <= i < len]) resides at index
+     [sp - len + i], and [$endpos($0)] resides at [endps.(sp - len - 1)]. It
+     returns the new semantic value boxed as [Obj.t]. Like [semantic_action]
+     and [stack_action], this table contains ONLY NON-START PRODUCTIONS, so
+     the indexing is off by [start]. *)
+  val flat_action: (Obj.t array ->
+                    Lexing.position array ->
+                    Lexing.position array ->
+                    int ->
+                    Obj.t) array
+
+  (**The table that maps every production [0 .. n - 1] to the length of its
+     right-hand side. *)
+  val packed_length: PackedIntArray.t
+
+  (**A 1-bit packed array of length [terminal_count], where entry [t] is [1]
+     if and only if terminal [t] carries a semantic value. *)
+  val packed_token_has_value: PackedIntArray.t
+
+  (**[needs_positions] is [true] if and only if at least one non-start
+     production's semantic action inspects source positions. *)
+  val needs_positions: bool
+
 end
