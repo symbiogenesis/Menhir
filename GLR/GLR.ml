@@ -1627,6 +1627,44 @@ let reduce input ({ queue; tops; _ } as work) prod path =
   | exception Reject -> ()
   | semv ->
   let left = Path.leftmost path in
+  let state =
+    Array.unsafe_get goto_data
+      (Array.unsafe_get goto_disp left.state +
+       Array.unsafe_get prod_lhs prod)
+  in
+  assert (state >= 0);
+  let right = Tops.find_or_sentinel tops state in
+  if Tops.is_sentinel right then
+      let edge = { node = left; semv; locked = false } in
+      let date = Tops.date tops in
+      let edges = singleton edge
+      and ddepth = no_ddepth in
+      let right = { state; date; edges; ddepth } in
+      let top = right in
+      Tops.register tops top;
+      if debug then Tops.check tops;
+      if verbose then creating_new_node_and_edge top edge;
+      if verbose then eprintf "Discovering paths out of this new node...\n";
+      accumulate_reduction_paths' input queue top
+  else begin
+      assert (right.date = Tops.date tops);
+      let edge = find_existing_edge right left in
+      if edge != sentinel_edge () then begin
+          assert (edge.node == left);
+          if verbose then merging right edge;
+          if debug then assert (not edge.locked);
+          let nt = Array.unsafe_get prod_lhs prod in
+          edge.semv <- merge nt edge.semv semv input left.date right.date
+      end
+      else begin
+          let edge = { node = left; semv; locked = false } in
+          install_edge right edge;
+          if verbose then creating_new_edge right edge;
+          let top = right in
+          if verbose then eprintf "Discovering paths out of this new edge...\n";
+          accumulate_reduction_paths'' input queue top edge
+      end
+  end
 
 (* -------------------------------------------------------------------------- *)
 
