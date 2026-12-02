@@ -10,6 +10,44 @@
 
 open TableFormat
 
+let dummy_exn : exn = Obj.magic ()
+let empty_exn_array : exn array = [||]
+
+let table_length ((k, s) : PackedIntArray.t) : int =
+  if k = 8 || k = 16 || k = 32 then
+    String.length s / (k lsr 3)
+  else if k = 1 || k = 2 || k = 4 then
+    String.length s * (8 / k)
+  else
+    invalid_arg "MenhirGLR.TableInterpreter: unsupported bit width"
+
+let semantic_action_of_flat_action packed_length start flat_actions =
+  let k, s = packed_length in
+  let prod_len = Array.init (table_length packed_length) (PackedIntArray.unpack k s) in
+  Array.mapi (fun i act ->
+    let len = prod_len.(start + i) in
+    fun input (path : (int, Obj.t) Path.t) ->
+      if len = 0 then
+        match path with
+        | Path.Empty node ->
+            act input empty_exn_array [| node.GSS.date |] 0
+        | _ ->
+            assert false
+      else
+        let semvs = Array.make len dummy_exn
+        and dates = Array.make (len + 1) 0 in
+        let rec fill j = function
+          | Path.Empty node ->
+              Array.unsafe_set dates j node.GSS.date
+          | Path.Edge (edge, rest) ->
+              Array.unsafe_set semvs j (Obj.magic edge.GSS.semv);
+              Array.unsafe_set dates j edge.GSS.node.GSS.date;
+              fill (j + 1) rest
+        in
+        fill 0 path;
+        act input semvs dates len
+  ) flat_actions
+
 module[@inline] Make (T : TABLES) = struct
 
   type state = int

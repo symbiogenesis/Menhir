@@ -20,3 +20,12 @@ module Make (T : TABLES) : DATA
    and type nonterminal = int
    and type semv = Obj.t
    and type production = int
+
+(**[semantic_action_of_flat_action packed_length start flat_action] derives
+   the [Path.t]-based [semantic_action] table required by {!TableFormat.TABLES}
+   from the single flat-array action table [flat_action]. *)
+val semantic_action_of_flat_action:
+  PackedIntArray.t ->
+  int ->
+  ('token Input.input -> exn array -> int array -> int -> Obj.t) array ->
+  ('token Input.input -> (int, Obj.t) Path.t -> Obj.t) array

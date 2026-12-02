@@ -1453,9 +1453,8 @@ exception Error = T.Error
 let start = T.start
 let n_states = T.n
 let width = T.terminal_count
-let actions = T.semantic_action
 let flat_actions = T.flat_action
-let n_prods = start + Array.length actions
+let n_prods = start + Array.length flat_actions
 let token2terminal = T.token2terminal
 let token2value = T.token2value
 let merge = T.merge
@@ -1471,8 +1470,25 @@ let shift_disp = unpack_array_map RowDisplacementDecode.decode T.packed_shift_di
 let shift_data = unpack_array_map (fun c -> c - 1) T.packed_shift_data
 let goto_disp = unpack_array_map RowDisplacementDecode.decode T.packed_goto_displacement
 let goto_data = unpack_array_map (fun c -> c - 1) T.packed_goto_data
+let dummy_exn : exn = Obj.magic ()
+let empty_exn_array : exn array = [||]
+let empty_int_array : int array = [||]
+
 let prod_lhs = unpack_array_map (fun x -> x) T.packed_lhs
 let prod_length = unpack_array_map (fun x -> x) T.packed_length
+let needs_positions = T.needs_positions
+let semv_mask_overflow = 1 lsl 29
+let prod_semv_mask = unpack_array_map (fun x -> x) T.packed_semv_mask
+let prod_info =
+  let n = min (Array.length prod_lhs) (Array.length prod_length) in
+  if n < n_prods then
+    invalid_arg "MenhirGLR.GLR.MakePacked: mismatched production tables";
+  Array.init n (fun p ->
+    let len = Array.unsafe_get prod_length p in
+    if len < 0 || len >= 65536 then
+      invalid_arg "MenhirGLR.GLR.MakePacked: unsupported production length";
+    (Array.unsafe_get prod_lhs p lsl 16) lor len
+  )
 let red_idx_disp = unpack_array_map RowDisplacementDecode.decode T.packed_reductions_index_displacement
 let red_idx_data = unpack_array_map (fun x -> x) T.packed_reductions_index_data
 let red_pool =
@@ -1524,6 +1540,314 @@ module Tops =
 let prod_print prod =
   sprintf "#%d" prod
 
+(* Leaf-edge-eliminating priority queue. *)
+
+module PQ = struct
+
+  let prod_mask = 0xfffff
+  let max_packed_prods = 1 lsl 20
+  let max_ext = if Sys.int_size >= 63 then 1 lsl 42 else 0
+
+  type t = {
+    mutable size : int;
+    mutable high_water : int;
+    mutable heap : int array;
+    mutable edges : (state, semv) GSS.edge array;
+    mutable paths : (state, semv) Path.t array;
+    dummy_edge : (state, semv) GSS.edge;
+    dummy_path : (state, semv) Path.t;
+    mutable packed : bool;
+  }
+
+  let create dummy_node =
+    let dummy_edge = sentinel_edge ()
+    and dummy_path = Path.empty dummy_node in
+    {
+      size = 0;
+      high_water = 0;
+      heap = [||];
+      edges = [||];
+      paths = [||];
+      dummy_edge;
+      dummy_path;
+      packed = Sys.int_size >= 63 && n_prods <= max_packed_prods;
+    }
+
+  let[@inline] is_empty q =
+    q.size = 0
+
+  let[@inline never] grow ~slots q =
+    let cap = Array.length q.paths in
+    let new_cap =
+      if cap = 0 then 8
+      else if cap <= 512 then cap * 2
+      else cap + cap / 2
+    in
+    let heap = Array.make (slots * new_cap) 0
+    and edges = Array.make new_cap q.dummy_edge
+    and paths = Array.make new_cap q.dummy_path in
+    Array.blit q.heap 0 heap 0 (slots * cap);
+    Array.blit q.edges 0 edges 0 cap;
+    Array.blit q.paths 0 paths 0 cap;
+    let ticket_off = slots - 1 in
+    for i = cap to new_cap - 1 do
+      Array.unsafe_set heap (slots * i + ticket_off) i
+    done;
+    q.heap <- heap;
+    q.edges <- edges;
+    q.paths <- paths
+
+  module PQ2 = struct
+
+    let[@inline] set (heap : int array) i (key : int) (ticket : int) =
+      let o = i lsl 1 in
+      Array.unsafe_set heap o key;
+      Array.unsafe_set heap (o + 1) ticket
+
+    let rec sift_up (heap : int array) i key ticket =
+      if i = 0 then
+        set heap 0 key ticket
+      else
+        let p = (i - 1) lsr 1 in
+        let o = p lsl 1 in
+        let pkey = Array.unsafe_get heap o in
+        if key < pkey then begin
+          set heap i pkey (Array.unsafe_get heap (o + 1));
+          sift_up heap p key ticket
+        end
+        else
+          set heap i key ticket
+
+    let[@inline] insert_key q key edge path =
+      let i = q.size in
+      if i = Array.length q.paths then grow ~slots:2 q;
+      q.size <- i + 1;
+      if i + 1 > q.high_water then q.high_water <- i + 1;
+      let heap = q.heap in
+      let ticket = Array.unsafe_get heap ((i lsl 1) + 1) in
+      Array.unsafe_set q.edges ticket edge;
+      Array.unsafe_set q.paths ticket path;
+      sift_up heap i key ticket
+
+    let rec sift_down (heap : int array) len i key ticket =
+      let left = (i lsl 1) + 1 in
+      if left >= len then
+        set heap i key ticket
+      else
+        let l = left lsl 1 in
+        let lkey = Array.unsafe_get heap l in
+        let right = left + 1 in
+        if right >= len then begin
+          if lkey < key then begin
+            set heap i lkey (Array.unsafe_get heap (l + 1));
+            set heap left key ticket
+          end
+          else
+            set heap i key ticket
+        end
+        else
+          let r = l + 2 in
+          let rkey = Array.unsafe_get heap r in
+          if lkey < rkey then begin
+            if lkey < key then begin
+              set heap i lkey (Array.unsafe_get heap (l + 1));
+              sift_down heap len left key ticket
+            end
+            else
+              set heap i key ticket
+          end
+          else begin
+            if rkey < key then begin
+              set heap i rkey (Array.unsafe_get heap (r + 1));
+              sift_down heap len right key ticket
+            end
+            else
+              set heap i key ticket
+          end
+
+    let[@inline] discard_min_ticket q ticket0 =
+      let n = q.size - 1 in
+      q.size <- n;
+      if n > 0 then begin
+        let heap = q.heap in
+        let o = n lsl 1 in
+        let key = Array.unsafe_get heap o
+        and ticket = Array.unsafe_get heap (o + 1) in
+        Array.unsafe_set heap (o + 1) ticket0;
+        sift_down heap n 0 key ticket
+      end
+
+  end
+
+  module PQ3 = struct
+
+    let[@inline] set (heap : int array) i (ext : int) (neg_prod : int) (ticket : int) =
+      let o = 3 * i in
+      Array.unsafe_set heap o ext;
+      Array.unsafe_set heap (o + 1) neg_prod;
+      Array.unsafe_set heap (o + 2) ticket
+
+    let[@inline] lt ext1 np1 ext2 np2 =
+      ext1 < ext2 || (ext1 = ext2 && np1 < np2)
+
+    let rec sift_up (heap : int array) i ext np ticket =
+      if i = 0 then
+        set heap 0 ext np ticket
+      else
+        let p = (i - 1) lsr 1 in
+        let o = 3 * p in
+        let pext = Array.unsafe_get heap o
+        and pnp = Array.unsafe_get heap (o + 1) in
+        if lt ext np pext pnp then begin
+          set heap i pext pnp (Array.unsafe_get heap (o + 2));
+          sift_up heap p ext np ticket
+        end
+        else
+          set heap i ext np ticket
+
+    let[@inline] insert_with_ext q ext prod edge path =
+      let i = q.size in
+      if i = Array.length q.paths then grow ~slots:3 q;
+      q.size <- i + 1;
+      if i + 1 > q.high_water then q.high_water <- i + 1;
+      let heap = q.heap in
+      let ticket = Array.unsafe_get heap (3 * i + 2) in
+      Array.unsafe_set q.edges ticket edge;
+      Array.unsafe_set q.paths ticket path;
+      sift_up heap i ext (-prod) ticket
+
+    let rec sift_down (heap : int array) len i ext np ticket =
+      let left = (i lsl 1) + 1 in
+      if left >= len then
+        set heap i ext np ticket
+      else
+        let l = 3 * left in
+        let lext = Array.unsafe_get heap l
+        and lnp = Array.unsafe_get heap (l + 1) in
+        let right = left + 1 in
+        if right >= len then begin
+          if lt lext lnp ext np then begin
+            set heap i lext lnp (Array.unsafe_get heap (l + 2));
+            set heap left ext np ticket
+          end
+          else
+            set heap i ext np ticket
+        end
+        else
+          let r = l + 3 in
+          let rext = Array.unsafe_get heap r
+          and rnp = Array.unsafe_get heap (r + 1) in
+          if lt lext lnp rext rnp then begin
+            if lt lext lnp ext np then begin
+              set heap i lext lnp (Array.unsafe_get heap (l + 2));
+              sift_down heap len left ext np ticket
+            end
+            else
+              set heap i ext np ticket
+          end
+          else begin
+            if lt rext rnp ext np then begin
+              set heap i rext rnp (Array.unsafe_get heap (r + 2));
+              sift_down heap len right ext np ticket
+            end
+            else
+              set heap i ext np ticket
+          end
+
+    let[@inline] discard_min_ticket q ticket0 =
+      let n = q.size - 1 in
+      q.size <- n;
+      if n > 0 then begin
+        let heap = q.heap in
+        let o = 3 * n in
+        let ext = Array.unsafe_get heap o
+        and np = Array.unsafe_get heap (o + 1)
+        and ticket = Array.unsafe_get heap (o + 2) in
+        Array.unsafe_set heap (o + 2) ticket0;
+        sift_down heap n 0 ext np ticket
+      end
+
+  end
+
+  let[@inline never] promote_to_unpacked q =
+    let cap = Array.length q.paths in
+    let old_heap = q.heap in
+    let new_heap = Array.make (3 * cap) 0 in
+    for i = 0 to q.size - 1 do
+      let o = i lsl 1 in
+      let key = Array.unsafe_get old_heap o
+      and ticket = Array.unsafe_get old_heap (o + 1) in
+      let ext = key lsr 20
+      and prod = prod_mask - (key land prod_mask) in
+      PQ3.set new_heap i ext (-prod) ticket
+    done;
+    for i = q.size to cap - 1 do
+      let ticket = Array.unsafe_get old_heap ((i lsl 1) + 1) in
+      Array.unsafe_set new_heap (3 * i + 2) ticket
+    done;
+    q.heap <- new_heap;
+    q.packed <- false
+
+  let[@inline] insert q top prod left edge path =
+    let ext = top.date - left.date in
+    assert (0 <= ext);
+    if q.packed then begin
+      if ext < max_ext then begin
+        assert (0 <= prod && prod <= prod_mask);
+        PQ2.insert_key q ((ext lsl 20) lor (prod_mask - prod)) edge path
+      end
+      else begin
+        promote_to_unpacked q;
+        PQ3.insert_with_ext q ext prod edge path
+      end
+    end
+    else
+      PQ3.insert_with_ext q ext prod edge path
+
+  let[@inline] clear_unused q =
+    let hw = q.high_water in
+    if hw > 0 then begin
+      let edges = q.edges
+      and paths = q.paths
+      and heap = q.heap
+      and dummy_edge = q.dummy_edge
+      and dummy_path = q.dummy_path in
+      let slots = if q.packed then 2 else 3 in
+      let ticket_off = slots - 1 in
+      for i = 0 to hw - 1 do
+        Array.unsafe_set edges i dummy_edge;
+        Array.unsafe_set paths i dummy_path;
+        Array.unsafe_set heap (slots * i + ticket_off) i
+      done;
+      q.high_water <- 0
+    end
+
+end
+
+let rec enqueue_edge_paths queue top prod n_minus_1 path
+    (t : (state, semv) GSS.edge MiniBabySet.tree) =
+  match t with
+  | MiniBabySet.TLeaf ->
+      ()
+  | MiniBabySet.TSingle edge ->
+      if n_minus_1 = 0 then
+        PQ.insert queue top prod edge.node edge path
+      else
+        enqueue_node_paths queue top prod edge.node n_minus_1 (Path.grow edge path)
+  | MiniBabySet.TNode { l; v = edge; r; _ } ->
+      enqueue_edge_paths queue top prod n_minus_1 path l;
+      if n_minus_1 = 0 then
+        PQ.insert queue top prod edge.node edge path
+      else
+        enqueue_node_paths queue top prod edge.node n_minus_1 (Path.grow edge path);
+      enqueue_edge_paths queue top prod n_minus_1 path r
+
+and enqueue_node_paths queue top prod node n path =
+  if n = 0 then
+    PQ.insert queue top prod top queue.PQ.dummy_edge path
+  else
+    enqueue_edge_paths queue top prod (n - 1) path node.edges
+
 (* -------------------------------------------------------------------------- *)
 
 (* Populating the priority queue [queue] with reduction tasks. *)
@@ -1539,20 +1863,28 @@ let accumulate_reduction_paths'' input queue top edge =
   let base = Array.unsafe_get ua_row_base s in
   if base < 0 then begin
     let prod = lnot base in
-    let n = Array.unsafe_get prod_length prod in
-    if 1 <= n then
-      let path = Path.grow edge (Path.empty top) in
-      enqueue_paths queue top prod edge.node (n - 1) path
+    let n = (Array.unsafe_get prod_info prod) land 0xffff in
+    if 1 <= n then begin
+      if n = 1 then
+        PQ.insert queue top prod edge.node edge (Path.empty top)
+      else
+        let path = Path.grow edge (Path.empty top) in
+        enqueue_node_paths queue top prod edge.node (n - 1) path
+    end
   end
   else
     let t = Input.lookahead_terminal input token2terminal in
     let action = lookup_ua s base t in
     if action land 0b11 = 0b01 then begin
       let prod = action lsr 2 in
-      let n = Array.unsafe_get prod_length prod in
-      if 1 <= n then
-        let path = Path.grow edge (Path.empty top) in
-        enqueue_paths queue top prod edge.node (n - 1) path
+      let n = (Array.unsafe_get prod_info prod) land 0xffff in
+      if 1 <= n then begin
+        if n = 1 then
+          PQ.insert queue top prod edge.node edge (Path.empty top)
+        else
+          let path = Path.grow edge (Path.empty top) in
+          enqueue_node_paths queue top prod edge.node (n - 1) path
+      end
     end
     else if action = 0b11 then begin
       let idx = Array.unsafe_get red_idx_data (Array.unsafe_get red_idx_disp s + t) in
@@ -1561,13 +1893,17 @@ let accumulate_reduction_paths'' input queue top edge =
       and path1_init = ref false in
       for i = 0 to Array.length prods - 1 do
         let prod = Array.unsafe_get prods i in
-        let n = Array.unsafe_get prod_length prod in
+        let n = (Array.unsafe_get prod_info prod) land 0xffff in
         if 1 <= n then begin
-          if not !path1_init then begin
-            path1 := Path.grow edge (Path.empty top);
-            path1_init := true
-          end;
-          enqueue_paths queue top prod edge.node (n - 1) !path1
+          if n = 1 then
+            PQ.insert queue top prod edge.node edge (Path.empty top)
+          else begin
+            if not !path1_init then begin
+              path1 := Path.grow edge (Path.empty top);
+              path1_init := true
+            end;
+            enqueue_node_paths queue top prod edge.node (n - 1) !path1
+          end
         end
       done
     end
@@ -1577,16 +1913,16 @@ let accumulate_reduction_paths' input queue top =
   let base = Array.unsafe_get ua_row_base s in
   if base < 0 then begin
     let prod = lnot base in
-    let n = Array.unsafe_get prod_length prod in
-    enqueue_paths queue top prod top n (Path.empty top)
+    let n = (Array.unsafe_get prod_info prod) land 0xffff in
+    enqueue_node_paths queue top prod top n (Path.empty top)
   end
   else
     let t = Input.lookahead_terminal input token2terminal in
     let action = lookup_ua s base t in
     if action land 0b11 = 0b01 then begin
       let prod = action lsr 2 in
-      let n = Array.unsafe_get prod_length prod in
-      enqueue_paths queue top prod top n (Path.empty top)
+      let n = (Array.unsafe_get prod_info prod) land 0xffff in
+      enqueue_node_paths queue top prod top n (Path.empty top)
     end
     else if action = 0b11 then begin
       let idx = Array.unsafe_get red_idx_data (Array.unsafe_get red_idx_disp s + t) in
@@ -1594,8 +1930,8 @@ let accumulate_reduction_paths' input queue top =
       let base_path = Path.empty top in
       for i = 0 to Array.length prods - 1 do
         let prod = Array.unsafe_get prods i in
-        let n = Array.unsafe_get prod_length prod in
-        enqueue_paths queue top prod top n base_path
+        let n = (Array.unsafe_get prod_info prod) land 0xffff in
+        enqueue_node_paths queue top prod top n base_path
       done
     end
 
@@ -1605,32 +1941,169 @@ let[@inline] accumulate_reduction_paths input queue tops =
 
 (* -------------------------------------------------------------------------- *)
 
-(* [reduce input work prod path] performs a reduction task extracted from
-   [queue]. *)
+(* [reduce input work prod min_edge min_path] performs a reduction task extracted
+   from [queue]. *)
 
 type work = {
-  queue: (state, semv) Q.t;
+  queue: PQ.t;
   tops: Tops.t;
   mutable det_states: int array;
   mutable det_dates: int array;
-  mutable det_semvs: Obj.t array;
+  mutable det_semvs: exn array;
+  mutable amb_semvs: exn array;
+  mutable amb_dates: int array;
 }
 
-let reduce input { queue; tops; _ } prod path =
+let[@inline never] grow_amb work n =
+  let cur = Array.length work.amb_semvs in
+  let cap = max n (max 16 (cur * 2)) in
+  work.amb_semvs <- Array.make cap dummy_exn;
+  work.amb_dates <- Array.make (cap + 1) 0
+
+let rec fill_semvs_masked (semvs : exn array) mask j = function
+  | Path.Empty _ -> ()
+  | Path.Edge (e, rest) ->
+      if debug then e.locked <- true;
+      if mask land 1 <> 0 then
+        Array.unsafe_set semvs j (Obj.magic e.semv);
+      let next_mask = mask lsr 1 in
+      if next_mask <> 0 then
+        fill_semvs_masked semvs next_mask (j + 1) rest
+      else if debug then
+        Path.lock rest
+
+let rec fill_semvs_all (semvs : exn array) j = function
+  | Path.Empty _ -> ()
+  | Path.Edge (e, rest) ->
+      if debug then e.locked <- true;
+      Array.unsafe_set semvs j (Obj.magic e.semv);
+      fill_semvs_all semvs (j + 1) rest
+
+let rec fill_semvs_and_dates (semvs : exn array) (dates : int array) mask j = function
+  | Path.Empty right ->
+      Array.unsafe_set dates j right.date
+  | Path.Edge (e, rest) ->
+      if debug then e.locked <- true;
+      if mask land 1 <> 0 then
+        Array.unsafe_set semvs j (Obj.magic e.semv);
+      Array.unsafe_set dates j e.node.date;
+      fill_semvs_and_dates semvs dates (mask lsr 1) (j + 1) rest
+
+let rec fill_semvs_and_dates_all (semvs : exn array) (dates : int array) j = function
+  | Path.Empty right ->
+      Array.unsafe_set dates j right.date
+  | Path.Edge (e, rest) ->
+      if debug then e.locked <- true;
+      Array.unsafe_set semvs j (Obj.magic e.semv);
+      Array.unsafe_set dates j e.node.date;
+      fill_semvs_and_dates_all semvs dates (j + 1) rest
+
+let[@inline] eval_pq_action input work prod n left min_edge min_path =
+  if not needs_positions then begin
+    let mask = Array.unsafe_get prod_semv_mask prod in
+    if mask = 0 then begin
+      if debug && n >= 1 then begin
+        min_edge.locked <- true;
+        Path.lock min_path
+      end;
+      (Array.unsafe_get flat_actions (prod - start))
+        input empty_exn_array empty_int_array n
+    end
+    else begin
+      if debug then min_edge.locked <- true;
+      if n > Array.length work.amb_semvs then grow_amb work n;
+      let semvs = work.amb_semvs in
+      if mask <> semv_mask_overflow then begin
+        if mask land 1 <> 0 then
+          Array.unsafe_set semvs 0 (Obj.magic min_edge.semv);
+        let rest_mask = mask lsr 1 in
+        begin match rest_mask with
+        | 0 ->
+            if debug then Path.lock min_path
+        | 1 ->
+            (match min_path with
+             | Path.Edge (e1, rest) ->
+                 if debug then begin
+                   e1.locked <- true;
+                   Path.lock rest
+                 end;
+                 Array.unsafe_set semvs 1 (Obj.magic e1.semv)
+             | Path.Empty _ -> assert false)
+        | 2 ->
+            (match min_path with
+             | Path.Edge (e1, Path.Edge (e2, rest)) ->
+                 if debug then begin
+                   e1.locked <- true;
+                   e2.locked <- true;
+                   Path.lock rest
+                 end;
+                 Array.unsafe_set semvs 2 (Obj.magic e2.semv)
+             | _ -> assert false)
+        | _ ->
+            fill_semvs_masked semvs rest_mask 1 min_path
+        end;
+        (Array.unsafe_get flat_actions (prod - start))
+          input semvs empty_int_array n
+      end
+      else begin
+        Array.unsafe_set semvs 0 (Obj.magic min_edge.semv);
+        fill_semvs_all semvs 1 min_path;
+        (Array.unsafe_get flat_actions (prod - start))
+          input semvs empty_int_array n
+      end
+    end
+  end
+  else if n = 0 then begin
+    let dates = work.amb_dates in
+    Array.unsafe_set dates 0 left.date;
+    (Array.unsafe_get flat_actions (prod - start))
+      input empty_exn_array dates 0
+  end
+  else begin
+    if debug then min_edge.locked <- true;
+    if n > Array.length work.amb_semvs then grow_amb work n;
+    let semvs = work.amb_semvs
+    and dates = work.amb_dates
+    and mask = Array.unsafe_get prod_semv_mask prod in
+    Array.unsafe_set dates 0 left.date;
+    if mask <> semv_mask_overflow then begin
+      if mask land 1 <> 0 then
+        Array.unsafe_set semvs 0 (Obj.magic min_edge.semv);
+      fill_semvs_and_dates semvs dates (mask lsr 1) 1 min_path;
+      (Array.unsafe_get flat_actions (prod - start)) input semvs dates n
+    end
+    else begin
+      Array.unsafe_set semvs 0 (Obj.magic min_edge.semv);
+      fill_semvs_and_dates_all semvs dates 1 min_path;
+      (Array.unsafe_get flat_actions (prod - start)) input semvs dates n
+    end
+  end
+
+let reduce input ({ queue; tops; _ } as work) prod min_edge min_path =
+  let info = Array.unsafe_get prod_info prod in
+  let n = info land 0xffff
+  and nt = info lsr 16 in
+  let left =
+    if n = 0 then
+      match min_path with
+      | Path.Empty node -> node
+      | _ -> assert false
+    else
+      min_edge.node
+  in
   if debug then begin
     assert (prod >= start);
-    check_path (Tops.present tops) path;
-    assert (Path.length path = Array.unsafe_get prod_length prod);
-    Path.lock path
+    if n >= 1 then begin
+      check_path (Tops.present tops) (Path.grow min_edge min_path);
+      assert (1 + Path.length min_path = n)
+    end
   end;
-  match Array.unsafe_get actions (prod - start) input path with
+  match eval_pq_action input work prod n left min_edge min_path with
   | exception Reject -> ()
   | semv ->
-  let left = Path.leftmost path in
   let state =
     Array.unsafe_get goto_data
-      (Array.unsafe_get goto_disp left.state +
-       Array.unsafe_get prod_lhs prod)
+      (Array.unsafe_get goto_disp left.state + nt)
   in
   assert (state >= 0);
   let right = Tops.find_or_sentinel tops state in
@@ -1653,7 +2126,6 @@ let reduce input { queue; tops; _ } prod path =
           assert (edge.node == left);
           if verbose then merging right edge;
           if debug then assert (not edge.locked);
-          let nt = Array.unsafe_get prod_lhs prod in
           edge.semv <- merge nt edge.semv semv input left.date right.date
       end
       else begin
@@ -1695,23 +2167,44 @@ let rec reset tops now node =
       assert (MiniBabySet.for_all (fun edge -> edge.node.date < now) edges)
 
 let rec exhaust_reductions input ({ queue; tops; _ } as work) =
-  if Q.is_empty queue then begin
+  if PQ.is_empty queue then begin
+    PQ.clear_unused queue;
     compute_ddepths tops;
     perform_shifts input work
   end
-  else
-    let prod = Q.peek_prod queue
-    and path = Q.peek_path queue in
-    Q.discard_min queue;
+  else if queue.PQ.packed then begin
+    let heap = queue.PQ.heap in
+    let key0 = Array.unsafe_get heap 0
+    and ticket0 = Array.unsafe_get heap 1 in
+    let prod = PQ.prod_mask - (key0 land PQ.prod_mask)
+    and min_edge = Array.unsafe_get queue.PQ.edges ticket0
+    and min_path = Array.unsafe_get queue.PQ.paths ticket0 in
+    PQ.PQ2.discard_min_ticket queue ticket0;
     if prod < start then begin
-      assert (Q.is_empty queue);
-      accept prod_length prod path
+      assert (PQ.is_empty queue);
+      min_edge.semv
     end
     else begin
-      if verbose then reducing (prod_print prod) path;
-      reduce input work prod path;
+      reduce input work prod min_edge min_path;
       exhaust_reductions input work
     end
+  end
+  else begin
+    let heap = queue.PQ.heap in
+    let prod = - (Array.unsafe_get heap 1)
+    and ticket0 = Array.unsafe_get heap 2 in
+    let min_edge = Array.unsafe_get queue.PQ.edges ticket0
+    and min_path = Array.unsafe_get queue.PQ.paths ticket0 in
+    PQ.PQ3.discard_min_ticket queue ticket0;
+    if prod < start then begin
+      assert (PQ.is_empty queue);
+      min_edge.semv
+    end
+    else begin
+      reduce input work prod min_edge min_path;
+      exhaust_reductions input work
+    end
+  end
 
 and perform_shifts input ({ queue; tops; _ } as work) =
   if debug then check_GSS (Tops.iter tops);
@@ -1722,8 +2215,10 @@ and perform_shifts input ({ queue; tops; _ } as work) =
   let t_ref = ref (-1) in
   let semv_computed = ref false in
   let semv_ref = ref unit_semv in
-  let () =
-    Tops.iter_prev tops @@ fun node ->
+  let prev_nodes = Tops.prev_nodes tops
+  and prev_count = Tops.prev_count tops in
+  for i = 0 to prev_count - 1 do
+    let node = Array.unsafe_get prev_nodes i in
     let s = node.state in
     if Array.unsafe_get dr s = 0 then begin
       let t =
@@ -1771,17 +2266,17 @@ and perform_shifts input ({ queue; tops; _ } as work) =
         end
       end
     end
-  in
+  done;
   if !t_ref < 0 then ignore (Input.lookahead input);
   Input.consume input;
   if Tops.cardinal tops = 0 then
     raise (Error (Tops.elements_prev tops));
-  assert (Q.is_empty queue);
+  assert (PQ.is_empty queue);
   if deterministic_mode_enabled && Tops.cardinal tops = 1 then
     let () = compute_ddepths tops in
     let top = Tops.extract_singleton tops in
     if verbose then eprintf "Entering deterministic mode.\n%!";
-    deterministic_mode (Lazy.from_val work) input top
+    deterministic_mode (Some work) input top
   else
     normal_mode input work
 
@@ -1797,7 +2292,7 @@ and materialize base_node det_states det_dates det_semvs sp =
       let packed = Array.unsafe_get det_states (i + 1) in
       let edge = {
         node = prev;
-        semv = Array.unsafe_get det_semvs i;
+        semv = Obj.repr (Array.unsafe_get det_semvs i);
         locked = (packed land 1 <> 0);
       } in
       let node = {
@@ -1815,60 +2310,76 @@ and grow_det det_states det_dates det_semvs =
   let new_cap = cap * 2 in
   let new_states = Array.make new_cap 0 in
   let new_dates = Array.make new_cap 0 in
-  let new_semvs = Array.make new_cap unit_semv in
+  let new_semvs = Array.make new_cap dummy_exn in
   Array.blit det_states 0 new_states 0 cap;
   Array.blit det_dates 0 new_dates 0 cap;
   Array.blit det_semvs 0 new_semvs 0 cap;
   new_states, new_dates, new_semvs
 
-and deterministic_mode work input base_node =
+and ensure_work work_opt base_node =
+  match work_opt with
+  | Some w -> w
+  | None ->
+      let tops = Tops.create n_states in
+      if debug then Tops.check tops;
+      {
+        queue = PQ.create base_node;
+        tops;
+        det_states = empty_int_array;
+        det_dates = empty_int_array;
+        det_semvs = empty_exn_array;
+        amb_semvs = Array.make 16 dummy_exn;
+        amb_dates = Array.make 17 0;
+      }
+
+and deterministic_mode work_opt input base_node =
   assert (base_node.ddepth <> no_ddepth);
   let det_states, det_dates, det_semvs =
-    if Lazy.is_val work then
-      let w = Lazy.force work in
-      if Array.length w.det_states > 0 then begin
+    match work_opt with
+    | Some w when Array.length w.det_states > 0 ->
         Array.unsafe_set w.det_states 0 (base_node.state lsl 1);
         Array.unsafe_set w.det_dates 0 base_node.date;
         w.det_states, w.det_dates, w.det_semvs
-      end
-      else begin
+    | Some w ->
         let s = [| base_node.state lsl 1; 0; 0; 0 |]
         and d = [| base_node.date; 0; 0; 0 |]
-        and v = [| unit_semv; unit_semv; unit_semv; unit_semv |] in
+        and v = [| dummy_exn; dummy_exn; dummy_exn; dummy_exn |] in
         w.det_states <- s;
         w.det_dates <- d;
         w.det_semvs <- v;
         s, d, v
-      end
-    else
-      let s = [| base_node.state lsl 1; 0; 0; 0 |]
-      and d = [| base_node.date; 0; 0; 0 |]
-      and v = [| unit_semv; unit_semv; unit_semv; unit_semv |] in
-      s, d, v
+    | None ->
+        let s = [| base_node.state lsl 1; 0; 0; 0 |]
+        and d = [| base_node.date; 0; 0; 0 |]
+        and v = [| dummy_exn; dummy_exn; dummy_exn; dummy_exn |] in
+        s, d, v
   in
-  let rec det_loop base_node det_states det_dates det_semvs sp =
+  let rec det_loop base_node det_states det_dates det_semvs sp t =
     let s = Array.unsafe_get det_states sp lsr 1 in
     let base = Array.unsafe_get ua_row_base s in
     if base < 0 then
-      det_reduce base_node det_states det_dates det_semvs sp (lnot base)
+      det_reduce base_node det_states det_dates det_semvs sp t (lnot base)
     else
-      let t = Input.lookahead_terminal input token2terminal in
+      let t =
+        if t >= 0 then t
+        else Input.lookahead_terminal input token2terminal
+      in
       let code = lookup_ua s base t in
       let opcode = code land 0b11 in
       if opcode = 0b10 then begin
         let state = code lsr 2 in
-        let semv =
+        let semv : exn =
           if Array.unsafe_get tok_has_val t then
-            token2value (Input.lookahead input)
+            Obj.magic (token2value (Input.lookahead input))
           else
-            unit_semv
+            dummy_exn
         in
         if sp + 1 < Array.length det_states then begin
           Array.unsafe_set det_semvs sp semv;
           Array.unsafe_set det_states (sp + 1) ((state lsl 1) lor 1);
           Array.unsafe_set det_dates (sp + 1) (Array.unsafe_get det_dates sp + 1);
           Input.consume input;
-          det_loop base_node det_states det_dates det_semvs (sp + 1)
+          det_loop base_node det_states det_dates det_semvs (sp + 1) (-1)
         end
         else begin
           let det_states, det_dates, det_semvs =
@@ -1878,34 +2389,36 @@ and deterministic_mode work input base_node =
           Array.unsafe_set det_states (sp + 1) ((state lsl 1) lor 1);
           Array.unsafe_set det_dates (sp + 1) (Array.unsafe_get det_dates sp + 1);
           Input.consume input;
-          det_loop base_node det_states det_dates det_semvs (sp + 1)
+          det_loop base_node det_states det_dates det_semvs (sp + 1) (-1)
         end
       end
       else if opcode = 0b01 then
-        det_reduce base_node det_states det_dates det_semvs sp (code lsr 2)
+        det_reduce base_node det_states det_dates det_semvs sp t (code lsr 2)
       else if code = 0b11 then begin
         if verbose then eprintf
           "Unable to remain in deterministic mode due to multiple actions.\n";
         let top = materialize base_node det_states det_dates det_semvs sp in
-        let w = Lazy.force work in
+        let w = ensure_work work_opt top in
         if Array.length det_states > Array.length w.det_states then begin
           w.det_states <- det_states;
           w.det_dates <- det_dates;
           w.det_semvs <- det_semvs
         end;
-        leave_deterministic_mode work input top
+        leave_deterministic_mode w input top
       end
       else begin
         let top = materialize base_node det_states det_dates det_semvs sp in
         raise (Error [top])
       end
 
-  and det_reduce base_node det_states det_dates det_semvs sp prod =
-    let n = Array.unsafe_get prod_length prod in
+  and det_reduce base_node det_states det_dates det_semvs sp t prod =
+    let info = Array.unsafe_get prod_info prod in
+    let n = info land 0xffff
+    and nt = info lsr 16 in
     if sp >= n then begin
       if prod < start then begin
         assert (n = 1);
-        Array.unsafe_get det_semvs (sp - 1)
+        Obj.repr (Array.unsafe_get det_semvs (sp - 1))
       end
       else
         match Array.unsafe_get flat_actions (prod - start) input det_semvs det_dates sp with
@@ -1918,24 +2431,23 @@ and deterministic_mode work input base_node =
             let left_state = Array.unsafe_get det_states top lsr 1 in
             let state =
               Array.unsafe_get goto_data
-                (Array.unsafe_get goto_disp left_state +
-                 Array.unsafe_get prod_lhs prod)
+                (Array.unsafe_get goto_disp left_state + nt)
             in
             assert (state >= 0);
             if top + 1 < Array.length det_states then begin
-              Array.unsafe_set det_semvs top semv;
+              Array.unsafe_set det_semvs top (Obj.magic semv);
               Array.unsafe_set det_states (top + 1) (state lsl 1);
               Array.unsafe_set det_dates (top + 1) cur_date;
-              det_loop base_node det_states det_dates det_semvs (top + 1)
+              det_loop base_node det_states det_dates det_semvs (top + 1) t
             end
             else begin
               let det_states, det_dates, det_semvs =
                 grow_det det_states det_dates det_semvs
               in
-              Array.unsafe_set det_semvs top semv;
+              Array.unsafe_set det_semvs top (Obj.magic semv);
               Array.unsafe_set det_states (top + 1) (state lsl 1);
               Array.unsafe_set det_dates (top + 1) cur_date;
-              det_loop base_node det_states det_dates det_semvs (top + 1)
+              det_loop base_node det_states det_dates det_semvs (top + 1) t
             end
     end
     else begin
@@ -1943,13 +2455,13 @@ and deterministic_mode work input base_node =
       if top.ddepth < n then begin
         if verbose then eprintf
           "Unable to reduce down to depth %d in deterministic mode.\n" n;
-        let w = Lazy.force work in
+        let w = ensure_work work_opt top in
         if Array.length det_states > Array.length w.det_states then begin
           w.det_states <- det_states;
           w.det_dates <- det_dates;
           w.det_semvs <- det_semvs
         end;
-        leave_deterministic_mode work input top
+        leave_deterministic_mode w input top
       end
       else
         let path = unique_path top n in
@@ -1958,14 +2470,38 @@ and deterministic_mode work input base_node =
         else begin
           if verbose then reducing (prod_print prod) path;
           if debug then Path.lock path;
-          match Array.unsafe_get actions (prod - start) input path with
+          let left = Path.leftmost path in
+          let semvs, dates =
+            match work_opt with
+            | Some w ->
+                if n > Array.length w.amb_semvs then grow_amb w n;
+                w.amb_semvs, w.amb_dates
+            | None ->
+                Array.make (max 1 n) dummy_exn, Array.make (n + 1) 0
+          in
+          let mask = Array.unsafe_get prod_semv_mask prod in
+          let () =
+            if not needs_positions then begin
+              if mask <> 0 then begin
+                if mask <> semv_mask_overflow then
+                  fill_semvs_masked semvs mask 0 path
+                else
+                  fill_semvs_all semvs 0 path
+              end
+            end
+            else begin
+              if mask <> semv_mask_overflow then
+                fill_semvs_and_dates semvs dates mask 0 path
+              else
+                fill_semvs_and_dates_all semvs dates 0 path
+            end
+          in
+          match Array.unsafe_get flat_actions (prod - start) input semvs dates n with
           | exception Reject -> raise (Error [top])
           | semv ->
-              let left = Path.leftmost path in
               let state =
                 Array.unsafe_get goto_data
-                  (Array.unsafe_get goto_disp left.state +
-                   Array.unsafe_get prod_lhs prod)
+                  (Array.unsafe_get goto_disp left.state + nt)
               in
               assert (state >= 0);
               let edge = { node = left; semv; locked = false } in
@@ -1976,15 +2512,15 @@ and deterministic_mode work input base_node =
               if verbose then creating_new_node_and_edge new_top edge;
               Array.unsafe_set det_states 0 (state lsl 1);
               Array.unsafe_set det_dates 0 date;
-              det_loop new_top det_states det_dates det_semvs 0
+              det_loop new_top det_states det_dates det_semvs 0 t
         end
     end
   in
-  det_loop base_node det_states det_dates det_semvs 0
+  det_loop base_node det_states det_dates det_semvs 0 (-1)
 
 and leave_deterministic_mode work input top =
-  let ({ queue; tops; _ } as work) = Lazy.force work in
-  assert (Q.is_empty queue);
+  let { queue; tops; _ } = work in
+  assert (PQ.is_empty queue);
   assert (Tops.cardinal tops = 0);
   if verbose then eprintf "Leaving deterministic mode.\n%!";
   let now = top.date in
@@ -1998,24 +2534,13 @@ let start state input =
   and edges = MiniBabySet.empty
   and ddepth = no_ddepth in
   let top = { state; date; edges; ddepth } in
-  let work = lazy (
-    let tops = Tops.create n_states in
-    if debug then Tops.check tops;
-    {
-      queue = Q.create ~n_prods top;
-      tops;
-      det_states = [||];
-      det_dates = [||];
-      det_semvs = [||];
-    }
-  ) in
   if deterministic_mode_enabled then begin
     if verbose then eprintf "Starting in deterministic mode.\n%!";
     top.ddepth <- 0;
-    deterministic_mode work input top
+    deterministic_mode None input top
   end
   else begin
-    let work = Lazy.force work in
+    let work = ensure_work None top in
     let tops = work.tops in
     Tops.register tops top;
     if debug then Tops.check tops;

@@ -36,255 +36,143 @@ module Tables = struct
   
   include MenhirBasics
   
-  let _menhir_action_1 =
-    fun e ->
-      (* main -> expr EOL *)
-      let e : (Expr.uexpr) = Obj.magic e in
-      let _v : (Expr.uexpr) = 
-# 22 "demos/calc-GLR/parser.mly"
-    ( e )
-# 47 "demos/calc-GLR/parser.ml"
-       in
-      Obj.repr _v
-  
-  let _menhir_action_2 =
-    fun i ->
-      (* expr -> INT *)
-      let i : 
-# 1 "demos/calc-GLR/parser.mly"
-       (int)
-# 57 "demos/calc-GLR/parser.ml"
-       = Obj.magic i in
-      let _v : (Expr.uexpr) = 
-# 29 "demos/calc-GLR/parser.mly"
-    ( make @@ EIntConst i )
-# 62 "demos/calc-GLR/parser.ml"
-       in
-      Obj.repr _v
-  
-  let _menhir_action_3 =
-    fun e ->
-      (* expr -> LPAREN expr RPAREN *)
-      let e : (Expr.uexpr) = Obj.magic e in
-      let _v : (Expr.uexpr) = 
-# 31 "demos/calc-GLR/parser.mly"
-    ( e )
-# 73 "demos/calc-GLR/parser.ml"
-       in
-      Obj.repr _v
-  
-  let _menhir_action_4 =
-    fun e1 e2 ->
-      (* expr -> expr PLUS expr *)
-      let e1 : (Expr.uexpr) = Obj.magic e1 in
-      let e2 : (Expr.uexpr) = Obj.magic e2 in
-      let _v =
-        let op = 
-# 45 "demos/calc-GLR/parser.mly"
-        ( Add )
-# 86 "demos/calc-GLR/parser.ml"
-         in
-        (
-# 33 "demos/calc-GLR/parser.mly"
-    ( make @@ EBinOp (e1, op, e2) )
-# 91 "demos/calc-GLR/parser.ml"
-         : (Expr.uexpr))
-      in
-      Obj.repr _v
-  
-  let _menhir_action_5 =
-    fun e1 e2 ->
-      (* expr -> expr MINUS expr *)
-      let e1 : (Expr.uexpr) = Obj.magic e1 in
-      let e2 : (Expr.uexpr) = Obj.magic e2 in
-      let _v =
-        let op = 
-# 46 "demos/calc-GLR/parser.mly"
-        ( Neg )
-# 105 "demos/calc-GLR/parser.ml"
-         in
-        (
-# 33 "demos/calc-GLR/parser.mly"
-    ( make @@ EBinOp (e1, op, e2) )
-# 110 "demos/calc-GLR/parser.ml"
-         : (Expr.uexpr))
-      in
-      Obj.repr _v
-  
-  let _menhir_action_6 =
-    fun e1 e2 ->
-      (* expr -> expr TIMES expr *)
-      let e1 : (Expr.uexpr) = Obj.magic e1 in
-      let e2 : (Expr.uexpr) = Obj.magic e2 in
-      let _v =
-        let op = 
-# 47 "demos/calc-GLR/parser.mly"
-        ( Mul )
-# 124 "demos/calc-GLR/parser.ml"
-         in
-        (
-# 33 "demos/calc-GLR/parser.mly"
-    ( make @@ EBinOp (e1, op, e2) )
-# 129 "demos/calc-GLR/parser.ml"
-         : (Expr.uexpr))
-      in
-      Obj.repr _v
-  
-  let _menhir_action_7 =
-    fun e1 e2 ->
-      (* expr -> expr DIV expr *)
-      let e1 : (Expr.uexpr) = Obj.magic e1 in
-      let e2 : (Expr.uexpr) = Obj.magic e2 in
-      let _v =
-        let op = 
-# 48 "demos/calc-GLR/parser.mly"
-        ( Div )
-# 143 "demos/calc-GLR/parser.ml"
-         in
-        (
-# 33 "demos/calc-GLR/parser.mly"
-    ( make @@ EBinOp (e1, op, e2) )
-# 148 "demos/calc-GLR/parser.ml"
-         : (Expr.uexpr))
-      in
-      Obj.repr _v
-  
-  let _menhir_action_8 =
-    fun e ->
-      (* expr -> MINUS expr *)
-      let e : (Expr.uexpr) = Obj.magic e in
-      let _v =
-        let op = 
-# 42 "demos/calc-GLR/parser.mly"
-        ( UNeg )
-# 161 "demos/calc-GLR/parser.ml"
-         in
-        (
-# 35 "demos/calc-GLR/parser.mly"
-    ( make @@ EUnOp (op, e) )
-# 166 "demos/calc-GLR/parser.ml"
-         : (Expr.uexpr))
-      in
-      Obj.repr _v
-  
-  let semantic_action =
-    [|
-      (fun _menhir_input _menhir_path ->
-        (* main -> expr EOL *)
-        match _menhir_path with
-        | MenhirGLR.Path.Edge ({
-          MenhirGLR.GSS.semv = e;
-        }, MenhirGLR.Path.Edge (_, MenhirGLR.Path.Empty _)) ->
-            _menhir_action_1 e
-        | _ ->
-            assert false);
-      (fun _menhir_input _menhir_path ->
-        (* expr -> INT *)
-        match _menhir_path with
-        | MenhirGLR.Path.Edge ({
-          MenhirGLR.GSS.semv = i;
-        }, MenhirGLR.Path.Empty _) ->
-            _menhir_action_2 i
-        | _ ->
-            assert false);
-      (fun _menhir_input _menhir_path ->
-        (* expr -> LPAREN expr RPAREN *)
-        match _menhir_path with
-        | MenhirGLR.Path.Edge (_, MenhirGLR.Path.Edge ({
-          MenhirGLR.GSS.semv = e;
-        }, MenhirGLR.Path.Edge (_, MenhirGLR.Path.Empty _))) ->
-            _menhir_action_3 e
-        | _ ->
-            assert false);
-      (fun _menhir_input _menhir_path ->
-        (* expr -> expr PLUS expr *)
-        match _menhir_path with
-        | MenhirGLR.Path.Edge ({
-          MenhirGLR.GSS.semv = e1;
-        }, MenhirGLR.Path.Edge (_, MenhirGLR.Path.Edge ({
-          MenhirGLR.GSS.semv = e2;
-        }, MenhirGLR.Path.Empty _))) ->
-            _menhir_action_4 e1 e2
-        | _ ->
-            assert false);
-      (fun _menhir_input _menhir_path ->
-        (* expr -> expr MINUS expr *)
-        match _menhir_path with
-        | MenhirGLR.Path.Edge ({
-          MenhirGLR.GSS.semv = e1;
-        }, MenhirGLR.Path.Edge (_, MenhirGLR.Path.Edge ({
-          MenhirGLR.GSS.semv = e2;
-        }, MenhirGLR.Path.Empty _))) ->
-            _menhir_action_5 e1 e2
-        | _ ->
-            assert false);
-      (fun _menhir_input _menhir_path ->
-        (* expr -> expr TIMES expr *)
-        match _menhir_path with
-        | MenhirGLR.Path.Edge ({
-          MenhirGLR.GSS.semv = e1;
-        }, MenhirGLR.Path.Edge (_, MenhirGLR.Path.Edge ({
-          MenhirGLR.GSS.semv = e2;
-        }, MenhirGLR.Path.Empty _))) ->
-            _menhir_action_6 e1 e2
-        | _ ->
-            assert false);
-      (fun _menhir_input _menhir_path ->
-        (* expr -> expr DIV expr *)
-        match _menhir_path with
-        | MenhirGLR.Path.Edge ({
-          MenhirGLR.GSS.semv = e1;
-        }, MenhirGLR.Path.Edge (_, MenhirGLR.Path.Edge ({
-          MenhirGLR.GSS.semv = e2;
-        }, MenhirGLR.Path.Empty _))) ->
-            _menhir_action_7 e1 e2
-        | _ ->
-            assert false);
-      (fun _menhir_input _menhir_path ->
-        (* expr -> MINUS expr *)
-        match _menhir_path with
-        | MenhirGLR.Path.Edge (_, MenhirGLR.Path.Edge ({
-          MenhirGLR.GSS.semv = e;
-        }, MenhirGLR.Path.Empty _)) ->
-            _menhir_action_8 e
-        | _ ->
-            assert false);
-    |]
-  
   let flat_action =
     [|
-      (fun _menhir_input _menhir_semvs _menhir_dates _menhir_sp ->
+      (fun _ _menhir_semvs _ _menhir_sp ->
         (* main -> expr EOL *)
-        let _menhir_base = _menhir_sp - 2 in
-        _menhir_action_1 (Array.unsafe_get _menhir_semvs _menhir_base));
-      (fun _menhir_input _menhir_semvs _menhir_dates _menhir_sp ->
+        let _menhir_base = Stdlib.(-) _menhir_sp 2 in
+        let e = Stdlib.Array.unsafe_get _menhir_semvs _menhir_base in
+        let e : (Expr.uexpr) = Obj.magic e in
+        let _v : (Expr.uexpr) = 
+# 22 "demos/calc-GLR/parser.mly"
+    ( e )
+# 50 "demos/calc-GLR/parser.ml"
+         in
+        Obj.repr _v);
+      (fun _ _menhir_semvs _ _menhir_sp ->
         (* expr -> INT *)
-        let _menhir_base = _menhir_sp - 1 in
-        _menhir_action_2 (Array.unsafe_get _menhir_semvs _menhir_base));
-      (fun _menhir_input _menhir_semvs _menhir_dates _menhir_sp ->
+        let _menhir_base = Stdlib.(-) _menhir_sp 1 in
+        let i = Stdlib.Array.unsafe_get _menhir_semvs _menhir_base in
+        let i : 
+# 1 "demos/calc-GLR/parser.mly"
+       (int)
+# 60 "demos/calc-GLR/parser.ml"
+         = Obj.magic i in
+        let _v : (Expr.uexpr) = 
+# 29 "demos/calc-GLR/parser.mly"
+    ( make @@ EIntConst i )
+# 65 "demos/calc-GLR/parser.ml"
+         in
+        Obj.repr _v);
+      (fun _ _menhir_semvs _ _menhir_sp ->
         (* expr -> LPAREN expr RPAREN *)
-        let _menhir_base = _menhir_sp - 3 in
-        _menhir_action_3 (Array.unsafe_get _menhir_semvs (_menhir_base + 1)));
-      (fun _menhir_input _menhir_semvs _menhir_dates _menhir_sp ->
+        let _menhir_base = Stdlib.(-) _menhir_sp 3 in
+        let e = Stdlib.Array.unsafe_get _menhir_semvs (Stdlib.(+) _menhir_base 1) in
+        let e : (Expr.uexpr) = Obj.magic e in
+        let _v : (Expr.uexpr) = 
+# 31 "demos/calc-GLR/parser.mly"
+    ( e )
+# 76 "demos/calc-GLR/parser.ml"
+         in
+        Obj.repr _v);
+      (fun _ _menhir_semvs _ _menhir_sp ->
         (* expr -> expr PLUS expr *)
-        let _menhir_base = _menhir_sp - 3 in
-        _menhir_action_4 (Array.unsafe_get _menhir_semvs _menhir_base) (Array.unsafe_get _menhir_semvs (_menhir_base + 2)));
-      (fun _menhir_input _menhir_semvs _menhir_dates _menhir_sp ->
+        let _menhir_base = Stdlib.(-) _menhir_sp 3 in
+        let e1 = Stdlib.Array.unsafe_get _menhir_semvs _menhir_base in
+        let e1 : (Expr.uexpr) = Obj.magic e1 in
+        let e2 = Stdlib.Array.unsafe_get _menhir_semvs (Stdlib.(+) _menhir_base 2) in
+        let e2 : (Expr.uexpr) = Obj.magic e2 in
+        let _v =
+          let op = 
+# 45 "demos/calc-GLR/parser.mly"
+        ( Add )
+# 90 "demos/calc-GLR/parser.ml"
+           in
+          (
+# 33 "demos/calc-GLR/parser.mly"
+    ( make @@ EBinOp (e1, op, e2) )
+# 95 "demos/calc-GLR/parser.ml"
+           : (Expr.uexpr))
+        in
+        Obj.repr _v);
+      (fun _ _menhir_semvs _ _menhir_sp ->
         (* expr -> expr MINUS expr *)
-        let _menhir_base = _menhir_sp - 3 in
-        _menhir_action_5 (Array.unsafe_get _menhir_semvs _menhir_base) (Array.unsafe_get _menhir_semvs (_menhir_base + 2)));
-      (fun _menhir_input _menhir_semvs _menhir_dates _menhir_sp ->
+        let _menhir_base = Stdlib.(-) _menhir_sp 3 in
+        let e1 = Stdlib.Array.unsafe_get _menhir_semvs _menhir_base in
+        let e1 : (Expr.uexpr) = Obj.magic e1 in
+        let e2 = Stdlib.Array.unsafe_get _menhir_semvs (Stdlib.(+) _menhir_base 2) in
+        let e2 : (Expr.uexpr) = Obj.magic e2 in
+        let _v =
+          let op = 
+# 46 "demos/calc-GLR/parser.mly"
+        ( Neg )
+# 110 "demos/calc-GLR/parser.ml"
+           in
+          (
+# 33 "demos/calc-GLR/parser.mly"
+    ( make @@ EBinOp (e1, op, e2) )
+# 115 "demos/calc-GLR/parser.ml"
+           : (Expr.uexpr))
+        in
+        Obj.repr _v);
+      (fun _ _menhir_semvs _ _menhir_sp ->
         (* expr -> expr TIMES expr *)
-        let _menhir_base = _menhir_sp - 3 in
-        _menhir_action_6 (Array.unsafe_get _menhir_semvs _menhir_base) (Array.unsafe_get _menhir_semvs (_menhir_base + 2)));
-      (fun _menhir_input _menhir_semvs _menhir_dates _menhir_sp ->
+        let _menhir_base = Stdlib.(-) _menhir_sp 3 in
+        let e1 = Stdlib.Array.unsafe_get _menhir_semvs _menhir_base in
+        let e1 : (Expr.uexpr) = Obj.magic e1 in
+        let e2 = Stdlib.Array.unsafe_get _menhir_semvs (Stdlib.(+) _menhir_base 2) in
+        let e2 : (Expr.uexpr) = Obj.magic e2 in
+        let _v =
+          let op = 
+# 47 "demos/calc-GLR/parser.mly"
+        ( Mul )
+# 130 "demos/calc-GLR/parser.ml"
+           in
+          (
+# 33 "demos/calc-GLR/parser.mly"
+    ( make @@ EBinOp (e1, op, e2) )
+# 135 "demos/calc-GLR/parser.ml"
+           : (Expr.uexpr))
+        in
+        Obj.repr _v);
+      (fun _ _menhir_semvs _ _menhir_sp ->
         (* expr -> expr DIV expr *)
-        let _menhir_base = _menhir_sp - 3 in
-        _menhir_action_7 (Array.unsafe_get _menhir_semvs _menhir_base) (Array.unsafe_get _menhir_semvs (_menhir_base + 2)));
-      (fun _menhir_input _menhir_semvs _menhir_dates _menhir_sp ->
+        let _menhir_base = Stdlib.(-) _menhir_sp 3 in
+        let e1 = Stdlib.Array.unsafe_get _menhir_semvs _menhir_base in
+        let e1 : (Expr.uexpr) = Obj.magic e1 in
+        let e2 = Stdlib.Array.unsafe_get _menhir_semvs (Stdlib.(+) _menhir_base 2) in
+        let e2 : (Expr.uexpr) = Obj.magic e2 in
+        let _v =
+          let op = 
+# 48 "demos/calc-GLR/parser.mly"
+        ( Div )
+# 150 "demos/calc-GLR/parser.ml"
+           in
+          (
+# 33 "demos/calc-GLR/parser.mly"
+    ( make @@ EBinOp (e1, op, e2) )
+# 155 "demos/calc-GLR/parser.ml"
+           : (Expr.uexpr))
+        in
+        Obj.repr _v);
+      (fun _ _menhir_semvs _ _menhir_sp ->
         (* expr -> MINUS expr *)
-        let _menhir_base = _menhir_sp - 2 in
-        _menhir_action_8 (Array.unsafe_get _menhir_semvs (_menhir_base + 1)));
+        let _menhir_base = Stdlib.(-) _menhir_sp 2 in
+        let e = Stdlib.Array.unsafe_get _menhir_semvs (Stdlib.(+) _menhir_base 1) in
+        let e : (Expr.uexpr) = Obj.magic e in
+        let _v =
+          let op = 
+# 42 "demos/calc-GLR/parser.mly"
+        ( UNeg )
+# 168 "demos/calc-GLR/parser.ml"
+           in
+          (
+# 35 "demos/calc-GLR/parser.mly"
+    ( make @@ EUnOp (op, e) )
+# 173 "demos/calc-GLR/parser.ml"
+           : (Expr.uexpr))
+        in
+        Obj.repr _v);
     |]
   
   let _menhir_nt_name =
@@ -308,7 +196,7 @@ module Tables = struct
     ( fun e1 e2 ->
         let range = (_startpos, _endpos) in
         make @@ disj range e1 e2 )
-# 312 "demos/calc-GLR/parser.ml"
+# 200 "demos/calc-GLR/parser.ml"
            _menhir__v1 _menhir__v2 in
           Obj.repr (_v : (Expr.uexpr))
       | 1 ->
@@ -318,7 +206,7 @@ module Tables = struct
           let _v = 
 # 25 "demos/calc-GLR/parser.mly"
        ( fun _e1 _e2 -> assert false )
-# 322 "demos/calc-GLR/parser.ml"
+# 210 "demos/calc-GLR/parser.ml"
            _menhir__v1 _menhir__v2 in
           Obj.repr (_v : (Expr.uexpr))
       | _ ->
@@ -361,7 +249,7 @@ module Tables = struct
           Obj.repr (_v : 
 # 1 "demos/calc-GLR/parser.mly"
        (int)
-# 365 "demos/calc-GLR/parser.ml"
+# 253 "demos/calc-GLR/parser.ml"
           )
       | EOL ->
           Obj.repr ()
@@ -396,6 +284,12 @@ module Tables = struct
   let[@inline] length =
     fun i ->
       MenhirGLR.PackedIntArray.get2 length i
+  
+  let packed_semv_mask =
+    (4, "\001\018UU ")
+  
+  let semantic_action =
+    MenhirGLR.TableInterpreter.semantic_action_of_flat_action packed_length 1 flat_action
   
   let n =
     18

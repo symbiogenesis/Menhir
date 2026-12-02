@@ -305,6 +305,12 @@ let[@inline] date tops =
 let[@inline] cardinal tops =
   tops.count
 
+let[@inline] prev_nodes tops =
+  tops.prev_nodes
+
+let[@inline] prev_count tops =
+  tops.prev_count
+
 let[@inline] extract_singleton tops =
   assert (cardinal tops = 1);
   let node = tops.nodes.(0) in

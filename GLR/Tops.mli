@@ -66,6 +66,12 @@ end) : sig
      was last called. *)
   val elements_prev : t -> node list
 
+  (**Direct access to the backing array and count of the previous generation,
+     allowing allocation-free iteration without allocating a closure. Only
+     slots [0 .. prev_count tops - 1] are valid. *)
+  val prev_nodes : t -> node array
+  val prev_count : t -> int
+
   (**[date tops] returns the current date of the set [tops]. *)
   val date : t -> int
 

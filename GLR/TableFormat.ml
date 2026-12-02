@@ -156,6 +156,11 @@ module type PACKED_TABLES = sig
   (**The table that maps a production to its length. *)
   val packed_length: PackedIntArray.t
 
+  (**A packed bitmask per production indicating which RHS semantic values
+     are referenced by the production's flat semantic action (bit [i] = RHS
+     position [i], or [1 lsl 29] when [length >= 30]). *)
+  val packed_semv_mask: PackedIntArray.t
+
   (**The default reduction table. *)
   val packed_default_reduction: PackedIntArray.t
 
@@ -192,8 +197,10 @@ module type PACKED_TABLES = sig
   (**The flat semantic action table, indexed by [prod - start].
      [flat_action.(prod - start) input semvs dates sp] executes the
      semantic action of [prod] (of length [n]) reading RHS semantic values
-     from [semvs.(sp - n + i)] and dates from [dates.(sp - n + i)]. *)
-  val flat_action: (token input -> Obj.t array -> int array -> int -> Obj.t) array
+     from [semvs.(sp - n + i)] and dates from [dates.(sp - n + i)].
+     [semvs] has type [exn array] so OCaml compiles element loads as
+     [Paddrarray] without a [Double_array_tag] test. *)
+  val flat_action: (token input -> exn array -> int array -> int -> Obj.t) array
 
   (**A 1-bit packed array indexed by terminal code indicating whether each
      terminal carries a semantic value. *)
