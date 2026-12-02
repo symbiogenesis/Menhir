@@ -563,13 +563,16 @@ let statetypedef =
    that it needs and the expression [jump label] are computed at most once
    per label. *)
 
+let find =
+  StackLang.index program
+
 let needed_registers : label -> register list =
   let table = LabelTable.create 1023 in
   fun label ->
     try
       LabelTable.find table label
     with Not_found ->
-      let rs = elements (lookup program label).needed in
+      let rs = elements (find label).needed in
       LabelTable.add table label rs;
       rs
 
@@ -820,19 +823,26 @@ let exhaustive_tags : tagbranch list -> bool =
     | Some (tag, _) ->
         Tag.encode tag + 1
   in
-  let mark = Bytes.make n '\000' in
-  let set c (TagSingle tag, _) =
-    let i = Tag.encode tag in
-    if i < n then Bytes.set mark i c
-  in
+  let total_states = Tag.Map.cardinal program.states in
+  let state_mark = Bytes.make n '\000' in
+  Tag.Map.iter (fun tag _bty ->
+    Bytes.unsafe_set state_mark (Tag.encode tag) '\001'
+  ) program.states;
   fun branches ->
-    List.iter (set '\001') branches;
-    let exhaustive =
-      Tag.Map.for_all (fun tag _bty ->
-        Bytes.get mark (Tag.encode tag) = '\001'
-      ) program.states
-    in
-    List.iter (set '\000') branches;
+    let count = ref 0 in
+    List.iter (fun (TagSingle tag, _) ->
+      let i = Tag.encode tag in
+      if i >= 0 && i < n && Bytes.unsafe_get state_mark i = '\001' then begin
+        Bytes.unsafe_set state_mark i '\002';
+        incr count
+      end
+    ) branches;
+    let exhaustive = (!count = total_states) in
+    List.iter (fun (TagSingle tag, _) ->
+      let i = Tag.encode tag in
+      if i >= 0 && i < n && Bytes.unsafe_get state_mark i = '\002' then
+        Bytes.unsafe_set state_mark i '\001'
+    ) branches;
     exhaustive
 
 (* -------------------------------------------------------------------------- *)
@@ -1109,7 +1119,7 @@ and compile_function tblock =
   )
 
 let def_block label =
-  let tblock = lookup program label in
+  let tblock = find label in
   def (Label.export label) (compile_function tblock)
 
 (* -------------------------------------------------------------------------- *)
@@ -1132,8 +1142,7 @@ module G = struct
     index
   let index label =
     LabelTable.find index label
-  let find =
-    StackLang.index program
+  let find = find
   let successors yield label =
     Block.successors yield (find label).block
   let iter yield =

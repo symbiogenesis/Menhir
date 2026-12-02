@@ -40,10 +40,9 @@ let[@inline] encode (displacement : int) : displacement =
 (* -------------------------------------------------------------------------- *)
 
 module A = Bitsets.WordBitSet
-module S = Bitsets.SparseBitSet
-module V = Bitsets.DenseBitVector
 
 let all_ones : A.t = Obj.magic (lnot 0)
+let all_ones_int : int = (all_ones :> int)
 
 let () =
   assert (A.cardinal all_ones = A.bound)
@@ -111,17 +110,120 @@ module type VAL_TBL = sig
 end
 
 module IntValTbl : VAL_TBL with type key = int = struct
-  include Hashtbl.Make(struct
-    type t = int
-    let equal (x : int) (y : int) = x = y
-    let hash (x : int) =
-      (* Mix bits in pure OCaml so sequential/aligned integers spread well
-         across power-of-two buckets without calling C [caml_hash]. *)
-      let x = x lxor (x lsr 16) in
-      x * 0x45d9f3b
-  end)
+  type key = int
+
+  (* Open-addressed hash table with linear probing; [min_int] marks empty slots
+     and is stored separately if ever inserted. *)
+  type 'b t = {
+    mutable mask : int;
+    mutable size : int;
+    mutable keys : int array;
+    mutable vals : 'b array;
+    mutable has_min : bool;
+    mutable min_val : 'b;
+  }
+
+  let empty_key = min_int
+
+  let[@inline] hash_int (x : int) =
+    let x = x lxor (x lsr 16) in
+    x * 0x45d9f3b
+
+  let create n =
+    let cap = ref 8 in
+    while !cap < n * 2 do cap := !cap lsl 1 done;
+    let c = !cap in
+    {
+      mask = c - 1;
+      size = 0;
+      keys = Array.make c empty_key;
+      vals = Array.make c (Obj.magic 0);
+      has_min = false;
+      min_val = Obj.magic 0;
+    }
+
+  let find tbl k =
+    if k = empty_key then begin
+      if tbl.has_min then tbl.min_val else raise Not_found
+    end else begin
+      let mask = tbl.mask in
+      let keys = tbl.keys in
+      let idx = ref (hash_int k land mask) in
+      let rec probe () =
+        let k' = Array.unsafe_get keys !idx in
+        if k' = k then Array.unsafe_get tbl.vals !idx
+        else if k' = empty_key then raise Not_found
+        else begin
+          idx := (!idx + 1) land mask;
+          probe ()
+        end
+      in
+      probe ()
+    end
+
+  let grow tbl =
+    let old_keys = tbl.keys in
+    let old_vals = tbl.vals in
+    let old_cap = Array.length old_keys in
+    let new_cap = old_cap lsl 1 in
+    let new_mask = new_cap - 1 in
+    let new_keys = Array.make new_cap empty_key in
+    let new_vals = Array.make new_cap (Obj.magic 0) in
+    for i = 0 to old_cap - 1 do
+      let k = Array.unsafe_get old_keys i in
+      if k <> empty_key then begin
+        let idx = ref (hash_int k land new_mask) in
+        while Array.unsafe_get new_keys !idx <> empty_key do
+          idx := (!idx + 1) land new_mask
+        done;
+        Array.unsafe_set new_keys !idx k;
+        Array.unsafe_set new_vals !idx (Array.unsafe_get old_vals i)
+      end
+    done;
+    tbl.mask <- new_mask;
+    tbl.keys <- new_keys;
+    tbl.vals <- new_vals
+
+  let add tbl k v =
+    if k = empty_key then begin
+      tbl.has_min <- true;
+      tbl.min_val <- v
+    end else begin
+      if (tbl.size + 1) * 4 >= Array.length tbl.keys * 3 then grow tbl;
+      let mask = tbl.mask in
+      let keys = tbl.keys in
+      let idx = ref (hash_int k land mask) in
+      let rec probe () =
+        let k' = Array.unsafe_get keys !idx in
+        if k' = empty_key then begin
+          Array.unsafe_set keys !idx k;
+          Array.unsafe_set tbl.vals !idx v;
+          tbl.size <- tbl.size + 1
+        end else if k' = k then
+          Array.unsafe_set tbl.vals !idx v
+        else begin
+          idx := (!idx + 1) land mask;
+          probe ()
+        end
+      in
+      probe ()
+    end
+
   let equal (x : int) (y : int) = x = y
 end
+
+(* Sparse list of [(word_index, nonzero_bitmask)] chunks sorted by strictly
+   increasing [word_index]. *)
+type word_list =
+  | WN
+  | WC of int * int * word_list
+
+(* Mutable builder for descending-index insertion into a [word_list]. *)
+type builder = {
+  mutable cur_w : int;
+  mutable cur_bits : int;
+  mutable tail : word_list;
+}
 
 (**[MakeMerge(ValTbl).merge_rows rows cols] determines which rows in the array
    [rows] are compatible and therefore can be merged. [cols] is the common
@@ -161,46 +263,73 @@ module MakeMerge (ValTbl : VAL_TBL) = struct
 
     (* Compute two mappings, [compatibility] and [defined].
 
-       [compatibility.(j)] maps a value [v] occurring in column [j] to a ref
-       holding the set of all rows that have cell [(j, v)]. Indexing by column
-       avoids allocating and hashing [(j, v)] pairs.
-
-       The array [defined] maps a column to the set of all rows that
-       have a cell in this column. *)
+       [compatibility.(j)] maps a value [v] occurring in column [j] to a
+       [builder] holding the set of all rows that have cell [(j, v)].
+       [defined.(j)] holds the set of all rows that have a cell in column [j]. *)
 
     let
-      (compatibility : S.t ref ValTbl.t array),
-      (defined : S.t array)
+      (compatibility : builder ValTbl.t array),
+      (defined : word_list array)
     =
       let compatibility = Array.init cols (fun _ -> ValTbl.create 4) in
-      let defined = Array.make cols S.empty in
+      let def_w = Array.make cols max_int in
+      let def_bits = Array.make cols 0 in
+      let def_tail = Array.make cols WN in
 
-      (* [register i (j, v)] registers the existence of cell [(j, v)] in row [i]. *)
-      let register i (j, v) =
+      let register w_idx bit (j, v) =
         (* Record that this row is defined on column [j]. *)
-        defined.(j) <- S.add i defined.(j);
+        let cw = Array.unsafe_get def_w j in
+        if w_idx = cw then
+          Array.unsafe_set def_bits j ((Array.unsafe_get def_bits j) lor bit)
+        else begin
+          let cb = Array.unsafe_get def_bits j in
+          if cb <> 0 then
+            Array.unsafe_set def_tail j (WC (cw, cb, Array.unsafe_get def_tail j));
+          Array.unsafe_set def_w j w_idx;
+          Array.unsafe_set def_bits j bit
+        end;
         (* Record that the cell [(j, v)] appears in row [i]. *)
-        let tbl = compatibility.(j) in
+        let tbl = Array.unsafe_get compatibility j in
         match ValTbl.find tbl v with
-        | rows ->
-            rows := S.add i !rows
+        | b ->
+            if w_idx = b.cur_w then
+              b.cur_bits <- b.cur_bits lor bit
+            else begin
+              if b.cur_bits <> 0 then
+                b.tail <- WC (b.cur_w, b.cur_bits, b.tail);
+              b.cur_w <- w_idx;
+              b.cur_bits <- bit
+            end
         | exception Not_found ->
-            let rows = ref (S.singleton i) in
-            ValTbl.add tbl v rows
+            ValTbl.add tbl v { cur_w = w_idx; cur_bits = bit; tail = WN }
       in
 
-      (* Treat each row in turn. [i] is the row's index. Within each row, treat
-         each cell in turn. *)
+      (* Treat each row in turn from [n_rows - 1] down to [0], so [w_idx] is
+         monotonically non-increasing and chunks are built in ascending order
+         without per-element bitset node allocations. *)
       for i = Array.length rows - 1 downto 0 do
-        List.iter (register i) rows.(i).cells
+        let w_idx = i / A.bound in
+        let bit = 1 lsl (i - w_idx * A.bound) in
+        List.iter (register w_idx bit) (Array.unsafe_get rows i).cells
       done;
 
+      let defined = Array.init cols (fun j ->
+        let cb = Array.unsafe_get def_bits j in
+        if cb <> 0 then WC (Array.unsafe_get def_w j, cb, Array.unsafe_get def_tail j)
+        else Array.unsafe_get def_tail j
+      ) in
       compatibility, defined
 
+    let[@inline] freeze_builder b =
+      if b.cur_bits <> 0 then begin
+        b.tail <- WC (b.cur_w, b.cur_bits, b.tail);
+        b.cur_bits <- 0;
+        b.cur_w <- max_int
+      end;
+      b.tail
+
     (* During the construction of a merge plan, a row is available until it
-       becomes part of a group; then, it is no longer available. We track
-       availability both per-row and as a compact bitset so finding the next
-       available candidate scans 63 rows per word without closures/exceptions. *)
+       becomes part of a group; then, it is no longer available. *)
 
     let n_rows =
       Array.length rows
@@ -211,29 +340,26 @@ module MakeMerge (ValTbl : VAL_TBL) = struct
     let n_words =
       (n_rows + A.bound - 1) / A.bound
 
-    let available_bits : A.t array =
-      Array.make n_words all_ones
+    let available_bits : int array =
+      Array.make n_words all_ones_int
 
     let[@inline] mark_unavailable i =
-      available.(i) <- false;
+      Array.unsafe_set available i false;
       let w_idx = i / A.bound in
       let bit_pos = i - w_idx * A.bound in
-      available_bits.(w_idx) <- A.remove bit_pos available_bits.(w_idx)
+      Array.unsafe_set available_bits w_idx
+        ((Array.unsafe_get available_bits w_idx) land lnot (1 lsl bit_pos))
 
-    (* Reusable scratch bitsets for [build_group], avoiding persistent
-       [SparseBitSet] allocations during group construction. [dirty] records
-       each word index touched so clearing takes time proportional to touched
-       words rather than [n_words]. *)
+    (* Reusable scratch bitsets for [build_group]. *)
 
     let cand_bits = Array.make n_words 0
     let incomp_bits = Array.make n_words 0
     let dirty = Array.make n_words 0
     let dirty_len = ref 0
 
-    let rec drop_before base s =
-      match S.view s with
-      | S.C (o, _, qs) when o < base -> drop_before base qs
-      | _ -> s
+    let rec drop_before base_w = function
+      | WC (w, _, qs) when w < base_w -> drop_before base_w qs
+      | s -> s
 
     (* [build_group i] builds a new group, which contains at least the row [i].
        The array [available] is updated: the rows in the new group are marked as
@@ -244,84 +370,73 @@ module MakeMerge (ValTbl : VAL_TBL) = struct
 
       let[@inline] emit_word w new_c new_i =
         if new_c <> 0 || new_i <> 0 then begin
-          if cand_bits.(w) = 0 && incomp_bits.(w) = 0 then begin
+          let old_c = Array.unsafe_get cand_bits w in
+          let old_i = Array.unsafe_get incomp_bits w in
+          if old_c = 0 && old_i = 0 then begin
             let n = !dirty_len in
-            dirty.(n) <- w;
+            Array.unsafe_set dirty n w;
             dirty_len := n + 1
           end;
           if new_c <> 0 then begin
-            cand_bits.(w) <- cand_bits.(w) lor new_c;
+            Array.unsafe_set cand_bits w (old_c lor new_c);
             if w > !max_cand_word then max_cand_word := w
           end;
           if new_i <> 0 then
-            incomp_bits.(w) <- incomp_bits.(w) lor new_i
+            Array.unsafe_set incomp_bits w (old_i lor new_i)
         end
       in
 
-      (* [update_bits is_root base_o above_mask (j, v)] merges [compat] and
-         [def_j] strictly above the current row into [cand_bits] and
-         [incomp_bits] in a single allocation-free pass.
-         When [is_root] is true, [i] is the increasing outer-loop root, so no
-         future query will inspect chunks below [base_o]; we prune dead
-         whole-word prefixes in place without creating minor->major pointers. *)
-      let update_bits is_root base_o above_mask (j, v) =
-        let compat_ref = ValTbl.find compatibility.(j) v in
-        let compat = !compat_ref in
-        let def_j = defined.(j) in
+      let update_bits is_root base_w above_mask (j, v) =
+        let compat_b = ValTbl.find (Array.unsafe_get compatibility j) v in
+        let compat = freeze_builder compat_b in
+        let def_j = Array.unsafe_get defined j in
         let compat, def_j =
           if is_root then begin
-            let compat' = drop_before base_o compat in
-            if compat' != compat then compat_ref := compat';
-            let def_j' = drop_before base_o def_j in
-            if def_j' != def_j then defined.(j) <- def_j';
+            let compat' = drop_before base_w compat in
+            if compat' != compat then compat_b.tail <- compat';
+            let def_j' = drop_before base_w def_j in
+            if def_j' != def_j then Array.unsafe_set defined j def_j';
             compat', def_j'
           end else
-            drop_before base_o compat, drop_before base_o def_j
+            drop_before base_w compat, drop_before base_w def_j
         in
-        let rec walk_incomp s =
-          match S.view s with
-          | S.N ->
+        let rec walk_incomp = function
+          | WN ->
               ()
-          | S.C (o2, w2, qs2) ->
-              let d2 = (w2 :> int) in
-              let new_i = if o2 = base_o then d2 land above_mask else d2 in
-              emit_word (o2 / A.bound) 0 new_i;
+          | WC (w2, d2, qs2) ->
+              let new_i = if w2 = base_w then d2 land above_mask else d2 in
+              emit_word w2 0 new_i;
               walk_incomp qs2
         in
         let rec walk c s =
-          match S.view c, S.view s with
-          | S.N, S.N ->
+          match c, s with
+          | WN, WN ->
               ()
-          | S.N, S.C _ ->
+          | WN, WC _ ->
               walk_incomp s
-          | S.C (o1, w1, qs1), S.N ->
+          | WC (w1, c1, qs1), WN ->
               (* Unreachable because [compat] is a subset of [def_j]. *)
-              let c1 = (w1 :> int) in
-              let new_c = if o1 = base_o then c1 land above_mask else c1 in
-              emit_word (o1 / A.bound) new_c 0;
-              walk qs1 S.empty
-          | S.C (o1, w1, qs1), S.C (o2, w2, qs2) ->
-              if o1 = o2 then begin
-                let c1 = (w1 :> int) in
-                let d2 = (w2 :> int) in
+              let new_c = if w1 = base_w then c1 land above_mask else c1 in
+              emit_word w1 new_c 0;
+              walk qs1 WN
+          | WC (w1, c1, qs1), WC (w2, d2, qs2) ->
+              if w1 = w2 then begin
                 let new_c, new_i =
-                  if o1 = base_o then
+                  if w1 = base_w then
                     c1 land above_mask, (d2 land (lnot c1)) land above_mask
                   else
                     c1, d2 land (lnot c1)
                 in
-                emit_word (o1 / A.bound) new_c new_i;
+                emit_word w1 new_c new_i;
                 walk qs1 qs2
-              end else if o2 < o1 then begin
-                let d2 = (w2 :> int) in
-                let new_i = if o2 = base_o then d2 land above_mask else d2 in
-                emit_word (o2 / A.bound) 0 new_i;
+              end else if w2 < w1 then begin
+                let new_i = if w2 = base_w then d2 land above_mask else d2 in
+                emit_word w2 0 new_i;
                 walk c qs2
               end else begin
                 (* Unreachable because [compat] is a subset of [def_j]. *)
-                let c1 = (w1 :> int) in
-                let new_c = if o1 = base_o then c1 land above_mask else c1 in
-                emit_word (o1 / A.bound) new_c 0;
+                let new_c = if w1 = base_w then c1 land above_mask else c1 in
+                emit_word w1 new_c 0;
                 walk qs1 s
               end
         in
@@ -333,12 +448,12 @@ module MakeMerge (ValTbl : VAL_TBL) = struct
         if cur_w > max_w then
           -1
         else
-          let c = cand_bits.(cur_w) in
+          let c = Array.unsafe_get cand_bits cur_w in
           let m =
             if c = 0 then 0
             else
-              c land (lnot incomp_bits.(cur_w))
-              land (available_bits.(cur_w) :> int) land above_mask
+              c land (lnot (Array.unsafe_get incomp_bits cur_w))
+              land (Array.unsafe_get available_bits cur_w) land above_mask
           in
           if m <> 0 then
             cur_w * A.bound + A.minimum (Obj.magic m : A.t)
@@ -347,12 +462,12 @@ module MakeMerge (ValTbl : VAL_TBL) = struct
               if w > max_w then
                 -1
               else
-                let c = cand_bits.(w) in
+                let c = Array.unsafe_get cand_bits w in
                 let m =
                   if c = 0 then 0
                   else
-                    c land (lnot incomp_bits.(w))
-                    land (available_bits.(w) :> int)
+                    c land (lnot (Array.unsafe_get incomp_bits w))
+                    land (Array.unsafe_get available_bits w)
                 in
                 if m <> 0 then
                   w * A.bound + A.minimum (Obj.magic m : A.t)
@@ -366,20 +481,19 @@ module MakeMerge (ValTbl : VAL_TBL) = struct
          continues extending this group with rows whose indices lie above [i]. *)
       let rec add_row is_root group i : group =
         (* Mark the row [i] as unavailable. *)
-        assert available.(i);
+        assert (Array.unsafe_get available i);
         mark_unavailable i;
         (* Fetch the row whose index is [i]. Extend the group with its index.
            (A group is a list of *original* indices.) *)
-        let row = rows.(i) in
+        let row = Array.unsafe_get rows i in
         let group = row.index :: group in
         (* Update [cand_bits] and [incomp_bits] for rows strictly above [i]. *)
         let base_w = i / A.bound in
         let bit_i = i - base_w * A.bound in
-        let base_o = base_w * A.bound in
         (* Safe for all [0 <= bit_i < A.bound], including [bit_i = A.bound - 1]
            where [1 lsl bit_i = min_int] and [b lor (b - 1) = -1]. *)
         let above_mask = lnot (let b = 1 lsl bit_i in b lor (b - 1)) in
-        List.iter (update_bits is_root base_o above_mask) row.cells;
+        List.iter (update_bits is_root base_w above_mask) row.cells;
         (* Find the first (available) candidate strictly above [i], if any. *)
         let next_i = find_first_available base_w above_mask in
         if next_i < 0 then
@@ -392,9 +506,9 @@ module MakeMerge (ValTbl : VAL_TBL) = struct
       (* Start with the row [i] and build a group for it. *)
       let group = add_row true [] i in
       for k = 0 to !dirty_len - 1 do
-        let w = dirty.(k) in
-        cand_bits.(w) <- 0;
-        incomp_bits.(w) <- 0
+        let w = Array.unsafe_get dirty k in
+        Array.unsafe_set cand_bits w 0;
+        Array.unsafe_set incomp_bits w 0
       done;
       dirty_len := 0;
       group
@@ -411,7 +525,7 @@ module MakeMerge (ValTbl : VAL_TBL) = struct
          ranks. *)
       let merge_plan = ref [] in
       for i = 0 to Array.length rows - 1 do
-        if available.(i) then
+        if Array.unsafe_get available i then
           let group = build_group i in
           merge_plan := group :: !merge_plan
       done;
@@ -466,74 +580,112 @@ module Pack : sig
 
 end = struct
 
-  module SparseBitSetTbl = Hashtbl.Make(struct
-    type t = S.t
-    let equal = S.equal
-    let hash s =
-      let rec loop acc s =
-        match S.view s with
-        | S.N -> acc
-        | S.C (o, w, qs) ->
-            let acc = acc * 65599 + o in
-            let acc = acc * 65599 + (w :> int) in
-            loop acc qs
+  (* A packed row shape is a flat [int array] of pairs [(w_off, mask)] with
+     strictly increasing [w_off] and nonzero [mask]s, starting with
+     [w_off = 0] and bit 0 set in [mask0]. *)
+  module CellsTbl = Hashtbl.Make(struct
+    type t = int array
+    let equal (a : int array) (b : int array) =
+      let n = Array.length a in
+      n = Array.length b &&
+      let rec loop i =
+        i = n ||
+        (Array.unsafe_get a i = Array.unsafe_get b i && loop (i + 1))
       in
-      loop 0 s
+      loop 0
+    let hash (a : int array) =
+      let acc = ref 0 in
+      for i = 0 to Array.length a - 1 do
+        acc := !acc * 65599 + Array.unsafe_get a i
+      done;
+      !acc
   end)
 
   type table = {
-    occupancy: V.vector;
-    last_offset: int SparseBitSetTbl.t;
+    mutable occupancy: int array;
+    last_offset: int CellsTbl.t;
     mutable first_free_word: int;
   }
 
   let create () = {
-    occupancy = V.create ();
-    last_offset = SparseBitSetTbl.create 16;
+    occupancy = [| 0 |];
+    last_offset = CellsTbl.create 16;
     first_free_word = 0;
   }
 
-  let width table = V.width table.occupancy
+  let width table =
+    let occ = table.occupancy in
+    let last = ref (Array.length occ - 1) in
+    while !last >= 0 && Array.unsafe_get occ !last = 0 do decr last done;
+    if !last < 0 then
+      0
+    else
+      let w = Array.unsafe_get occ !last in
+      !last * A.bound + A.maximum (Obj.magic w : A.t) + 1
 
-  (* [set_mask v a mask] updates the word at address [a] in the vector [v]
-     by setting the bits in [mask]. These bits must not be set already. *)
+  let grow table addr =
+    let occ = table.occupancy in
+    let len = Array.length occ in
+    if addr >= len then begin
+      let rlen = ref len in
+      while !rlen <= addr do rlen := !rlen * 2 done;
+      let occ' = Array.make !rlen 0 in
+      Array.blit occ 0 occ' 0 len;
+      table.occupancy <- occ'
+    end
 
-  let[@inline] set_mask v a mask =
-    let word = V.get v a in
-    assert (A.disjoint word mask);
-    V.set v a (A.union word mask)
+  let[@inline] set_mask occ a mask =
+    let word = Array.unsafe_get occ a in
+    assert (word land mask = 0);
+    Array.unsafe_set occ a (word lor mask)
 
-  (* A row is represented internally as a pair of
-     - an offset [delta] that must be added to all elements, and
-     - a sparse bit set of elements, [cells].
-     If [cells] is empty then the value of [delta] is irrelevant. *)
+  (* [import] converts a sparse row (strictly increasing column indices)
+     to [(delta, cells)] in a single forward pass without list reversal. *)
 
-  type row =
-    int * S.t
-
-  (* [import] converts a sparse row to the above representation. *)
-
-  let import (type a) (row : a sparse_row) : row =
+  let import (type a) (row : a sparse_row) : int * int array =
     match row with
     | [] ->
-        (0, S.empty)
-    | (delta, _) :: row ->
-        let add cells (i, _) = S.add (i - delta) cells in
-        (* We iterate on the list [row] from back to front, so each
-           invocation of [S.add] inserts at or near the front of the
-           sparse bit set. This avoids a quadratic blowup. *)
-        let cells = List.fold_left add S.empty (List.rev row) in
-        (delta, S.add 0 cells)
+        (0, [||])
+    | (delta, _) :: rest ->
+        let cur_w = ref 0 in
+        let cur_bits = ref 1 in
+        let extra = ref [] in
+        let n_chunks = ref 1 in
+        List.iter (fun (j, _) ->
+          let d = j - delta in
+          let w = d / A.bound in
+          let bit = 1 lsl (d - w * A.bound) in
+          if w = !cur_w then
+            cur_bits := !cur_bits lor bit
+          else begin
+            extra := (!cur_w, !cur_bits) :: !extra;
+            incr n_chunks;
+            cur_w := w;
+            cur_bits := bit
+          end
+        ) rest;
+        let arr =
+          if !n_chunks = 1 then
+            [| 0; !cur_bits |]
+          else begin
+            let n = !n_chunks in
+            let arr = Array.make (n * 2) 0 in
+            Array.unsafe_set arr (n * 2 - 2) !cur_w;
+            Array.unsafe_set arr (n * 2 - 1) !cur_bits;
+            let idx = ref (n * 2 - 4) in
+            List.iter (fun (w, b) ->
+              Array.unsafe_set arr !idx w;
+              Array.unsafe_set arr (!idx + 1) b;
+              idx := !idx - 2
+            ) !extra;
+            arr
+          end
+        in
+        (delta, arr)
 
-  (* [compatible cells0 cells1 mask shift] determines whether the two
-     words [cells0] and [cells1] are compatible with the mask [mask],
-     shifted up by the offset [shift]. This offset must be comprised
-     between 0 included and [A.bound] excluded. *)
-
-  let[@inline] compatible cells0 cells1 mask shift : bool =
-    let mask0, mask1 = A.shift mask shift in
-    A.disjoint cells0 mask0 &&
-    A.disjoint cells1 mask1
+  let[@inline] compatible (cells0 : int) (cells1 : int) (mask : int) (shift : int) : bool =
+    (cells0 land (mask lsl shift)) = 0 &&
+    (cells1 land (mask lsr (A.bound - shift))) = 0
 
   let rec skip_chunk cells0 cells1 mask free =
     if free = 0 then
@@ -546,184 +698,157 @@ end = struct
       else
         skip_chunk cells0 cells1 mask (free lxor lsb)
 
-  let rec fit_rest occ len oaddr free cand rest : int =
-    match S.view rest with
-    | S.N ->
+  let rec fit_rest occ len oaddr free cand cells idx cells_len : int =
+    if idx >= cells_len then
+      cand
+    else
+      let w_off = Array.unsafe_get cells idx in
+      let addr = oaddr + w_off in
+      if addr >= len then
         cand
-    | S.C (base, mask, rest) ->
-        let addr = oaddr + base / A.bound in
-        if addr >= len then
-          cand
+      else
+        let mask = Array.unsafe_get cells (idx + 1) in
+        let cells0 = Array.unsafe_get occ addr in
+        let cells1 = if addr + 1 < len then Array.unsafe_get occ (addr + 1) else 0 in
+        if compatible cells0 cells1 mask cand then
+          fit_rest occ len oaddr free cand cells (idx + 2) cells_len
         else
-          let cells0 = V.get occ addr in
-          let cells1 = if addr + 1 < len then V.get occ (addr + 1) else A.empty in
-          if compatible cells0 cells1 mask cand then
-            fit_rest occ len oaddr free cand rest
-          else
-            skip_chunk cells0 cells1 mask (free lxor (1 lsl cand))
+          skip_chunk cells0 cells1 mask (free lxor (1 lsl cand))
 
-  let rec write occ oaddr shift cells =
-    match S.view cells with
-    | S.N ->
-        ()
-    | S.C (base, mask, cells) ->
-        let addr = oaddr + base / A.bound in
-        V.grow occ (addr + 1);
-        let mask0, mask1 = A.shift mask shift in
-        set_mask occ (addr + 0) mask0;
+  let write table oaddr shift cells cells_len =
+    let max_addr = oaddr + Array.unsafe_get cells (cells_len - 2) + 1 in
+    grow table max_addr;
+    let occ = table.occupancy in
+    let rec loop idx =
+      if idx < cells_len then begin
+        let addr = oaddr + Array.unsafe_get cells idx in
+        let mask = Array.unsafe_get cells (idx + 1) in
+        let mask0 = mask lsl shift in
+        let mask1 = mask lsr (A.bound - shift) in
+        set_mask occ addr mask0;
         set_mask occ (addr + 1) mask1;
-        write occ oaddr shift cells
-
-  (* [collisions cells0 cells1 elements] computes the set of the shifts,
-     comprised between 0 included and [A.bound] excluded, at which some
-     nonzero element of a mask collides with the two words [cells0] and
-     [cells1]. The mask is described by the array [elements] of its nonzero
-     elements. The two words and the result are bit sets, viewed as integers.
-
-     The element 0, which every mask has, is not taken into account: it
-     collides at the shifts that are elements of [cells0], and these shifts
-     are not candidates in the first place.
-
-     Whereas testing one shift at a time (using [compatible]) requires a
-     number of steps that is proportional to the number of shifts that are
-     tested, this function requires a number of steps that is proportional to
-     the number of elements of the mask. Indeed, an element [b] of the mask
-     collides with an element [x] of [cells0] at the shift [x - b], and with
-     an element [y] of [cells1] at the shift [y + A.bound - b]. The first set
-     of shifts is [cells0], shifted down by [b]; the second one is [cells1],
-     shifted up by [A.bound - b]. Because [b] is nonzero, both shift amounts
-     lie strictly between 0 and [A.bound]. *)
+        loop (idx + 2)
+      end
+    in
+    loop 0
 
   let collisions (cells0 : int) (cells1 : int) (elements : int array) : int =
     let bad = ref 0 in
     for i = 0 to Array.length elements - 1 do
-      let b = elements.(i) in
+      let b = Array.unsafe_get elements i in
       bad := !bad lor (cells0 lsr b) lor (cells1 lsl (A.bound - b))
     done;
     !bad
 
-  (* [find_fit] looks for the first position, in the lexicographic ordering
-     of pairs [(oaddr, shift)], at or after the position that it is given,
-     where the row whose first chunk is [mask0] and whose remaining chunks
-     are [rest] fits. At address [oaddr], the candidate shifts are the
-     elements of the set [free]; they are tried in increasing order. Every
-     shift that is skipped is known to be incompatible with some chunk of the
-     row. Therefore, how eagerly the candidates are filtered affects the time
-     that the search takes, but not its result. *)
-
-  (* The array [elements0] is either empty or the array of the nonzero
-     elements of [mask0]. If it is nonempty, and if there are more than two
-     candidates, then the shifts at which [mask0] does not fit are removed
-     from [free] in one go, using [collisions], and [try_shifts_filtered]
-     skips the redundant [compatible cells0 cells1 mask0 cand] check.
-     Otherwise, each candidate is tested individually in
-     [try_shifts_unfiltered]. When [rest] is empty ([S.N]), both functions
-     accept the first valid candidate without calling [fit_rest]. *)
-
-  let rec try_shifts_filtered occ len oaddr elements0 mask0 rest free =
+  let rec try_shifts_filtered occ len oaddr elements0 mask0 cells cells_len free =
     if free = 0 then
-      find_fit occ len (oaddr + 1) 0 elements0 mask0 rest
+      find_fit occ len (oaddr + 1) 0 elements0 mask0 cells cells_len
     else
       let lsb = free land (-free) in
       let cand = A.minimum (Obj.magic lsb : A.t) in
-      match S.view rest with
-      | S.N ->
+      if cells_len = 2 then
+        (oaddr, cand)
+      else
+        let cand' = fit_rest occ len oaddr free cand cells 2 cells_len in
+        if cand' = cand then
           (oaddr, cand)
-      | S.C _ ->
-          let cand' = fit_rest occ len oaddr free cand rest in
-          if cand' = cand then
-            (oaddr, cand)
-          else if cand' < A.bound then
-            try_shifts_filtered occ len oaddr elements0 mask0 rest
-              (free land (lnot ((1 lsl cand') - 1)))
-          else
-            find_fit occ len (oaddr + 1) 0 elements0 mask0 rest
+        else if cand' < A.bound then
+          try_shifts_filtered occ len oaddr elements0 mask0 cells cells_len
+            (free land (lnot ((1 lsl cand') - 1)))
+        else
+          find_fit occ len (oaddr + 1) 0 elements0 mask0 cells cells_len
 
-  and try_shifts_unfiltered occ len oaddr cells0 cells1 elements0 mask0 rest free =
+  and try_shifts_unfiltered occ len oaddr cells0 cells1 elements0 mask0 cells cells_len free =
     if free = 0 then
-      find_fit occ len (oaddr + 1) 0 elements0 mask0 rest
+      find_fit occ len (oaddr + 1) 0 elements0 mask0 cells cells_len
     else
       let lsb = free land (-free) in
       let cand = A.minimum (Obj.magic lsb : A.t) in
       if not (compatible cells0 cells1 mask0 cand) then
-        try_shifts_unfiltered occ len oaddr cells0 cells1 elements0 mask0 rest (free lxor lsb)
+        try_shifts_unfiltered occ len oaddr cells0 cells1 elements0 mask0 cells cells_len (free lxor lsb)
+      else if cells_len = 2 then
+        (oaddr, cand)
       else
-        match S.view rest with
-        | S.N ->
-            (oaddr, cand)
-        | S.C _ ->
-            let cand' = fit_rest occ len oaddr free cand rest in
-            if cand' = cand then
-              (oaddr, cand)
-            else if cand' < A.bound then
-              try_shifts_unfiltered occ len oaddr cells0 cells1 elements0 mask0 rest
-                (free land (lnot ((1 lsl cand') - 1)))
-            else
-              find_fit occ len (oaddr + 1) 0 elements0 mask0 rest
+        let cand' = fit_rest occ len oaddr free cand cells 2 cells_len in
+        if cand' = cand then
+          (oaddr, cand)
+        else if cand' < A.bound then
+          try_shifts_unfiltered occ len oaddr cells0 cells1 elements0 mask0 cells cells_len
+            (free land (lnot ((1 lsl cand') - 1)))
+        else
+          find_fit occ len (oaddr + 1) 0 elements0 mask0 cells cells_len
 
-  and find_fit occ len oaddr shift elements0 mask0 rest =
+  and find_fit occ len oaddr shift elements0 mask0 cells cells_len =
     if oaddr >= len then
       (oaddr, shift)
     else
-      let cells0 = V.get occ oaddr in
-      let cells0_int = (cells0 :> int) in
-      let free = (lnot cells0_int) land (lnot ((1 lsl shift) - 1)) in
+      let cells0 = Array.unsafe_get occ oaddr in
+      let free = (lnot cells0) land (lnot ((1 lsl shift) - 1)) in
       if free = 0 then
-        find_fit occ len (oaddr + 1) 0 elements0 mask0 rest
+        find_fit occ len (oaddr + 1) 0 elements0 mask0 cells cells_len
       else
-        let cells1 = if oaddr + 1 < len then V.get occ (oaddr + 1) else A.empty in
-        (* [free land (free - 1)] is [free] deprived of its least element. *)
+        let cells1 = if oaddr + 1 < len then Array.unsafe_get occ (oaddr + 1) else 0 in
         let free' = free land (free - 1) in
         if Array.length elements0 > 0 && free' land (free' - 1) <> 0 then
-          let free = free land (lnot (collisions cells0_int (cells1 :> int) elements0)) in
-          try_shifts_filtered occ len oaddr elements0 mask0 rest free
+          let free = free land (lnot (collisions cells0 cells1 elements0)) in
+          try_shifts_filtered occ len oaddr elements0 mask0 cells cells_len free
         else
-          try_shifts_unfiltered occ len oaddr cells0 cells1 elements0 mask0 rest free
-
-  (* [nonzero_elements mask0] is the array [elements0] that is passed to
-     [find_fit]. It is empty if [mask0] is more than half full: then, the
-     cost of [collisions], which is proportional to the number of elements
-     of [mask0], could exceed the cost of testing the candidates one by one,
-     which is proportional to the number of candidates, at most [A.bound]. *)
+          try_shifts_unfiltered occ len oaddr cells0 cells1 elements0 mask0 cells cells_len free
 
   let nonzero_elements mask0 =
-    if A.cardinal mask0 <= A.bound / 2 then
-      Array.of_list (A.elements (A.remove 0 mask0))
-    else
+    let m = mask0 lxor 1 in
+    let c = A.cardinal (Obj.magic m : A.t) in
+    if c > 0 && c <= A.bound / 2 then begin
+      let arr = Array.make c 0 in
+      let w = ref m in
+      for idx = 0 to c - 1 do
+        let lsb = !w land (- !w) in
+        w := !w lxor lsb;
+        Array.unsafe_set arr idx (A.minimum (Obj.magic lsb : A.t))
+      done;
+      arr
+    end else
       [||]
+
   (* [add table row] fits the row [row] in the table [table].
      The position at which this row was inserted is returned. *)
 
   let add table row =
     let index, cells = import row in
-    match S.view cells with
-    | S.N ->
-        0
-    | S.C (base0, mask0, rest) ->
-        assert (base0 = 0 && A.mem 0 mask0);
-        let cached_start =
-          match SparseBitSetTbl.find table.last_offset cells with
-          | offset -> offset + 1
-          | exception Not_found -> 0
-        in
-        let start = max cached_start (table.first_free_word * A.bound) in
-        let occ = table.occupancy in
-        let len = V.length occ in
-        let elements0 = nonzero_elements mask0 in
-        let oaddr, shift =
-          find_fit occ len (start / A.bound) (start mod A.bound)
-            elements0 mask0 rest
-        in
-        write occ oaddr shift cells;
-        let len' = V.length occ in
-        while table.first_free_word < len' &&
-              A.equal (V.get occ table.first_free_word) all_ones
-        do
-          table.first_free_word <- table.first_free_word + 1
-        done;
-        let offset = oaddr * A.bound + shift in
-        SparseBitSetTbl.replace table.last_offset cells offset;
-        offset - index
+    let cells_len = Array.length cells in
+    if cells_len = 0 then
+      0
+    else begin
+      let mask0 = Array.unsafe_get cells 1 in
+      assert (Array.unsafe_get cells 0 = 0 && (mask0 land 1) <> 0);
+      let cached_start =
+        match CellsTbl.find table.last_offset cells with
+        | offset -> offset + 1
+        | exception Not_found -> 0
+      in
+      let start = max cached_start (table.first_free_word * A.bound) in
+      let occ = table.occupancy in
+      let len = Array.length occ in
+      let start_w = start / A.bound in
+      let elements0 =
+        if start_w >= len then [||] else nonzero_elements mask0
+      in
+      let oaddr, shift =
+        find_fit occ len start_w (start - start_w * A.bound)
+          elements0 mask0 cells cells_len
+      in
+      write table oaddr shift cells cells_len;
+      let occ' = table.occupancy in
+      let len' = Array.length occ' in
+      while table.first_free_word < len' &&
+            Array.unsafe_get occ' table.first_free_word = all_ones_int
+      do
+        table.first_free_word <- table.first_free_word + 1
+      done;
+      let offset = oaddr * A.bound + shift in
+      CellsTbl.replace table.last_offset cells offset;
+      offset - index
+    end
 
 end (* Pack *)
 

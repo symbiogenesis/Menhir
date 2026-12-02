@@ -60,12 +60,25 @@ end) : sig
   val closure_explore:
     Item.t array ->
     (int -> L.t) ->
-    L.t ProductionMap.t * L.t Item.Map.t SymbolMap.t
+    L.t ProductionMap.t * (Symbol.t * Item.t array * L.t array) list
 
 end = struct
 
   type state =
     L.t Item.Map.t
+
+  let n_syms =
+    Terminal.n + Nonterminal.n
+
+  let[@inline] sym_id = function
+    | Symbol.T t -> Terminal.encode t
+    | Symbol.N nt -> Terminal.n + Nonterminal.encode nt
+
+  module SymbolTbl = Hashtbl.Make(struct
+    type t = Symbol.t
+    let equal = Symbol.equal
+    let hash = sym_id
+  end)
 
   (* In principle, the closure of a state is computed by traversing the LR(0)
      nondeterministic automaton. This is a graph whose nodes are items and
@@ -106,11 +119,11 @@ end = struct
         (**The epsilon productions of this nonterminal symbol. Each of them
            gives rise to a reduce item among the initial items. *)
 
-      shifts: (Symbol.t * Item.t array) array;
+      shifts: (int * Symbol.t * Item.t array) array;
         (**The shift items among the initial items, grouped by symbol. If
            this nonterminal symbol is [C], then the symbol [s] is associated
-           with the array of all items of the form [C -> s . beta]. Each
-           symbol appears at most once. *)
+           with its dense [sym_id] and the array of all items of the form
+           [C -> s . beta]. Each symbol appears at most once. *)
 
       mutable edges: edge list;
         (**The outgoing edges of this node.
@@ -150,15 +163,21 @@ end = struct
      list [xs]; the values associated with a key appear in the order of their
      occurrence in the list [xs]. *)
 
-  let rec group (xs : (Symbol.t * 'a) list) : (Symbol.t * 'a array) list =
-    match xs with
-    | [] ->
-        []
-    | (symbol, _) :: _ ->
-        let same, others =
-          List.partition (fun (symbol', _) -> Symbol.equal symbol symbol') xs
-        in
-        (symbol, Array.of_list (List.map snd same)) :: group others
+  let group (xs : (Symbol.t * 'a) list) : (int * Symbol.t * 'a array) list =
+    let tbl = SymbolTbl.create 16 in
+    let order = ref [] in
+    List.iter (fun (symbol, x) ->
+      match SymbolTbl.find tbl symbol with
+      | bucket ->
+          bucket := x :: !bucket
+      | exception Not_found ->
+          let bucket = ref [x] in
+          SymbolTbl.add tbl symbol bucket;
+          order := (sym_id symbol, symbol, bucket) :: !order
+    ) xs;
+    List.rev_map (fun (sid, symbol, bucket) ->
+      (sid, symbol, MArray.rev_of_list !bucket)
+    ) !order
 
   (* Allocate one graph node per nonterminal symbol. *)
 
@@ -192,9 +211,13 @@ end = struct
      are epsilon transitions out of this item towards the initial items of
      [C], which are represented by the node [C]. *)
 
+  type fast_kind =
+    | FShift of int * Symbol.t * Item.t
+    | FReduce of Production.t
+
   type info = {
 
-      kind: Item.kind;
+      kind: fast_kind;
         (**Precomputed classification of this item. *)
 
       successor: node option;
@@ -216,7 +239,11 @@ end = struct
     let rhs = Production.rhs prod in
     Array.init (Array.length rhs + 1) @@ fun pos ->
     let item = Item.import (prod, pos) in
-    let kind = Item.classify item in
+    let kind =
+      match Item.classify item with
+      | Item.Shift (symbol, item') -> FShift (sym_id symbol, symbol, item')
+      | Item.Reduce prod -> FReduce prod
+    in
     if pos < Array.length rhs then
       (* The lookahead set that is transmitted through an epsilon transition
          is the FIRST set of the remainder of the source item, plus, if that
@@ -381,43 +408,136 @@ end = struct
      item of a node that is reached. (A start item is an initial item of an
      internal start symbol, which does not appear in any right-hand side.) *)
 
+  let sym_items : (Item.t * L.t) list array = Array.make n_syms []
+  let sym_syms : Symbol.t array = Array.make n_syms (Symbol.T Terminal.sharp)
+  let active : int array = Array.make n_syms 0
+
+  let dummy_item = Item.import (Production.decode 0, 0)
+
+  let sort_pairs_into_arrays pairs =
+    match pairs with
+    | [] -> assert false
+    | [(i1, t1)] ->
+        [| i1 |], [| t1 |]
+    | [(i1, t1); (i2, t2)] ->
+        if Item.marshal i1 < Item.marshal i2 then
+          [| i1; i2 |], [| t1; t2 |]
+        else
+          [| i2; i1 |], [| t2; t1 |]
+    | _ ->
+        let m = List.length pairs in
+        let kernel = Array.make m dummy_item in
+        let lookahead = Array.make m L.empty in
+        let rec fill idx = function
+          | [] -> ()
+          | (it, ts) :: rest ->
+              Array.unsafe_set kernel idx it;
+              Array.unsafe_set lookahead idx ts;
+              fill (idx + 1) rest
+        in
+        fill 0 pairs;
+        if m <= 24 then begin
+          for i = 1 to m - 1 do
+            let it = Array.unsafe_get kernel i in
+            let ts = Array.unsafe_get lookahead i in
+            let k = Item.marshal it in
+            let j = ref (i - 1) in
+            while !j >= 0 && Item.marshal (Array.unsafe_get kernel !j) > k do
+              Array.unsafe_set kernel (!j + 1) (Array.unsafe_get kernel !j);
+              Array.unsafe_set lookahead (!j + 1) (Array.unsafe_get lookahead !j);
+              decr j
+            done;
+            Array.unsafe_set kernel (!j + 1) it;
+            Array.unsafe_set lookahead (!j + 1) ts
+          done
+        end else begin
+          let arr = Array.init m (fun i ->
+            (Array.unsafe_get kernel i, Array.unsafe_get lookahead i)
+          ) in
+          Array.sort (fun (i1, _) (i2, _) -> Int.compare (Item.marshal i1) (Item.marshal i2)) arr;
+          for i = 0 to m - 1 do
+            let it, ts = Array.unsafe_get arr i in
+            Array.unsafe_set kernel i it;
+            Array.unsafe_set lookahead i ts
+          done
+        end;
+        kernel, lookahead
+
   let closure_explore (items : Item.t array) (var_of_index : int -> L.t) =
-    let rev_reds = ref ProductionMap.empty
-    and trans = ref SymbolMap.empty in
+    let rev_reds = ref ProductionMap.empty in
+    let active_len = ref 0 in
     let reduce prod ts =
       assert (not (ProductionMap.mem prod !rev_reds));
       rev_reds := ProductionMap.add prod ts !rev_reds
-    and submap symbol =
-      try SymbolMap.find symbol !trans with Not_found -> Item.Map.empty
+    in
+    let[@inline] add_shift sid sym item' ts =
+      let prev = Array.unsafe_get sym_items sid in
+      if prev == [] then begin
+        Array.unsafe_set sym_syms sid sym;
+        let n = !active_len in
+        Array.unsafe_set active n sid;
+        active_len := n + 1
+      end;
+      Array.unsafe_set sym_items sid ((item', ts) :: prev)
     in
     let nodes =
       close (fun root ->
-        items |> Array.iteri @@ fun i item ->
-        let toks = var_of_index i in
-        begin match (item2info item).kind with
-        | Item.Reduce prod ->
-            reduce prod toks
-        | Item.Shift (symbol, item') ->
-            trans :=
-              SymbolMap.add symbol (Item.Map.add item' toks (submap symbol))
-                !trans
-        end;
-        seed root item toks
+        for i = 0 to Array.length items - 1 do
+          let item = Array.unsafe_get items i in
+          let toks = var_of_index i in
+          let info = item2info item in
+          begin match info.kind with
+          | FReduce prod ->
+              reduce prod toks
+          | FShift (sid, symbol, item') ->
+              add_shift sid symbol item' toks
+          end;
+          match info.successor with
+          | Some node ->
+              root node
+                (if info.nullable then L.union info.first toks else info.first)
+          | None ->
+              ()
+        done
       )
     in
-    nodes |> List.iter begin fun node ->
+    List.iter (fun node ->
       let ts = node.lookahead in
       node.predecessors <- [];
       node.lookahead <- L.empty;
-      Array.iter (fun prod -> reduce prod ts) node.reduces;
-      node.shifts |> Array.iter @@ fun (symbol, items') ->
-        let sub =
-          Array.fold_left (fun sub item' ->
-            Item.Map.add item' ts sub
-          ) (submap symbol) items'
-        in
-        trans := SymbolMap.add symbol sub !trans
-    end;
+      let reduces = node.reduces in
+      for i = 0 to Array.length reduces - 1 do
+        reduce (Array.unsafe_get reduces i) ts
+      done;
+      let shifts = node.shifts in
+      for i = 0 to Array.length shifts - 1 do
+        let sid, symbol, items' = Array.unsafe_get shifts i in
+        for j = 0 to Array.length items' - 1 do
+          add_shift sid symbol (Array.unsafe_get items' j) ts
+        done
+      done
+    ) nodes;
+    let len = !active_len in
+    (* Insertion sort [active[0 .. len-1]] in increasing [sym_id] order
+       (which coincides with [Symbol.compare] order). *)
+    for i = 1 to len - 1 do
+      let sid = Array.unsafe_get active i in
+      let j = ref (i - 1) in
+      while !j >= 0 && Array.unsafe_get active !j > sid do
+        Array.unsafe_set active (!j + 1) (Array.unsafe_get active !j);
+        decr j
+      done;
+      Array.unsafe_set active (!j + 1) sid
+    done;
+    let trans = ref [] in
+    for i = len - 1 downto 0 do
+      let sid = Array.unsafe_get active i in
+      let pairs = Array.unsafe_get sym_items sid in
+      Array.unsafe_set sym_items sid [];
+      let sym = Array.unsafe_get sym_syms sid in
+      let kernel, lookahead = sort_pairs_into_arrays pairs in
+      trans := (sym, kernel, lookahead) :: !trans
+    done;
     !rev_reds, !trans
 
 end (* Closure *)
@@ -517,6 +637,9 @@ let states : Item.Set.t InfiniteArray.t =
 let _transitions : symbolic_transition_target SymbolMap.t InfiniteArray.t =
   InfiniteArray.make SymbolMap.empty
 
+let _transitions_arr : symbolic_transition_target array InfiniteArray.t =
+  InfiniteArray.make [||]
+
 let _reverse_reductions : SymbolicLookahead.t ProductionMap.t InfiniteArray.t =
   InfiniteArray.make ProductionMap.empty
 
@@ -565,24 +688,12 @@ let map : node KernelTable.t =
 let incoming : Symbol.t option InfiniteArray.t =
   InfiniteArray.make None
 
-(* [split symbolic_state] converts a nonempty map of items to symbolic
-   lookahead sets into a pair of a kernel and an array of symbolic lookahead
-   sets. The two arrays have the same length; the lookahead set of the item
-   found at index [i] in the first array is found at index [i] in the second
-   array. *)
+let var_lookahead : SymbolicLookahead.t array =
+  Array.init 256 SymbolicLookahead.variable
 
-let split (symbolic_state : SymbolicLookahead.t Item.Map.t)
-: kernel * SymbolicLookahead.t array =
-  let n = Item.Map.cardinal symbolic_state in
-  let item, _ = Item.Map.choose symbolic_state in
-  let kernel = Array.make n item
-  and lookahead = Array.make n SymbolicLookahead.empty in
-  let (_ : int) = Item.Map.fold (fun item s i ->
-    kernel.(i) <- item;
-    lookahead.(i) <- s;
-    i+1
-  ) symbolic_state 0 in
-  kernel, lookahead
+let[@inline] var_of_index i =
+  if i < 256 then Array.unsafe_get var_lookahead i
+  else SymbolicLookahead.variable i
 
 (* The automaton is built depth-first. *)
 
@@ -611,43 +722,35 @@ let rec explore (symbol : Symbol.t option) (kernel : kernel) : node =
 
     (* Compute the symbolic closure, symbolic reductions, and transitions. *)
 
-    let rev_reds, trans =
-      SymbolicClosure.closure_explore kernel SymbolicLookahead.variable
+    let rev_reds, trans_list =
+      SymbolicClosure.closure_explore kernel var_of_index
     in
 
     InfiniteArray.set _reverse_reductions k rev_reds;
 
-    (* For each transition, extract the kernel of the target state and the
-       symbolic lookahead sets of its items, and create the transition. This
-       is done for all transitions before any target state is explored, so
-       that the map [trans], which is bulky, can be reclaimed at once, as
-       opposed to being kept alive throughout the exploration of the states
-       that lie beyond this one. Because the exploration is depth-first, the
-       opposite choice would keep a map alive for every state along the
-       current path, and would force the garbage collector to repeatedly
-       traverse them. *)
-
-    (* If the target state exists already, then its number is recorded at
-       once, and its kernel is dropped. Otherwise, the transition is created
-       with a dummy target and is added to a list of pending transitions. *)
+    (* Create all transitions before exploring any target state, so that
+       [trans_list] can be reclaimed immediately. *)
 
     let pending = ref [] in
-    InfiniteArray.set _transitions k (
-      trans |> SymbolMap.mapi @@ fun symbol symbolic_state ->
-      let kernel, lookahead = split symbolic_state in
-      match KernelTable.find map kernel with
-      | target ->
-          { target; lookahead }
-      | exception Not_found ->
-          let transition = { target = -1; lookahead } in
-          pending := (symbol, kernel, transition) :: !pending;
-          transition
-    );
+    let tmap = ref SymbolMap.empty in
+    let tlist = ref [] in
+    List.iter (fun (symbol, kernel, lookahead) ->
+      let transition =
+        match KernelTable.find map kernel with
+        | target ->
+            { target; lookahead }
+        | exception Not_found ->
+            let transition = { target = -1; lookahead } in
+            pending := (symbol, kernel, transition) :: !pending;
+            transition
+      in
+      tmap := SymbolMap.add symbol transition !tmap;
+      tlist := transition :: !tlist
+    ) trans_list;
+    InfiniteArray.set _transitions k !tmap;
+    InfiniteArray.set _transitions_arr k (MArray.rev_of_list !tlist);
 
-    (* Explore the pending transitions, by increasing order of symbols. This
-       creates the missing target states in the same order as if all of the
-       transitions were explored by increasing order of symbols, since
-       exploring a transition whose target state exists has no effect. *)
+    (* Explore the pending transitions, by increasing order of symbols. *)
 
     List.rev !pending |> List.iter begin fun (symbol, kernel, transition) ->
       transition.target <- explore (Some symbol) kernel
@@ -832,44 +935,71 @@ let start k =
    are integers) are interpreted as indices into the state's array of concrete
    lookahead sets. The result is a concrete lookahead set. *)
 
-let interpret (s : t) (sls : SymbolicLookahead.t) : TerminalSet.t =
-  assert (well_formed s);
-  let (_, tsr) = s
-  and (ts, vars) = sls in
-  if VarSet.is_empty vars then
-    ts
-  else if TerminalSet.is_empty ts && VarSet.is_singleton vars then begin
-    let var = VarSet.minimum vars in
-    assert (0 <= var && var < Array.length tsr);
-    tsr.(var)
-  end
-  else
-    VarSet.fold (fun var ts ->
+let interpret_tsr (tsr : TerminalSet.t array) ((ts, vars) : SymbolicLookahead.t) : TerminalSet.t =
+  match VarSet.view vars with
+  | VarSet.N ->
+      ts
+  | VarSet.C (o, w, rest)
+    when VarSet.is_empty rest && TerminalSet.is_empty ts && Bitsets.WordBitSet.is_singleton w ->
+      let var = o + Bitsets.WordBitSet.minimum w in
       assert (0 <= var && var < Array.length tsr);
-      TerminalSet.union tsr.(var) ts
-    ) vars ts
+      Array.unsafe_get tsr var
+  | _ ->
+      let rec loop acc = function
+        | VarSet.N -> acc
+        | VarSet.C (o, w, qs) ->
+            let w = ref (w :> int) in
+            let acc = ref acc in
+            while !w <> 0 do
+              let lsb = !w land (- !w) in
+              w := !w lxor lsb;
+              let var = o + Bitsets.WordBitSet.minimum (Obj.magic lsb : Bitsets.WordBitSet.t) in
+              assert (0 <= var && var < Array.length tsr);
+              acc := TerminalSet.union (Array.unsafe_get tsr var) !acc
+            done;
+            loop !acc (VarSet.view qs)
+      in
+      loop ts (VarSet.view vars)
+
+let[@inline] interpret (s : t) (sls : SymbolicLookahead.t) : TerminalSet.t =
+  assert (well_formed s);
+  let (_, tsr) = s in
+  interpret_tsr tsr sls
+
+let[@inline] interpret_array (tsr : TerminalSet.t array) (sr : SymbolicLookahead.t array) : TerminalSet.t array =
+  let len = Array.length sr in
+  let out = Array.make len TerminalSet.empty in
+  for j = 0 to len - 1 do
+    Array.unsafe_set out j (interpret_tsr tsr (Array.unsafe_get sr j))
+  done;
+  out
 
 (* Out of an LR(1) state, one can produce information about transitions
    and reductions. This is done in an efficient way by interpreting
    the precomputed symbolic information with respect to that state. *)
 
 let transitions (s : t) : t SymbolMap.t =
-  let (k, _) = s in
+  let (k, tsr) = s in
+  assert (well_formed s);
   InfiniteArray.get _transitions k
   |> SymbolMap.map @@ fun { target = k; lookahead = sr } ->
-     (k, Array.map (interpret s) sr)
+     (k, interpret_array tsr sr)
 
 let foreach_successor (s : t) (yield : t -> unit) : unit =
-  let (k, _) = s in
-  InfiniteArray.get _transitions k
-  |> SymbolMap.iter @@ fun _symbol { target = k'; lookahead = sr } ->
-     yield (k', Array.map (interpret s) sr)
+  let (k, tsr) = s in
+  assert (well_formed s);
+  let arr = InfiniteArray.get _transitions_arr k in
+  for i = 0 to Array.length arr - 1 do
+    let { target = k'; lookahead = sr } = Array.unsafe_get arr i in
+    yield (k', interpret_array tsr sr)
+  done
 
 let map_transitions (s : t) (f : t -> 'a) : 'a SymbolMap.t =
-  let (k, _) = s in
+  let (k, tsr) = s in
+  assert (well_formed s);
   InfiniteArray.get _transitions k
   |> SymbolMap.map @@ fun { target = k'; lookahead = sr } ->
-     f (k', Array.map (interpret s) sr)
+     f (k', interpret_array tsr sr)
 
 let transition symbol (s : t) : t =
   let (k, _) = s in

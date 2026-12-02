@@ -92,54 +92,29 @@ end
 
 (* -------------------------------------------------------------------------- *)
 
-(* Sets of LR(1) states. *)
+(* Families of LR(1) states sharing the same LR(0) core. *)
 
-(* We expect these sets to have few elements, most of the time, as the
-   automaton produced by Pager's algorithm will have only marginally more
-   states than the LALR automaton. *)
-
-module S = struct
-
-  include Set.Make(Lr0.ALR1)
-
-  (* [select p s] returns an element of the set [s] that satisfies the
-     predicate [p], if such an element exists. It is deterministic: the
-     least element that satisfies [p], according to the user-defined
-     ordering on elements, is selected. *)
-
-  exception Found of elt
-
-  let select (p : elt -> bool) (s : t) : elt option =
-    (* choose_opt (filter p s) *)
-    try
-      iter (fun x -> if p x then raise (Found x)) s;
-      None
-    with Found x ->
-      Some x
-
-end
-
-(* -------------------------------------------------------------------------- *)
-
-(* Set up a mapping of LR(0) nodes to sets of LR(1) states. This allows us
-   to efficiently find all existing LR(1) states that are core-compatible
-   with a newly discovered LR(1) state. *)
+(* We expect these families to have very few elements (usually zero or one,
+   rarely more), as the automaton produced by Pager's algorithm will have only
+   marginally more states than the LALR automaton. Representing each family as
+   a list sorted in strictly increasing [Lr0.ALR1.compare] order avoids AVL
+   tree allocations, closure allocations, and exception-based early exits. *)
 
 (* Within each family [families.(c)], all states have the same core [c], no
    two states subsume each other, and no two states are compatible with each
    other. (Two states in the subsumption relation are also compatible, so the
    latter statement is stronger.) *)
 
-let families : S.t array =
-  Lr0.init @@ fun _ -> S.empty
+let families : lr1state list array =
+  Lr0.init @@ fun _ -> []
 
-let get_families (c : lr0state) =
+let[@inline] get_families (c : lr0state) =
   let i = Lr0.encode c in
-  families.(i)
+  Array.unsafe_get families i
 
-let set_families (c : lr0state) (ss : S.t) =
+let[@inline] set_families (c : lr0state) (ss : lr1state list) =
   let i = Lr0.encode c in
-  families.(i) <- ss
+  Array.unsafe_set families i ss
 
 (* -------------------------------------------------------------------------- *)
 
@@ -163,11 +138,12 @@ let[@inline] schedule state =
 
 (* Since 2011/01/24, both criteria take error compatibility into account. *)
 
-let subsume candidate state =
-  Lr0.ALR1.subset candidate state &&
-  Lr0.ALR1.error_compatible candidate state
+let[@inline] subsume candidate state =
+  candidate == state ||
+  (Lr0.ALR1.subset candidate state &&
+   Lr0.ALR1.error_compatible candidate state)
 
-let compatible candidate state =
+let[@inline] compatible candidate state =
   Lr0.ALR1.compatible candidate state &&
   Lr0.ALR1.eos_compatible candidate state &&
   Lr0.ALR1.error_compatible candidate state
@@ -179,7 +155,7 @@ let compatible candidate state =
    a state that also exists in the canonical automaton. Thus, it is clear
    that no artificial conflicts can be created by this construction. *)
 
-let compatible candidate state =
+let[@inline] compatible candidate state =
   match X.construction_mode with
   | `Pager ->
       compatible candidate state
@@ -201,9 +177,41 @@ let rec no_two related xs =
       List.for_all (fun x' -> not (related x x')) xs &&
       no_two related xs
 
-let well_formed (family : S.t) : bool =
-  let members = S.elements family in
-  no_two compatible members
+let well_formed (family : lr1state list) : bool =
+  no_two compatible family
+
+(* -------------------------------------------------------------------------- *)
+
+(* Non-allocating list helpers preserving sorted [Lr0.ALR1.compare] order. *)
+
+let rec exists_subsume candidate = function
+  | [] -> false
+  | state :: rest -> subsume candidate state || exists_subsume candidate rest
+
+let rec extract_compatible candidate prev = function
+  | [] ->
+      None
+  | state :: rest ->
+      if compatible candidate state then
+        Some (state, List.rev_append prev rest)
+      else
+        extract_compatible candidate (state :: prev) rest
+
+let rec insert_sorted x = function
+  | [] -> [x]
+  | (y :: ys) as xs ->
+      let cmp = Lr0.ALR1.compare x y in
+      if cmp < 0 then x :: xs
+      else if cmp > 0 then y :: insert_sorted x ys
+      else assert false
+
+let rec find_subsume candidate = function
+  | [] ->
+      (* This cannot happen. Trust me, I have often been wrong before. *)
+      assert false
+  | state :: rest ->
+      if subsume candidate state then state
+      else find_subsume candidate rest
 
 (* -------------------------------------------------------------------------- *)
 
@@ -211,92 +219,77 @@ let well_formed (family : S.t) : bool =
    taken out of the frontier and the algorithm has determined that [candidate]
    should normally be its successor along a certain symbol. *)
 
-(* In a standard graph traversal, we would test whether [candidate] has been
-   discovered already: if so (1), do nothing; otherwise (2), schedule it. *)
-
-(* Here, case (1) becomes more widely applicable, because we also test whether
-   a state that subsumes [candidate] has been discovered already. Furthermore,
-   a third case appears: if we find [candidate] is compatible with an existing
-   state, then we construct the union of these two states, and schedule it. *)
-
 let rec examine (candidate : lr1state) =
 
   (* Find out which already-discovered states are core-compatible with the
      candidate state. *)
 
   let c : lr0state = Lr0.ALR1.core candidate in
-  let family : S.t = get_families c in
+  let family : lr1state list = get_families c in
   if debug then assert (well_formed family);
 
   (* Is the candidate state a subset of an existing state? *)
 
-  (* One might wish to first test [S.mem candidate family], because this test
-     runs in logarithmic time, whereas the test [S.exists ..] below runs in
-     linear time. However, in most cases, we expect the family to have size
-     zero or one, rarely more, so adding such a redundant test does not seem
-     to be a good idea. *)
+  match family with
+  | [] ->
+      set_families c [candidate];
+      schedule candidate
+  | [state] ->
+      if not (subsume candidate state) then
+        if compatible candidate state then begin
+          if debug then assert (not (subsume candidate state));
+          let candidate = Lr0.ALR1.union candidate state in
+          set_families c [candidate];
+          schedule candidate
+        end else begin
+          let family =
+            if Lr0.ALR1.compare candidate state < 0 then [candidate; state]
+            else [state; candidate]
+          in
+          if debug then assert (well_formed family);
+          set_families c family;
+          schedule candidate
+        end
+  | _ ->
+      if not (exists_subsume candidate family) then
+        fuse c family candidate
 
-  if S.exists (subsume candidate) family then
-
-    (* Yes, it is. Then, the candidate state does not need to be created, and
-       the existing state does not even need to be rescheduled. There is
-       nothing to do. *)
-
-    (* This covers the case where the candidate state has been discovered in
-       the past. Therefore, a state is never scheduled twice. This implies
-       that the algorithm terminates. *)
-
-    ()
-
-  else
-    fuse c family candidate
-
-and fuse (c : lr0state) (family : S.t) (candidate : lr1state) =
+and fuse (c : lr0state) (family : lr1state list) (candidate : lr1state) =
 
   (* Is the candidate state Pager-compatible with an existing state? *)
 
-  (* (This covers the case where the candidate subsumes an existing state.) *)
-
-  match S.select (compatible candidate) family with
-  | Some state ->
-      if debug then assert (not (subsume candidate state));
-      if debug then assert (compatible candidate state);
-
-      (* Yes, it is. (The candidate might be compatible with several existing
-         states; in that case, an arbitrary choice is made.) Then, we form the
-         union of the candidate state and the pre-existing state, and we
-         regard it as a new candidate state. *)
-
-      let candidate : lr1state = Lr0.ALR1.union candidate state in
-
-      (* The existing state [state] is subsumed by the new candidate, so it
-         must be removed from the family, so as to maintain the invariant
-         that the family consists of pairwise-incompatible states. *)
-
-      (* If there were any transitions whose endpoint was [state], then these
-         transitions can safely be redirected towards [candidate], so it is
-         fine to remove [state] from consideration; it definitely will not
-         be part of the final automaton. *)
-
-      let family = S.remove state family in
-      if debug then assert (well_formed family);
-
-      (* There might still be more opportunities for fusion, as the
-         candidate state can be compatible with several members of
-         the family. *)
-
-      fuse c family candidate
-
-  | None ->
-
-      (* No, it is not. *)
-
-      (* The new candidate is added to the family and scheduled. *)
-
-      let family = S.add candidate family in
-      if debug then assert (well_formed family);
-      set_families c family;
+  match family with
+  | [] ->
+      set_families c [candidate];
       schedule candidate
+  | [state] ->
+      if compatible candidate state then begin
+        if debug then assert (not (subsume candidate state));
+        let candidate = Lr0.ALR1.union candidate state in
+        set_families c [candidate];
+        schedule candidate
+      end else begin
+        let family =
+          if Lr0.ALR1.compare candidate state < 0 then [candidate; state]
+          else [state; candidate]
+        in
+        if debug then assert (well_formed family);
+        set_families c family;
+        schedule candidate
+      end
+  | _ ->
+      match extract_compatible candidate [] family with
+      | Some (state, family) ->
+          if debug then assert (not (subsume candidate state));
+          if debug then assert (compatible candidate state);
+          let candidate : lr1state = Lr0.ALR1.union candidate state in
+          if debug then assert (well_formed family);
+          fuse c family candidate
+      | None ->
+          let family = insert_sorted candidate family in
+          if debug then assert (well_formed family);
+          set_families c family;
+          schedule candidate
 
 (* -------------------------------------------------------------------------- *)
 
@@ -306,8 +299,8 @@ and fuse (c : lr0state) (family : S.t) (candidate : lr1state) =
 let () =
   G.foreach_root @@ fun state ->
   let c = Lr0.ALR1.core state in
-  if debug then assert (S.is_empty (get_families c));
-  set_families c (S.singleton state);
+  if debug then assert (get_families c = []);
+  set_families c [state];
   schedule state
 
 let () =
@@ -329,13 +322,12 @@ let () =
 
 let redirect candidate =
   let c = Lr0.ALR1.core candidate in
-  let family = get_families c in
-  match S.select (subsume candidate) family with
-  | Some successor ->
+  match get_families c with
+  | [successor] ->
+      if debug then assert (subsume candidate successor);
       successor
-  | None ->
-      (* This cannot happen. Trust me, I have often been wrong before. *)
-      assert false
+  | family ->
+      find_subsume candidate family
 
 (* The composition of [G.foreach_successor] and [redirect] defines the edges
    of a new graph [G'], whose vertices form a subset of the vertices that we

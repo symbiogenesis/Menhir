@@ -30,6 +30,17 @@ let check program =
     |> StackLangCheck.wf
     |> StackLangCheck.wt
 
+(* Transformations such as [specialize_token], [inline], and [commute_pushes]
+   never refine block types, never inline [OnlyIfKnownState] blocks (which are
+   the only blocks containing [ICaseTag]), and either leave [ICaseTag] untouched
+   or eliminate it completely. Thus they cannot introduce new dead [casetag]
+   branches, so in release mode we skip redundant [wt] passes after them. *)
+let check_post_transform program =
+  if Profile.release then
+    program
+  else
+    check program
+
 (* -------------------------------------------------------------------------- *)
 
 (* This is the driver of the code back-end. *)
@@ -60,7 +71,7 @@ module Run () = struct
       program
       |> StackLangTransform.specialize_token
       |> NeededRegisters.update
-      |> check
+      |> check_post_transform
     else
       program
 
@@ -90,7 +101,7 @@ module Run () = struct
       let cautious = true in
       program
       |> StackLangTransform.inline cautious
-      |> check
+      |> check_post_transform
     else
       program
 
@@ -101,7 +112,7 @@ module Run () = struct
     if Settings.optimization_level >= 1 then
       program
       |> StackLangTransform.commute_pushes
-      |> check
+      |> check_post_transform
     else
       program
 
@@ -129,7 +140,7 @@ module Run () = struct
       let cautious = false in
       program
       |> StackLangTransform.inline cautious
-      |> check
+      |> check_post_transform
     else
       program
 

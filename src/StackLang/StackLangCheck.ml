@@ -392,15 +392,7 @@ type wt_env = {
   (* The label of the block that is being checked. *)
   label : label;
   (* The instruction that is being checked. *)
-  pc : block;
-  (* The expected type of the current (sub)block. In other words, due to
-     contravariance, [current.stack] is the actual current shape of the
-     stack, while [current.final] is the expected final type of this block.
-     If thinking in terms of block types makes your head hurt, just think
-     separately about [current.stack] and [current.final]. *)
-  current : block_type;
-  (* The current relationship between the stack and the [state] register. *)
-  sync : sync;
+  mutable pc : block;
 }
 
 open Invariant
@@ -416,8 +408,8 @@ let wt_fail env format =
 let wt_invariant env tag : block_type =
   let info = env.table.info in
   let i = Tag.encode tag in
-  if i < Array.length info then
-    match info.(i) with
+  if i >= 0 && i < Array.length info then
+    match Array.unsafe_get info i with
     | Some (_, bty) ->
         bty
     | None ->
@@ -440,7 +432,7 @@ let direction = function
 
 (* Extracting the head of a list, which must be nonempty. *)
 
-let wt_uncons d kind env xs =
+let[@inline] wt_uncons d kind env xs =
   match xs with
   | x :: xs ->
       x, xs
@@ -449,50 +441,18 @@ let wt_uncons d kind env xs =
 
 (* Checking that a list is empty. *)
 
-let wt_unnil d env vs =
+let[@inline] wt_unnil d env vs =
   match vs with
   | _ :: _ ->
       wt_fail env "Too many fields in %s.\n" (direction d)
   | [] ->
-      env
+      ()
 
-(* Optionally extracting the head of a list. If [flag] is [true],
-   then its head is extracted and passed to the function [f].
-   The environment serves as an accumulator. *)
-
-let wt_maybe_uncons d kind flag f env xs =
-  if flag then
-    let x, xs = wt_uncons d kind env xs in
-    let env = f env x in
-    env, xs
-  else
-    env, xs
-
-let none env _x =
-  env
-
-(* [wt_subtype env context target] is used when jumping to a block whose
-   type is [target]. It checks that the block type [target] is a subtype of
-   the block type [env.current]. In other words, it checks that (1) the
-   stack type [env.current.stack] is a subtype of [target.stack] and (2) the
-   final type [target.final] is a subtype of [env.current.final].
-
-   Regarding (1), the stack type [env.current.stack] must guarantee the
-   existence of at least as many cells as are required by [target.stack],
-   and the types of these cells must match.
-
-   Regarding (2), either [target.final] and [env.current.final] are equal,
-   or [target.final] is [None] and [env.current.final] is [Some _], which
-   means that we are jumping from a function that is monomorphic in its
-   final type to a function that is polymorphic in its final type. In short,
-   the subtype preorder on final types is [None <= Some _]. *)
-
-let wt_subtype env context target =
-  let current = env.current in
+let wt_subtype env actual_stack actual_final context target =
 
   (* 1. Stacks. *)
 
-  let actual, expected = current.stack, target.stack in
+  let expected = target.stack in
   let fail message =
     wt_fail env
       "Failed stack subtype check (%s) : %s\n\
@@ -500,22 +460,22 @@ let wt_subtype env context target =
        Expected shape:%s\n"
       context
       message
-      (show_shape actual)
+      (show_shape actual_stack)
       (show_shape expected)
   in
-  let n1, n2 = length actual, length expected in
+  let n1, n2 = length actual_stack, length expected in
   if n1 < n2 then
     fail (sprintf "%i known cells; %i expected cells." n1 n2)
   else
     for i = 1 to n2 do
-      if not ((similar (get actual (n1 - i)) (get expected (n2 - i)))) then
+      if not ((similar (get actual_stack (n1 - i)) (get expected (n2 - i)))) then
         fail (sprintf "the cells at depth %d differ." i)
     done
   ;
 
   (* Finals. *)
 
-  let actual, expected = target.final, current.final in
+  let actual, expected = target.final, actual_final in
   if not (Final.sub actual expected) then
     wt_fail env
       "Failed final subtype check (%s).\n\
@@ -525,10 +485,10 @@ let wt_subtype env context target =
       (StackLangPrinter.ToString.final actual)
       (StackLangPrinter.ToString.final expected)
 
-(* [wt_sync env] checks that the stack and the current state are in sync. *)
+(* [wt_sync env stack final sync] checks that the stack and the current state are in sync. *)
 
-let wt_sync env =
-  match env.sync with
+let wt_sync env stack final sync =
+  match sync with
   | Synced k ->
       (* [Synced 0] is great. [Synced k], where [k] is nonzero, is an error. *)
       if k <> 0 then
@@ -538,93 +498,85 @@ let wt_sync env =
          stack is consistent with the shape predicted by the invariant
          for this state. If so, we are effectively also [Sync 0], and
          we are happy. *)
-      wt_subtype env "sync check" (wt_invariant env tag)
+      wt_subtype env stack final "sync check" (wt_invariant env tag)
   | Unknown ->
       wt_fail env
         "The state and stack are out of sync (and the state is unknown).\n"
 
-(* [wt_push_state env v] checks that it is permitted to push the value [v],
-   which represents a state, into a new cell on top of the current stack. It
-   returns an unmodified environment. *)
+(* [wt_push_state env stack final sync v] checks that it is permitted to push
+   the value [v], which represents a state, into a new cell on top of the
+   current stack. *)
 
-let wt_push_state env v =
-  (* If the value [v] is a register, then it must be the special register
-     [state], since no other register is used to hold states. *)
-  assert (match v with VReg r -> r = state | _ -> true);
-  (* Simulate an assignment of the value [v] to the [state] register.
-     This simplifies the code that follows. *)
-  let bs = Bindings.assign [PReg state] [v] in
-  let env' = { env with sync = Sync.def bs env.sync } in
-  (* Now, check that the stack and the virtually modified [state] register
-     are in sync. *)
-  wt_sync env';
-  (* Return an unmodified environment. *)
-  env
+let wt_push_state env stack final sync v =
+  let sync' =
+    match v with
+    | VTag tag ->
+        Constant tag
+    | VReg r ->
+        assert (r = state);
+        sync
+    | VUnit ->
+        assert false
+  in
+  wt_sync env stack final sync'
 
-(* [wt_pop_state env p] checks that it is permitted to pop the pattern [p],
-   which represents a state, out of the top stack cell. It returns an
-   environment whose [sync] field has been updated so as to reflect a
-   possible assignment to the [state] register. *)
+(* [wt_pop_state sync p] checks that it is permitted to pop the pattern [p],
+   which represents a state, out of the top stack cell. It returns the updated
+   [sync] reflecting a possible assignment to the [state] register. *)
 
-let wt_pop_state env p =
+let[@inline] wt_pop_state sync p =
   match p with
   | PReg r ->
-      (* The register [r] must be the special register [state], since no
-         other register is used to hold states. *)
       assert (r = state);
-      (* Because a state is popped off the stack and stored in the [state]
-         register, this register is now consistent with the stack. *)
-      { env with sync = Synced 0 }
+      Synced 0
   | PWildcard ->
-      (* No register is assigned, so the current state is unaffected.
-         [env.sync] is updated by [Sync.pop]. *)
-      { env with sync = Sync.pop env.sync }
+      Sync.pop sync
 
-(* [wt_push env vs cell] checks that it is permitted to push a cell whose
-   fields are the values [vs]. It also checks that the list [vs] is
-   consistent with the description [cell]. The presence or absence of each
-   field is dictated by [cell]. *)
+(* [wt_push env stack final sync vs cell] checks that it is permitted to push
+   a cell whose fields are the values [vs]. *)
 
-let wt_push env vs cell =
+let wt_push env stack final sync vs cell =
   let d = Push in
-  (* If a state is being pushed onto the stack, check that it is permitted
-     to push this state on top of the current stack. *)
-  let env, vs = wt_maybe_uncons d "state" (holds_state cell) wt_push_state env vs in
-  (* Check that a semantic value is present or absent, as expected.
-     We currently do not check the type of this semantic value. *)
-  let env, vs = wt_maybe_uncons d "semantic value" (holds_semv cell) none env vs in
-  (* Check that start position is present or absent, as expected.
-     We currently do not check that it is indeed a position. *)
-  let env, vs = wt_maybe_uncons d "start position" (holds_startp cell) none env vs in
-  (* Check the end position. *)
-  let env, vs = wt_maybe_uncons d "end position" (holds_endp cell) none env vs in
-  (* Check that there remains nothing. *)
+  let vs =
+    if holds_state cell then
+      let x, vs = wt_uncons d "state" env vs in
+      wt_push_state env stack final sync x;
+      vs
+    else vs
+  in
+  let vs = if holds_semv cell then snd (wt_uncons d "semantic value" env vs) else vs in
+  let vs = if holds_startp cell then snd (wt_uncons d "start position" env vs) else vs in
+  let vs = if holds_endp cell then snd (wt_uncons d "end position" env vs) else vs in
   wt_unnil d env vs
 
-(* [wt_pop env ps cell] checks that it is permitted to pop a cell using the
-   patterns [ps]. It also checks that the list [ps] is consistent with the
-   description [cell]. *)
+(* [wt_pop env sync ps cell] checks that it is permitted to pop a cell using
+   the patterns [ps]. *)
 
-let wt_pop env ps cell =
+let wt_pop env sync ps cell =
   let d = Pop in
-  let env, ps = wt_maybe_uncons d "state" (holds_state cell) wt_pop_state env ps in
-  let env, ps = wt_maybe_uncons d "semantic value" (holds_semv cell) none env ps in
-  let env, ps = wt_maybe_uncons d "start position" (holds_startp cell) none env ps in
-  let env, ps = wt_maybe_uncons d "end position" (holds_endp cell) none env ps in
-  wt_unnil d env ps
+  let sync, ps =
+    if holds_state cell then
+      let p, ps = wt_uncons d "state" env ps in
+      wt_pop_state sync p, ps
+    else sync, ps
+  in
+  let ps = if holds_semv cell then snd (wt_uncons d "semantic value" env ps) else ps in
+  let ps = if holds_startp cell then snd (wt_uncons d "start position" env ps) else ps in
+  let ps = if holds_endp cell then snd (wt_uncons d "end position" env ps) else ps in
+  wt_unnil d env ps;
+  sync
 
-(* [wt_peek] is almost identical to [wt_pop], but does not allow the [state]
-   register to be written, so [env] is unaffected. *)
+(* [wt_peek env ps cell] checks that it is permitted to peek at a cell using
+   the patterns [ps]. *)
 
 let wt_peek env ps cell =
   assert (not (Pattern.occurs state ps));
   let d = Pop in
-  let env, ps = wt_maybe_uncons d "state" (holds_state cell) none env ps in
-  let env, ps = wt_maybe_uncons d "semantic value" (holds_semv cell) none env ps in
-  let env, ps = wt_maybe_uncons d "start position" (holds_startp cell) none env ps in
-  let env, ps = wt_maybe_uncons d "end position" (holds_endp cell) none env ps in
-  let env = wt_unnil d env ps in
-  env
+  let ps = if holds_state cell then snd (wt_uncons d "state" env ps) else ps in
+  let ps = if holds_semv cell then snd (wt_uncons d "semantic value" env ps) else ps in
+  let ps = if holds_startp cell then snd (wt_uncons d "start position" env ps) else ps in
+  let ps = if holds_endp cell then snd (wt_uncons d "end position" env ps) else ps in
+  wt_unnil d env ps
 
 (* [wt_similar env expected actual] checks that the cell shapes [expected]
    and [actual] are similar. It returns one of them. *)
@@ -707,84 +659,72 @@ let get_dead table lower final : dead_entry =
    the program is checked several times, and (except in [casetag]
    instructions, the first time they are checked) it is not modified. *)
 
-let rec wt_block env block0 : block =
-  let env = { env with pc = block0 } in
+let rec wt_block env stack final sync block0 : block =
+  env.pc <- block0;
   match block0 with
 
   | IPush (vs, cell, block) ->
       (* Check that the values [vs] match the description [cell] and that
          it is permitted to push such a cell onto the stack. *)
-      let env = wt_push env vs cell in
-      (* Update [env.current] and [env.sync]. *)
-      let current = env.current in
-      let current = { current with stack = push current.stack cell } in
-      let sync = Sync.push env.sync in
-      let env = { env with current; sync } in
-      let block' = wt_block env block in
+      wt_push env stack final sync vs cell;
+      let block' = wt_block env (push stack cell) final (Sync.push sync) block in
       if block' == block then block0 else IPush (vs, cell, block')
 
   | IPop (ps, expected, block) ->
-      let current = env.current in
       (* Check that it is possible to pop one cell, and find out about
          its shape. *)
-      if length current.stack = 0 then
-        wt_fail env "Unsafe pop (%s).\n" (Sync.print env.sync);
-      let actual = top current.stack in
+      if length stack = 0 then
+        wt_fail env "Unsafe pop (%s).\n" (Sync.print sync);
+      let actual = top stack in
       (* Check that the cell shapes [expected] and [actual] match. *)
       let cell = wt_similar env expected actual in
-      (* Check that the patterns [ps] match the description [cell].
-         Update [env.sync] if the [state] register is written. *)
-      let env = wt_pop env ps cell in
-      (* Update [env.current]. *)
-      let current = { current with stack = pop current.stack } in
-      let env = { env with current } in
-      let block' = wt_block env block in
+      (* Check that the patterns [ps] match the description [cell]. *)
+      let sync' = wt_pop env sync ps cell in
+      let block' = wt_block env (pop stack) final sync' block in
       if block' == block && cell == expected then block0
       else IPop (ps, cell, block')
 
   | IPeek (ps, expected, block) ->
-      let current = env.current in
-      if length current.stack = 0 then
-        wt_fail env "Unsafe peek (%s).\n" (Sync.print env.sync);
-      let actual = top current.stack in
+      if length stack = 0 then
+        wt_fail env "Unsafe peek (%s).\n" (Sync.print sync);
+      let actual = top stack in
       (* Check that the cell shapes [expected] and [actual] match. *)
       let cell = wt_similar env expected actual in
       (* We do not allow the [state] register to be written by PEEK.
-         As a result, [env] is not affected. *)
-      let env = wt_peek env ps cell in
-      let block' = wt_block env block in
+         As a result, [sync] is not affected. *)
+      wt_peek env ps cell;
+      let block' = wt_block env stack final sync block in
       if block' == block && cell == expected then block0
       else IPeek (ps, cell, block')
 
   | IDef (bs, block) ->
-      let env = { env with sync = Sync.def bs env.sync } in
-      let block' = wt_block env block in
+      let sync' = Sync.def bs sync in
+      let block' = wt_block env stack final sync' block in
       if block' == block then block0 else IDef (bs, block')
 
   | IJump label ->
       let tblock = env.table.find label in
-      wt_jump env "jump" tblock;
+      wt_jump env stack final sync "jump" tblock;
       block0
 
   | ICaseTag (r, branches) ->
       assert (r = state);
-      let branches' = wt_casetag env branches in
+      let branches' = wt_casetag env stack final sync branches in
       if branches' == branches then block0 else ICaseTag (r, branches')
 
   | IPrim (p, prim, block) ->
       assert (not (Pattern.occurs state [p]));
-      let block' = wt_block env block in
+      let block' = wt_block env stack final sync block in
       if block' == block then block0 else IPrim (p, prim, block')
 
   | IReturn (nt, _v) ->
       (* If this function contains a [return] instruction, then it cannot
          be polymorphic in its final type. So, the final type cannot be
          [None]. In fact, it must be [Some nt]. *)
-      let actual = env.current.final
-      and expected = Some nt in
-      if expected <> actual then
+      let expected = Some nt in
+      if expected <> final then
         wt_fail env "Final type mismatch at RET: expected %s, got %s.\n"
-          (StackLangPrinter.ToString.final actual)
+          (StackLangPrinter.ToString.final final)
           (StackLangPrinter.ToString.final expected)
       ;
       block0
@@ -793,58 +733,68 @@ let rec wt_block env block0 : block =
       wt_fail env "IDead `Static must not be used outside ICaseTag.\n"
 
   | IDead `Dynamic
-  | ITrace _
-  | IComment _
-  | IStop _
-  | ICaseToken _
-    -> Block.map (wt_block env) block0
+  | IStop _ ->
+      block0
 
-(* [wt_jump env context tblock] checks a jump to the typed block [tblock].
-   It is used both at JUMP instructions and upon entry into an inlined
-   block. *)
+  | ITrace (t, block) ->
+      let block' = wt_block env stack final sync block in
+      if block' == block then block0 else ITrace (t, block')
 
-and wt_jump env context tblock =
+  | IComment (content, block) ->
+      let block' = wt_block env stack final sync block in
+      if block' == block then block0 else IComment (content, block')
+
+  | ICaseToken (r, branches, odefault) ->
+      (* Transform [odefault] first, then [branches] from left to right,
+         matching [Block.map]. *)
+      let odefault' =
+        match odefault with
+        | None -> odefault
+        | Some block ->
+            let block' = wt_block env stack final sync block in
+            if block' == block then odefault else Some block'
+      in
+      let branches' = wt_tokbranches env stack final sync branches in
+      if branches' == branches && odefault' == odefault then
+        block0
+      else
+        ICaseToken (r, branches', odefault')
+
+and wt_tokbranches env stack final sync branches =
+  match branches with
+  | [] ->
+      branches
+  | ((pat, block) as branch) :: rest ->
+      let block' = wt_block env stack final sync block in
+      let rest' = wt_tokbranches env stack final sync rest in
+      if block' == block && rest' == rest then branches
+      else
+        let branch' = if block' == block then branch else (pat, block') in
+        branch' :: rest'
+
+(* [wt_jump env stack final sync context tblock] checks a jump to the typed block
+   [tblock]. *)
+
+and wt_jump env stack final sync context tblock =
   (* Retrieve the type of the target block. *)
   let target = tblock.block_type in
   (* Check that this jump is permitted. *)
-  wt_subtype env context target;
+  wt_subtype env stack final context target;
   (* If the [state] register is needed by this block, then check that the
      current state and current stack are in sync. Indeed, our convention is
      that, at the beginning of every block, they must be in sync. *)
   if mem state tblock.needed then
-    wt_sync env
-
-(* [wt_tblock] checks a typed block. Like [wt_block], it returns an updated
-   block where dead branches have been removed. *)
-
-and wt_tblock program table label tblock =
-  let { block; block_type; _ } = tblock in
-  let pc = block
-  and current = block_type
-  and sync = Synced 0 in
-  let env = { program; table; label; pc; current; sync } in
-  let block = wt_block env block in
-  { tblock with block }
+    wt_sync env stack final sync
 
 (* [wt_casetag] checks an [ICaseTag] instruction. *)
 
-and wt_casetag env branches : tagbranch list =
-  match env.sync with
+and wt_casetag env stack final sync branches : tagbranch list =
+  match sync with
 
   | Synced k ->
       (* This [ICaseTag] instruction inspects the [state] register,
          which is known to be consistent with the stack, provided
-         the [k] topmost stack cells are disregarded. [k] is most
-         often 0, but could be 1, for instance, if we push a cell
-         onto the stack before inspecting the current state in a
-         [goto] function. *)
-
-      (* We must compute the evolution of [env.current] as we discover that
-         the current state is [tag], under the assumption that this state is
-         in sync with the stack at depth [k]. The upper part of the stack,
-         that is to say, the top [k] stack cells, is unchanged. The lower
-         part of the stack is refined in each branch. *)
-      let { stack; final } = env.current in
+         the [k] topmost stack cells are disregarded. *)
       assert (k <= length stack);
       let lower, upper = split stack k in
 
@@ -856,32 +806,9 @@ and wt_casetag env branches : tagbranch list =
          after this check is made implicit, for the sake of compactness. *)
       let explicit =
         trim (
-          Block.map_shared
-            (wt_casetag_branch env lower upper final dead_bits)
-            branches
+          wt_casetag_branches env lower upper final sync dead_bits branches
         )
       in
-
-      (* The tags that are not covered by [branches] correspond to implicit
-         branches whose body is [IDead `Dynamic]. Each of these branches must
-         be examined as well: if it is provably dead, then it must be made
-         explicit, and its body must be [IDead `Static]; otherwise, it remains
-         implicit. This examination of all implicit branches seems difficult
-         to avoid, because the OCaml type-checker is really fussy about
-         provably dead branches. It wants us to prove that we know what we
-         are doing. *)
-
-      (* Because this operation is executed once per [casetag] instruction,
-         we look up the cached dead-tag summary for [(lower, final)]. When
-         marking the covered tags in [branches], we count how many dead tags
-         are already covered; if all [dead_count] dead tags are covered (or
-         if [dead_count = 0]), we skip scanning for missing implicit dead
-         branches completely. Otherwise, we iterate only over [dead_tags]
-         (stored in ascending index order, so prepending produces decreasing
-         order of tags in front of [explicit], matching [complete]). A
-         covered tag necessarily exists (otherwise [wt_casetag_branch]
-         above would have failed), so its code is a valid index into [mark]
-         and [dead_bits]. *)
 
       if dead_count = 0 then
         explicit
@@ -917,32 +844,27 @@ and wt_casetag env branches : tagbranch list =
   | Unknown ->
       wt_fail env "Case analysis on an unknown and unsynced state.\n"
 
+and wt_casetag_branches env lower upper final sync dead_bits branches =
+  match branches with
+  | [] ->
+      branches
+  | branch :: rest ->
+      let branch' = wt_casetag_branch env lower upper final sync dead_bits branch in
+      let rest' = wt_casetag_branches env lower upper final sync dead_bits rest in
+      if branch' == branch && rest' == rest then branches
+      else branch' :: rest'
+
 (* [wt_casetag_branch] checks one explicit branch in an [ICaseTag]
    instruction. The current stack is [append lower upper], where [upper]
-   represents the top [k] stack cells, and where [env.sync] is [Synced k].
+   represents the top [k] stack cells, and where [sync] is [Synced k].
    [final] is the current final type. [dead_bits] is the cached bitmask of
-   provably dead tags for [(lower, final)]. [branch] is the branch that must
-   be checked under a refined environment. *)
+   provably dead tags for [(lower, final)]. *)
 
-and wt_casetag_branch env lower upper final dead_bits branch : tagbranch =
-
-  (* Both the stack type and the final type may be refined. The lower part
-     of the stack is refined: we can take the meet (the conjunction) of the
-     previous lower part (which remains valid) and of the stack type
-     associated with the state [tag]. If the meet is inconsistent (bottom),
-     then the branch is provably dead. *)
-
+and wt_casetag_branch env lower upper final sync dead_bits branch : tagbranch =
   let (tagpat, block) = branch in
   let TagSingle tag = tagpat in
   let bty = wt_invariant env tag in
   if Bytes.unsafe_get dead_bits (Tag.encode tag) <> '\000' then begin
-    (* A provably dead tag, due either to a mismatch of the stack shapes
-       or a mismatch of the final types. Replace the body of this branch
-       with a DEAD instruction. *)
-    (* Once a branch has been found dead, it remains explicit, so it is
-       examined again every time the program is checked. In a development
-       build, we verify that [dead_bits] agrees with [meet] and
-       [Final.lub]. *)
     assert (
       Profile.release ||
       match meet lower bty.stack, Final.lub final bty.final with
@@ -955,28 +877,46 @@ and wt_casetag_branch env lower upper final dead_bits branch : tagbranch =
     | _ ->
         tagpat, IDead `Static
   end
-  else
-    match meet lower bty.stack, Final.lub final bty.final with
-    | Some lower, Some final ->
-        (* A live branch. *)
-        let stack = append lower upper in
-        let current = { stack; final } in
-        let env = { env with current } in
-        (* Check the body of this branch. *)
-        let block' = wt_block env block in
-        if block' == block then branch else (tagpat, block')
-    | None, _
-    | _, None ->
-        (* [dead_bits] agrees with [meet] and [Final.lub]. *)
-        assert false
+  else begin
+    assert (
+      Profile.release ||
+      match meet lower bty.stack, Final.lub final bty.final with
+      | Some _, Some _ -> true
+      | None, _ | _, None -> false
+    );
+    (* [dead_bits] already guarantees [meet lower bty.stack <> None] and
+       [Final.lub final bty.final <> None], so compute the refined stack
+       shape and final type without calling [clobber] or [Array.append]
+       when [upper] is empty. *)
+    let lower' = if length lower < length bty.stack then bty.stack else lower in
+    let stack = if length upper = 0 then lower' else append lower' upper in
+    let final' = match final with None -> bty.final | Some _ -> final in
+    let block' = wt_block env stack final' sync block in
+    if block' == block then branch else (tagpat, block')
+  end
 
 (* [wt] checks a program. *)
 
 let wt program =
   Time.time "StackLang: checking well-typedness" @@ fun () ->
   let table = make_table program in
-  let cfg = Label.Map.mapi (wt_tblock program table) program.cfg in
-  { program with cfg }
+  let updates = ref [] in
+  Label.Map.iter (fun label tblock ->
+    let { block; block_type; _ } = tblock in
+    let env = { program; table; label; pc = block } in
+    let block' = wt_block env block_type.stack block_type.final (Synced 0) block in
+    if block' != block then
+      updates := (label, { tblock with block = block' }) :: !updates
+  ) program.cfg;
+  match !updates with
+  | [] -> program
+  | us ->
+      let cfg =
+        List.fold_left (fun cfg (label, tblock) ->
+          Label.Map.add label tblock cfg
+        ) program.cfg us
+      in
+      { program with cfg }
 
 let wt program =
   handle wt program
