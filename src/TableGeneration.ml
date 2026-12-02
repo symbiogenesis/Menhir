@@ -277,14 +277,14 @@ let marshal_2D_sparse_rows ?expose name x ~width rows =
 
 (* Array of arrays: accessor function [x : int -> int list]. *)
 
-let marshal_irregular_2D_array name x (a : int array array) =
+let marshal_irregular_2D_array ?expose name x (a : int array array) =
   let data, entry = LinearizedArray.make a in
   (* Define an accessor function for the data table. *)
   let x_data = x ^ "_data" in
-  marshal_1D_array (name ^ " data") x_data data @
+  marshal_1D_array ?expose (name ^ " data") x_data data @
   (* Define an accessor function for the entry table. *)
   let x_entry = x ^ "_entry" in
-  marshal_1D_array (name ^ " entry") x_entry entry @
+  marshal_1D_array ?expose (name ^ " entry") x_entry entry @
   (* Combine them to obtain an accessor function [x] for the 2D table. *)
   [ def_inline x @@ read_row_via x_data x_entry ]
 

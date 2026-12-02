@@ -66,11 +66,8 @@ let runtimelib_module m =
 let qualified m x =
   runtimelib_module m ^ "." ^ x
 
-let table_interpreter_make =
-  qualified "TableInterpreter" "Make"
-
-let glr_make =
-  qualified "GLR" "Make"
+let glr_make_packed =
+  qualified "GLR" "MakePacked"
 
 let input_create =
   qualified "Input" "create"
@@ -404,12 +401,6 @@ let action_row node : (int * int * Production.t list) list =
     in
     List.sort (fun (j1, _, _) (j2, _, _) -> compare (j1 : int) j2) row
 
-let action_rows =
-  Lr1.init action_row
-
-let unique_action_rows : row array =
-  Array.map (List.map (fun (j, action, _prods) -> (j, action))) action_rows
-
 (* The unique action bitmap reflects which entries in the [unique_action]
    table are significant: a bit is set if and only if the corresponding
    entry is not [ua_Fail]. This justifies that the value [ua_Fail] in the
@@ -454,7 +445,7 @@ let shift_row node : row =
 (* If there is a default reduction, then this table is not looked up; the
    row of the unique action table is then empty, so an empty list is found. *)
 
-let reductions_index_rows, reductions_pool =
+let build_reductions_data action_rows =
   let pool = ref [ [||]; [||] ]
   and size = ref 2
   and indices : (int list, int) Hashtbl.t = Hashtbl.create 1023 in
@@ -509,22 +500,37 @@ let default_reduction node =
 
 (* Generate the table definitions. *)
 
-(* The order in which the tables are marshaled determines the order of the
-   information messages about their sizes. *)
+(* The tables that the GLR engine consults are exposed: that is, in addition
+   to an accessor function, the packed array itself is published. This
+   yields a module that has signature [TableFormat.PACKED_TABLES]. *)
 
-let unique_action_bitmap =
-  prepare_2D_bitmap "unique action bit" "unique_action_bitmap" ~width
-    unique_action_rows ()
+let expose =
+  true
 
-let unique_action =
-  marshal_2D_sparse_rows "unique action" "unique_action" ~width
-    unique_action_rows
+(* Build [unique_action_bitmap], [unique_action], and [reductions] inside
+   helper functions so that the large intermediate row arrays ([action_rows],
+   [unique_action_rows], [reductions_index_rows]) are reclaimed by the GC
+   before building [shift] and [goto]. *)
 
-let shift_bitmap, shift =
-  let rows = Lr1.init shift_row in
-  let bitmap = prepare_2D_bitmap "shift bit" "shift_bitmap" ~width rows () in
-  let table = marshal_2D_sparse_rows "shift" "shift" ~width rows in
+let build_unique_actions action_rows =
+  let unique_action_rows : row array =
+    Array.map (List.map (fun (j, action, _prods) -> (j, action))) action_rows
+  in
+  let bitmap =
+    prepare_2D_bitmap ~expose "unique action bit" "unique_action_bitmap" ~width
+      unique_action_rows ()
+  in
+  let table =
+    marshal_2D_sparse_rows ~expose "unique action" "unique_action" ~width
+      unique_action_rows
+  in
   bitmap, table
+
+let build_action_tables () =
+  let action_rows = Lr1.init action_row in
+  let unique_action_bitmap, unique_action = build_unique_actions action_rows in
+  let reductions_data = build_reductions_data action_rows in
+  unique_action_bitmap, unique_action, reductions_data
 
 (* The accessor function for the reductions table is:
 
@@ -533,13 +539,14 @@ let shift_bitmap, shift =
        | 0 -> reductions_pool 0
        | _ -> reductions_pool (reductions_index s t)                          *)
 
-let reductions =
+let build_reductions (reductions_index_rows, reductions_pool) =
   let index =
-    marshal_2D_sparse_rows "reductions index" "reductions_index" ~width
+    marshal_2D_sparse_rows ~expose "reductions index" "reductions_index" ~width
       reductions_index_rows
   in
   let pool =
-    marshal_irregular_2D_array "reductions" "reductions_pool" reductions_pool
+    marshal_irregular_2D_array ~expose "reductions" "reductions_pool"
+      reductions_pool
   in
   let s, t = "s", "t" in
   index @ pool @ [
@@ -557,22 +564,38 @@ let reductions =
     ]
   ]
 
+(* The order in which the tables are marshaled determines the order of the
+   information messages about their sizes. *)
+
+let unique_action_bitmap, unique_action, reductions =
+  let unique_action_bitmap, unique_action, reductions_data =
+    build_action_tables ()
+  in
+  let reductions = build_reductions reductions_data in
+  unique_action_bitmap, unique_action, reductions
+
+let shift_bitmap, shift =
+  let rows = Lr1.init shift_row in
+  let bitmap = prepare_2D_bitmap ~expose "shift bit" "shift_bitmap" ~width rows () in
+  let table = marshal_2D_sparse_rows ~expose "shift" "shift" ~width rows in
+  bitmap, table
+
 let goto =
-  marshal_2D_sparse_rows "goto" "goto" ~width:Nonterminal.n @@
+  marshal_2D_sparse_rows ~expose "goto" "goto" ~width:Nonterminal.n @@
   Lr1.init goto_row
 
 let default_reduction =
-  marshal_1D_array "default reduction" "default_reduction" @@
+  marshal_1D_array ~expose "default reduction" "default_reduction" @@
   Lr1.init @@ fun node ->
   default_reduction node
 
 let lhs =
-  marshal_1D_array "left-hand side" "lhs" @@
+  marshal_1D_array ~expose "left-hand side" "lhs" @@
   Production.init @@ fun prod ->
   Nonterminal.encode (Production.nt prod)
 
 let length =
-  marshal_1D_array "length" "length" @@
+  marshal_1D_array ~expose "length" "length" @@
   Production.init @@ fun prod ->
   Production.length prod
 
@@ -870,6 +893,7 @@ let program =
           lhs @
           length @
           def "n" (EIntConst Lr1.n) ::
+          def "terminal_count" (EIntConst width) ::
           default_reduction @
           unique_action_bitmap @
           unique_action @
@@ -885,9 +909,8 @@ let program =
     ) ::
 
     SIModuleDef (interpreter_submodule_name,
-      (* Apply the functor [TableInterpreter.Make] to the tables. *)
-      (* Apply the functor [GLR.Make] to obtain an engine. *)
-      MApp (MVar glr_make, MApp (MVar table_interpreter_make, MVar tables))
+      (* Apply the functor [GLR.MakePacked] to the tables. *)
+      MApp (MVar glr_make_packed, MVar tables)
     ) ::
 
     SIValDefs (false, monolithic_api) ::

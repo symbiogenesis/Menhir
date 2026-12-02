@@ -10,6 +10,7 @@
 
 open Input
 open GLRAPI
+open TableFormat
 
 (**[reject()] can be invoked by a semantic action to forbid (cancel)
    the current reduction. *)
@@ -23,5 +24,15 @@ module Make (D : DATA) : sig
      with the input [input]. It either succeeds and returns a semantic value
      or fails by raising the exception [Error]. *)
   val start : state -> token input -> semv
+
+end
+
+module MakePacked (T : PACKED_TABLES) : sig
+  type node = (int, Obj.t) GSS.node
+
+  (**[start state input] runs the parser out of the initial state [state] and
+     with the input [input]. It either succeeds and returns a semantic value
+     or fails by raising the exception [Error]. *)
+  val start : int -> T.token input -> Obj.t
 
 end

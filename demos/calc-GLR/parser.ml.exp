@@ -398,12 +398,18 @@ module Tables = struct
   let lhs =
     "\026\170\128"
   
+  let packed_lhs =
+    (2, lhs)
+  
   let[@inline] lhs =
     fun i ->
       MenhirGLR.PackedIntArray.get2 lhs i
   
   let length =
     "g\255\128"
+  
+  let packed_length =
+    (2, length)
   
   let[@inline] length =
     fun i ->
@@ -412,8 +418,14 @@ module Tables = struct
   let n =
     18
   
+  let terminal_count =
+    9
+  
   let default_reduction =
     "\000\t\000\000\000\000\r\001\005"
+  
+  let packed_default_reduction =
+    (4, default_reduction)
   
   let[@inline] default_reduction =
     fun i ->
@@ -421,6 +433,9 @@ module Tables = struct
   
   let unique_action_bitmap =
     "\014\007\003\128\007\136q\230\028y\135\030a\199\152\001\230\000Y\128\000"
+  
+  let packed_unique_action_bitmap =
+    (1, unique_action_bitmap)
   
   let[@inline] unique_action_bitmap =
     fun i ->
@@ -433,12 +448,18 @@ module Tables = struct
   let unique_action_displacement =
     "XXX\000\003XNX>X\030X\014\000.\000\003\000"
   
+  let packed_unique_action_displacement =
+    (8, unique_action_displacement)
+  
   let[@inline] unique_action_displacement =
     fun i ->
       MenhirGLR.PackedIntArray.get8 unique_action_displacement i
   
   let unique_action_data =
     "\0226\030&\000\000F.\003\029\003\003\000\000\029\003\003\021\003\003\000\000\021\003\003!\003\003\000\000!\003\003\017\003\003\000\000\017\003\003\025\003\003\000\000\025\003\006\n\014"
+  
+  let packed_unique_action_data =
+    (8, unique_action_data)
   
   let[@inline] unique_action_data =
     fun i ->
@@ -452,6 +473,9 @@ module Tables = struct
   let shift_bitmap =
     "\014\007\003\128\007\136qb\028X\135\022!\197\136\001b\000Y\128\000"
   
+  let packed_shift_bitmap =
+    (1, shift_bitmap)
+  
   let[@inline] shift_bitmap =
     fun i ->
       MenhirGLR.PackedIntArray.get1 shift_bitmap i
@@ -463,12 +487,18 @@ module Tables = struct
   let shift_displacement =
     "\136\1288888000"
   
+  let packed_shift_displacement =
+    (4, shift_displacement)
+  
   let[@inline] shift_displacement =
     fun i ->
       MenhirGLR.PackedIntArray.get4 shift_displacement i
   
   let shift_data =
     "\006\014\b\n\000\000\018\012\002\003\004"
+  
+  let packed_shift_data =
+    (8, shift_data)
   
   let[@inline] shift_data =
     fun i ->
@@ -482,12 +512,18 @@ module Tables = struct
   let reductions_index_displacement =
     "\003\003\003\000\003\003N\003>\003\030\003\014\000.\000\003\000"
   
+  let packed_reductions_index_displacement =
+    (8, reductions_index_displacement)
+  
   let[@inline] reductions_index_displacement =
     fun i ->
       MenhirGLR.PackedIntArray.get8 reductions_index_displacement i
   
   let reductions_index_data =
     "\017\017\017\017UU\000UDD\000Dff\000f33\0003\"\"\000\""
+  
+  let packed_reductions_index_data =
+    (4, reductions_index_data)
   
   let[@inline] reductions_index_data =
     fun i ->
@@ -501,12 +537,18 @@ module Tables = struct
   let reductions_pool_data =
     "dW\128"
   
+  let packed_reductions_pool_data =
+    (4, reductions_pool_data)
+  
   let[@inline] reductions_pool_data =
     fun i ->
       MenhirGLR.PackedIntArray.get4 reductions_pool_data i
   
   let reductions_pool_entry =
     "\000\001#E"
+  
+  let packed_reductions_pool_entry =
+    (4, reductions_pool_entry)
   
   let[@inline] reductions_pool_entry =
     fun i ->
@@ -527,12 +569,18 @@ module Tables = struct
   let goto_displacement =
     "0\160\006\b\004\002\000\000\000"
   
+  let packed_goto_displacement =
+    (4, goto_displacement)
+  
   let[@inline] goto_displacement =
     fun i ->
       MenhirGLR.PackedIntArray.get4 goto_displacement i
   
   let goto_data =
     "\016\017\015\r\011\007\t\005"
+  
+  let packed_goto_data =
+    (8, goto_data)
   
   let[@inline] goto_data =
     fun i ->
@@ -562,7 +610,7 @@ module Tables = struct
   
 end
 
-module MenhirInterpreter = MenhirGLR.GLR.Make (MenhirGLR.TableInterpreter.Make (Tables))
+module MenhirInterpreter = MenhirGLR.GLR.MakePacked (Tables)
 
 let main =
   fun lexer lexbuf ->

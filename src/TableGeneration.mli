@@ -62,7 +62,8 @@ val marshal_1D_array: ?expose:bool -> string -> var -> int array -> valdefs
 (**[marshal_irregular_2D_array] marshals an array of integer arrays of
    possibly different lengths. It constructs an accessor function
    [x : int -> int list]. *)
-val marshal_irregular_2D_array: string -> var -> int array array -> valdefs
+val marshal_irregular_2D_array:
+  ?expose:bool -> string -> var -> int array array -> valdefs
 
 (**[marshal_irregular_3D_array] marshals a matrix of integer arrays of
    possibly different lengths. It constructs an accessor function

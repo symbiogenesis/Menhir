@@ -40,84 +40,28 @@ let[@inline] reject () =
 
 (* -------------------------------------------------------------------------- *)
 
-module Make (D : DATA) = struct
-open D
-
-type node = (state, semv) GSS.node
-type path = (state, semv) Path.t
-
-(* The components of the structure [D] that the parser uses at every step are
-   bound here, once. Inside the functions that follow, a reference to one of
-   these variables is a single read, whereas a reference to a component of
-   [D] follows a path through this structure every time it is evaluated. *)
-
-let start : int =
-  (Production.start :> int)
-
-let length =
-  Production.length
-
-let token2value =
-  Semv.token2value
-
-let unique_action_code =
-  State.unique_action_code
-
-let goto_prod =
-  State.goto_prod
-
-(* [is_start prod] determines whether the production [prod] is a start
-   production. It is defined in terms of [Production.start] as follows. *)
-
-let[@inline] is_start (prod : production) : bool =
-  (prod :> int) < start
-
-(* [action prod input path] executes the semantic action of the production
-   [prod], which must not be a start production. It fetches the semantic
-   action in the array [Production.actions], whose indexing is off by
-   [Production.start], and calls it; this is cheaper than a call to
-   [Production.action], which itself must call the semantic action. *)
-
-let actions =
-  Production.actions
-
-let[@inline] action (prod : production) input path =
-  actions.((prod :> int) - start) input path
-
-(* Somewhat remarkably, the fact that LR(1) states are integers in the range
-   [\[0, n)] is exploited only inside [Tops]. In the present file, states are
-   considered entirely opaque, except in [compare_nodes] below. *)
-
-module Tops =
-  Tops.Make(struct
-    type state = D.state
-    type semv = D.semv
-  end)
-
-(* -------------------------------------------------------------------------- *)
-
 (* Operations on sets of edges. *)
 
-(* An ordering on nodes; an ordering on edges. *)
+(* In both [Make] and [MakePacked], states are represented as integers. *)
 
-let[@inline] compare_nodes (node1 : node) (node2 : node) =
+let[@inline] compare_nodes (node1 : ('s, 'v) GSS.node) (node2 : ('s, 'v) GSS.node) =
   let c = node1.date - node2.date in
-  if c <> 0 then c else (node1.state :> int) - (node2.state :> int)
-    (* here, too, we use the fact that states are integers *)
+  if c <> 0 then c else (Obj.magic node1.state : int) - (Obj.magic node2.state : int)
 
 let compare_edges edge1 edge2 =
   compare_nodes edge1.node edge2.node
 
-let sentinel_edge : (state, semv) GSS.edge =
+let sentinel_edge_raw : (int, Obj.t) GSS.edge =
   let dummy_node = {
-    state = (Obj.magic 0 : state);
+    state = 0;
     date = -1;
     edges = empty;
     ddepth = 0;
   } in
   { node = dummy_node; semv = Obj.magic (); locked = false }
 
-(* Installing and finding edges. *)
+let[@inline] sentinel_edge () : ('s, 'v) GSS.edge =
+  Obj.magic sentinel_edge_raw
 
 (**[install parent edge] installs the new edge [edge] on the node [parent].   *)
 let[@inline] install parent edge : unit =
@@ -138,22 +82,23 @@ let[@inline] foreach_edge parent yield =
   MiniBabySet.iter yield parent.edges
 
 (**[find_existing_edge parent child] determines whether an edge from
-   [parent] to [child] already exists, returning [sentinel_edge] if not. *)
-let[@inline] find_existing_edge (parent : node) (child : node) =
+   [parent] to [child] already exists, returning [sentinel_edge ()] if not. *)
+let[@inline] find_existing_edge (parent : ('s, 'v) GSS.node) (child : ('s, 'v) GSS.node) =
   let date1 = child.date
-  and state1 = (child.state :> int) in
-  let rec loop (t : (state, semv) GSS.edge MiniBabySet.tree) =
+  and state1 : int = Obj.magic child.state
+  and sentinel : ('s, 'v) GSS.edge = sentinel_edge () in
+  let rec loop (t : ('s, 'v) GSS.edge MiniBabySet.tree) =
     match t with
     | MiniBabySet.TLeaf ->
-        sentinel_edge
+        sentinel
     | MiniBabySet.TSingle edge ->
         let node2 = edge.node in
-        if date1 = node2.date && state1 = (node2.state :> int) then edge
-        else sentinel_edge
+        if date1 = node2.date && state1 = (Obj.magic node2.state : int) then edge
+        else sentinel
     | MiniBabySet.TNode { l; v; r; _ } ->
         let node2 = v.node in
         let c = date1 - node2.date in
-        let c = if c <> 0 then c else state1 - (node2.state :> int) in
+        let c = if c <> 0 then c else state1 - (Obj.magic node2.state : int) in
         if c = 0 then v
         else loop (if c < 0 then l else r)
   in
@@ -174,7 +119,7 @@ let rec unique_path node n path =
   if n = 0 then
     path
   else begin
-    match (node.edges : (state, semv) GSS.edge MiniBabySet.tree) with
+    match (node.edges : ('s, 'v) GSS.edge MiniBabySet.tree) with
     | MiniBabySet.TSingle edge ->
         unique_path edge.node (n-1) (Path.grow edge path)
     | _ ->
@@ -189,8 +134,8 @@ let[@inline] unique_path node n =
 
 (* A linear-time validity check for the GSS. (Debugging only.) *)
 
-module Node = struct
-  type t = node
+module IntNode = struct
+  type t = (int, Obj.t) GSS.node
   let equal node1 node2 =
     assert debug;
     node1.state = node2.state && node1.date = node2.date
@@ -200,12 +145,12 @@ module Node = struct
 end
 
 module NodeTable =
-  Hashtbl.Make(Node)
+  Hashtbl.Make(IntNode)
 
-(* [check_GSS tops] traverses the GSS, starting from the top nodes in
-   the set [tops], and checks that the GSS seems well-formed. *)
+(* [check_GSS iter_tops] traverses the GSS, starting from the top nodes
+   enumerated by [iter_tops], and checks that the GSS seems well-formed. *)
 
-let check_GSS (tops : Tops.t) =
+let check_GSS (iter_tops : (('s, 'v) GSS.node -> unit) -> unit) =
   assert debug;
   let visited  = NodeTable.create 1024
   and visiting = NodeTable.create 1024 in
@@ -254,22 +199,22 @@ let check_GSS (tops : Tops.t) =
     assert (child.date <= node.date);
     visit child
   in
-  Tops.iter tops visit
+  iter_tops (fun node -> visit (Obj.magic node : IntNode.t))
 
-(* [check_path tops path] checks that the reduction path [path] seems
+(* [check_path present_top path] checks that the reduction path [path] seems
    well-formed. *)
 
-let rec check_path tops path =
+let rec check_path present_top path =
   assert debug;
   match path with
   | Path.Empty top ->
       (* [top] must be a top node. *)
-      assert (Tops.present tops top)
+      assert (present_top top)
   | Path.Edge (edge, path) ->
       let node = Path.leftmost path in
       (* [edge] must be an outgoing edge of the node [node]. *)
       assert (has_edge node edge);
-      check_path tops path
+      check_path present_top path
 
 (* -------------------------------------------------------------------------- *)
 
@@ -277,9 +222,9 @@ let rec check_path tops path =
 
 (* [show_node node] shows one node. *)
 
-let show_node (node : node) =
+let show_node (node : ('s, 'v) GSS.node) =
   assert verbose;
-  sprintf "%d/%d" (node.state :> int) node.date
+  sprintf "%d/%d" (Obj.magic node.state : int) node.date
 
 (* [show_path path] shows a path.
    The path, read from left to right,
@@ -292,12 +237,12 @@ let rec show_path path =
   | Path.Edge (edge, path) ->
       show_path path ^ " -> " ^ show_node edge.node
 
-(* [show_tops tops] shows a list of the current top nodes. *)
+(* [show_tops cardinal iter] shows a list of the current top nodes. *)
 
-let show_tops tops =
+let show_tops cardinal iter =
   assert verbose;
-  eprintf "There are currently %d top nodes:" (Tops.cardinal tops);
-  Tops.iter tops (fun node -> eprintf " %s" (show_node node));
+  eprintf "There are currently %d top nodes:" cardinal;
+  iter (fun node -> eprintf " %s" (show_node node));
   eprintf "\n%!"
 
 (* [discovered_reduction top prod path] announces that a reduction path has
@@ -306,12 +251,8 @@ let show_tops tops =
 let discovered_reduction top prod path =
   assert verbose;
   eprintf "In node %s, " (show_node top);
-  if is_start prod then
-    eprintf "can accept via the path %s\n"
-      (show_path path)
-  else
-    eprintf "can reduce %s via the path %s\n"
-      (Production.print prod) (show_path path)
+  eprintf "can reduce #%d via the path %s\n"
+    prod (show_path path)
 
 (* [creating_new_node_and_edge top edge] announces the creation of a new top
    node and a new edge. *)
@@ -337,13 +278,13 @@ let merging top edge =
   eprintf "Merging semantic values on existing edge %s -> %s...\n"
     (show_node top) (show_node edge.node)
 
-(* [reducing prod path] announces that the production [prod] is being reduced
-   along the path [path]. *)
+(* [reducing prod_name path] announces that the production [prod_name] is being
+   reduced along the path [path]. *)
 
-let reducing prod path =
+let reducing prod_name path =
   assert verbose;
   eprintf "Now reducing %s along the path %s...\n"
-    (Production.print prod) (show_path path)
+    prod_name (show_path path)
 
 (* -------------------------------------------------------------------------- *)
 
@@ -360,86 +301,71 @@ let reducing prod path =
    comparisons and moves performed by [sift_up] and [sift_down]) must not be
    changed lightly. *)
 
-(* The heap itself contains only integers. The entry at heap index [i]
-   occupies three consecutive slots of the array [heap], beginning at offset
-   [3 * i]: the extent, the production index, and a ticket. A ticket is an
-   index into the array [paths], where the path of the task is stored. Thus,
-   sifting an entry up or down the heap moves three integers and requires no
-   write barrier, whereas moving a pointer to a path inside a long-lived
-   array would cost one write barrier per level.
+(* The heap itself contains only integers. When [Sys.int_size >= 63] and the
+   number of productions is at most [2^20] (the common 64-bit case), each entry
+   whose extent is below [2^42] occupies two consecutive slots of [heap] at
+   offset [2 * i]: a single 63-bit integer key
+   [(ext lsl 20) lor (0xfffff - prod)] and a ticket. A smaller extent gives a
+   smaller key, and among equal extents a greater production gives a smaller
+   [0xfffff - prod] and thus a smaller key, so single-integer comparison
+   preserves the exact priority order and sift tie-breaking sequence.
 
-   The extent and the production are compared lexicographically; they are not
-   packed into a single integer, so there is no assumption about the width of
-   an integer and no bound on the extent or on the number of productions.
+   Otherwise (on 32-bit platforms, when there are more than [2^20]
+   productions, or if an extent reaches [2^42]), an entry occupies three
+   consecutive slots at offset [3 * i]: the extent, the production index, and
+   a ticket.
+
+   A ticket is an index into the array [paths], where the path of the task is
+   stored. Thus, sifting an entry up or down the heap moves only unboxed
+   integers and requires no write barrier, whereas moving a pointer to a path
+   inside a long-lived array would cost one write barrier per level.
 
    Let [capacity] be the length of the array [paths]. The length of the array
-   [heap] is [3 * capacity]. The tickets found at the heap indices in the
-   interval [\[0, capacity)] always form a permutation of this interval. The
-   entries at the indices in [\[0, size)] are live: their tickets designate
-   the paths of the pending tasks. The tickets at the indices in
-   [\[size, capacity)] are free; the corresponding entries of [paths] contain
-   a dummy path, so a path is not retained after its task has been
-   extracted. *)
+   [heap] is [2 * capacity] (packed) or [3 * capacity] (unpacked). The tickets
+   found at the heap indices in the interval [\[0, capacity)] always form a
+   permutation of this interval. The entries at the indices in [\[0, size)]
+   are live: their tickets designate the paths of the pending tasks. The
+   tickets at the indices in [\[size, capacity)] are free; the corresponding
+   entries of [paths] contain a dummy path, so a path is not retained after
+   its task has been extracted. *)
 
 module Q : sig
-  type t
-  val create      : node -> t
-  val insert      : t -> node -> production -> path -> unit
-  val is_empty    : t -> bool
-  val peek_prod   : t -> production
-  val peek_path   : t -> path
-  val discard_min : t -> unit
+  type ('s, 'v) t
+  val create      : n_prods:int -> ('s, 'v) GSS.node -> ('s, 'v) t
+  val insert      : ('s, 'v) t -> ('s, 'v) GSS.node -> int -> ('s, 'v) Path.t -> unit
+  val is_empty    : ('s, 'v) t -> bool
+  val peek_prod   : ('s, 'v) t -> int
+  val peek_path   : ('s, 'v) t -> ('s, 'v) Path.t
+  val discard_min : ('s, 'v) t -> unit
 end = struct
 
-  type t = {
+  let prod_mask = 0xfffff
+  let max_packed_prods = 1 lsl 20
+  let max_ext = if Sys.int_size >= 63 then 1 lsl 42 else 0
+
+  type ('s, 'v) t = {
     mutable size : int;
     mutable heap : int array;
-    mutable paths : path array;
-    dummy_path : path;
+    mutable paths : ('s, 'v) Path.t array;
+    dummy_path : ('s, 'v) Path.t;
+    mutable packed : bool;
   }
 
-  let create dummy_node = {
+  let create ~n_prods dummy_node = {
     size = 0;
     heap = [||];
     paths = [||];
     dummy_path = Path.empty dummy_node;
+    packed = Sys.int_size >= 63 && n_prods <= max_packed_prods;
   }
 
   let[@inline] is_empty q =
     q.size = 0
 
-  (* The accesses to the array [heap] are not checked. They are safe because
-     the length of this array is [3 * capacity] and because every heap index
-     [j] that is read or written satisfies [0 <= j < capacity], so the
-     offsets [3 * j], [3 * j + 1] and [3 * j + 2] lie within the array:
+  (* [grow ~slots q] is called when the queue is full. The new heap indices
+     receive the new tickets. *)
 
-     - [peek_prod], [peek_path] and [discard_min] require a nonempty queue,
-       that is, [0 < size <= capacity], and access the heap indices [0] and
-       [size - 1];
-     - [insert] accesses the heap index [size] after making sure that [size <
-       capacity] holds, and passes it to [sift_up];
-     - [sift_up heap i ...] calls itself with the parent index [(i - 1) / 2],
-       which lies in [\[0, i)], because [i] is then positive;
-     - [sift_down heap len i ...] is called by [discard_min] with [i = 0] and
-       [0 < len < capacity], and accesses and calls itself with a child index
-       [left] or [right] only after checking that it is less than [len].
-
-     The accesses to the array [paths], which are indexed by tickets, are
-     checked. *)
-
-  (* The following two functions require the queue to be nonempty. *)
-
-  let[@inline] peek_prod q =
-    (* This integer was obtained from a production in [insert]. *)
-    (Obj.magic (Array.unsafe_get q.heap 1 : int) : production)
-
-  let[@inline] peek_path q =
-    q.paths.(Array.unsafe_get q.heap 2)
-
-  (* [grow q] is called when the queue is full. The new heap indices receive
-     the new tickets. *)
-
-  let[@inline never] grow q =
+  let[@inline never] grow ~slots q =
     let cap = Array.length q.paths in
     assert (q.size = cap);
     let new_cap =
@@ -447,114 +373,255 @@ end = struct
       else if cap <= 512 then cap * 2
       else cap + cap / 2
     in
-    let heap = Array.make (3 * new_cap) 0
+    let heap = Array.make (slots * new_cap) 0
     and paths = Array.make new_cap q.dummy_path in
-    Array.blit q.heap 0 heap 0 (3 * cap);
+    Array.blit q.heap 0 heap 0 (slots * cap);
     Array.blit q.paths 0 paths 0 cap;
+    let ticket_off = slots - 1 in
     for i = cap to new_cap - 1 do
-      heap.(3 * i + 2) <- i
+      heap.(slots * i + ticket_off) <- i
     done;
     q.heap <- heap;
     q.paths <- paths
 
-  let[@inline] set (heap : int array) i (ext : int) (prod : int) (ticket : int) =
-    let o = 3 * i in
-    Array.unsafe_set heap o ext;
-    Array.unsafe_set heap (o + 1) prod;
-    Array.unsafe_set heap (o + 2) ticket
+  module Q2 = struct
 
-  (* [less ext1 prod1 ext2 prod2] is the strict priority order on tasks. *)
+    let[@inline] peek_prod q =
+      prod_mask - ((Array.unsafe_get q.heap 0) land prod_mask)
 
-  let[@inline] less (ext1 : int) (prod1 : int) (ext2 : int) (prod2 : int) =
-    ext1 < ext2 || (ext1 = ext2 && prod1 > prod2)
+    let[@inline] peek_path q =
+      q.paths.(Array.unsafe_get q.heap 1)
 
-  let rec sift_up (heap : int array) i ext prod ticket =
-    if i = 0 then
-      set heap 0 ext prod ticket
-    else
-      let p = (i - 1) lsr 1 in
-      let o = 3 * p in
-      let pext = Array.unsafe_get heap o
-      and pprod = Array.unsafe_get heap (o + 1) in
-      if less ext prod pext pprod then begin
-        set heap i pext pprod (Array.unsafe_get heap (o + 2));
-        sift_up heap p ext prod ticket
-      end
+    let[@inline] set (heap : int array) i (key : int) (ticket : int) =
+      let o = i lsl 1 in
+      Array.unsafe_set heap o key;
+      Array.unsafe_set heap (o + 1) ticket
+
+    let rec sift_up (heap : int array) i key ticket =
+      if i = 0 then
+        set heap 0 key ticket
       else
-        set heap i ext prod ticket
+        let p = (i - 1) lsr 1 in
+        let o = p lsl 1 in
+        let pkey = Array.unsafe_get heap o in
+        if key < pkey then begin
+          set heap i pkey (Array.unsafe_get heap (o + 1));
+          sift_up heap p key ticket
+        end
+        else
+          set heap i key ticket
 
-  let[@inline] insert q top (prod : production) path =
-    if debug then assert (Path.rightmost path == top);
-    (* Both endpoints are known when the path is discovered. *)
-    let i = q.size in
-    if i = Array.length q.paths then grow q;
-    q.size <- i + 1;
-    let ext = top.date - (Path.leftmost path).date in
-    assert (0 <= ext);
-    let heap = q.heap in
-    (* The heap index [i] holds a free ticket. *)
-    let ticket = Array.unsafe_get heap (3 * i + 2) in
-    q.paths.(ticket) <- path;
-    sift_up heap i ext (prod : production :> int) ticket
+    let[@inline] insert_key q key path =
+      let i = q.size in
+      if i = Array.length q.paths then grow ~slots:2 q;
+      q.size <- i + 1;
+      let heap = q.heap in
+      let ticket = Array.unsafe_get heap ((i lsl 1) + 1) in
+      q.paths.(ticket) <- path;
+      sift_up heap i key ticket
 
-  let rec sift_down (heap : int array) len i ext prod ticket =
-    let left = (i lsl 1) + 1 in
-    if left >= len then
-      set heap i ext prod ticket
-    else
-      let l = 3 * left in
-      let lext = Array.unsafe_get heap l
-      and lprod = Array.unsafe_get heap (l + 1) in
-      let right = left + 1 in
-      if right >= len then begin
-        if less lext lprod ext prod then begin
-          set heap i lext lprod (Array.unsafe_get heap (l + 2));
-          set heap left ext prod ticket
+    let rec sift_down (heap : int array) len i key ticket =
+      let left = (i lsl 1) + 1 in
+      if left >= len then
+        set heap i key ticket
+      else
+        let l = left lsl 1 in
+        let lkey = Array.unsafe_get heap l in
+        let right = left + 1 in
+        if right >= len then begin
+          if lkey < key then begin
+            set heap i lkey (Array.unsafe_get heap (l + 1));
+            set heap left key ticket
+          end
+          else
+            set heap i key ticket
+        end
+        else
+          let r = l + 2 in
+          let rkey = Array.unsafe_get heap r in
+          if lkey < rkey then begin
+            if lkey < key then begin
+              set heap i lkey (Array.unsafe_get heap (l + 1));
+              sift_down heap len left key ticket
+            end
+            else
+              set heap i key ticket
+          end
+          else begin
+            if rkey < key then begin
+              set heap i rkey (Array.unsafe_get heap (r + 1));
+              sift_down heap len right key ticket
+            end
+            else
+              set heap i key ticket
+          end
+
+    let[@inline] discard_min q =
+      let n = q.size - 1 in
+      q.size <- n;
+      let heap = q.heap in
+      let ticket0 = Array.unsafe_get heap 1 in
+      q.paths.(ticket0) <- q.dummy_path;
+      if n > 0 then begin
+        let o = n lsl 1 in
+        let key = Array.unsafe_get heap o
+        and ticket = Array.unsafe_get heap (o + 1) in
+        Array.unsafe_set heap (o + 1) ticket0;
+        sift_down heap n 0 key ticket
+      end
+
+  end (* Q2 *)
+
+  module Q3 = struct
+
+    let[@inline] peek_prod q =
+      Array.unsafe_get q.heap 1
+
+    let[@inline] peek_path q =
+      q.paths.(Array.unsafe_get q.heap 2)
+
+    let[@inline] set (heap : int array) i (ext : int) (prod : int) (ticket : int) =
+      let o = 3 * i in
+      Array.unsafe_set heap o ext;
+      Array.unsafe_set heap (o + 1) prod;
+      Array.unsafe_set heap (o + 2) ticket
+
+    (* [less ext1 prod1 ext2 prod2] is the strict priority order on tasks. *)
+
+    let[@inline] less (ext1 : int) (prod1 : int) (ext2 : int) (prod2 : int) =
+      ext1 < ext2 || (ext1 = ext2 && prod1 > prod2)
+
+    let rec sift_up (heap : int array) i ext prod ticket =
+      if i = 0 then
+        set heap 0 ext prod ticket
+      else
+        let p = (i - 1) lsr 1 in
+        let o = 3 * p in
+        let pext = Array.unsafe_get heap o
+        and pprod = Array.unsafe_get heap (o + 1) in
+        if less ext prod pext pprod then begin
+          set heap i pext pprod (Array.unsafe_get heap (o + 2));
+          sift_up heap p ext prod ticket
         end
         else
           set heap i ext prod ticket
-      end
+
+    let[@inline] insert_with_ext q ext prod path =
+      let i = q.size in
+      if i = Array.length q.paths then grow ~slots:3 q;
+      q.size <- i + 1;
+      let heap = q.heap in
+      (* The heap index [i] holds a free ticket. *)
+      let ticket = Array.unsafe_get heap (3 * i + 2) in
+      q.paths.(ticket) <- path;
+      sift_up heap i ext prod ticket
+
+    let rec sift_down (heap : int array) len i ext prod ticket =
+      let left = (i lsl 1) + 1 in
+      if left >= len then
+        set heap i ext prod ticket
       else
-        let r = l + 3 in
-        let rext = Array.unsafe_get heap r
-        and rprod = Array.unsafe_get heap (r + 1) in
-        if less lext lprod rext rprod then begin
+        let l = 3 * left in
+        let lext = Array.unsafe_get heap l
+        and lprod = Array.unsafe_get heap (l + 1) in
+        let right = left + 1 in
+        if right >= len then begin
           if less lext lprod ext prod then begin
             set heap i lext lprod (Array.unsafe_get heap (l + 2));
-            sift_down heap len left ext prod ticket
+            set heap left ext prod ticket
           end
           else
             set heap i ext prod ticket
         end
-        else begin
-          if less rext rprod ext prod then begin
-            set heap i rext rprod (Array.unsafe_get heap (r + 2));
-            sift_down heap len right ext prod ticket
+        else
+          let r = l + 3 in
+          let rext = Array.unsafe_get heap r
+          and rprod = Array.unsafe_get heap (r + 1) in
+          if less lext lprod rext rprod then begin
+            if less lext lprod ext prod then begin
+              set heap i lext lprod (Array.unsafe_get heap (l + 2));
+              sift_down heap len left ext prod ticket
+            end
+            else
+              set heap i ext prod ticket
           end
-          else
-            set heap i ext prod ticket
-        end
+          else begin
+            if less rext rprod ext prod then begin
+              set heap i rext rprod (Array.unsafe_get heap (r + 2));
+              sift_down heap len right ext prod ticket
+            end
+            else
+              set heap i ext prod ticket
+          end
 
-  let discard_min q =
-    let n = q.size - 1 in
-    q.size <- n;
-    let heap = q.heap in
-    (* Release the path of the minimum entry, so it is not retained, and
-       remember its ticket. *)
-    let ticket0 = Array.unsafe_get heap 2 in
-    q.paths.(ticket0) <- q.dummy_path;
-    (* If the queue is now empty, then the heap index 0 keeps this ticket,
-       which is now free. *)
-    if n > 0 then begin
-      (* Remove the last entry; its heap index receives the free ticket. *)
-      let o = 3 * n in
-      let ext = Array.unsafe_get heap o
-      and prod = Array.unsafe_get heap (o + 1)
-      and ticket = Array.unsafe_get heap (o + 2) in
-      Array.unsafe_set heap (o + 2) ticket0;
-      (* Re-insert the last entry at the root. *)
-      sift_down heap n 0 ext prod ticket
+    let[@inline] discard_min q =
+      let n = q.size - 1 in
+      q.size <- n;
+      let heap = q.heap in
+      (* Release the path of the minimum entry, so it is not retained, and
+         remember its ticket. *)
+      let ticket0 = Array.unsafe_get heap 2 in
+      q.paths.(ticket0) <- q.dummy_path;
+      (* If the queue is now empty, then the heap index 0 keeps this ticket,
+         which is now free. *)
+      if n > 0 then begin
+        (* Remove the last entry; its heap index receives the free ticket. *)
+        let o = 3 * n in
+        let ext = Array.unsafe_get heap o
+        and prod = Array.unsafe_get heap (o + 1)
+        and ticket = Array.unsafe_get heap (o + 2) in
+        Array.unsafe_set heap (o + 2) ticket0;
+        (* Re-insert the last entry at the root. *)
+        sift_down heap n 0 ext prod ticket
+      end
+
+  end (* Q3 *)
+
+  let[@inline never] promote_to_unpacked q =
+    let cap = Array.length q.paths in
+    let old_heap = q.heap in
+    let new_heap = Array.make (3 * cap) 0 in
+    for i = 0 to q.size - 1 do
+      let o2 = i lsl 1 in
+      let key = Array.unsafe_get old_heap o2 in
+      let ticket = Array.unsafe_get old_heap (o2 + 1) in
+      let ext = key lsr 20 in
+      let prod = prod_mask - (key land prod_mask) in
+      Q3.set new_heap i ext prod ticket
+    done;
+    for i = q.size to cap - 1 do
+      let ticket = Array.unsafe_get old_heap ((i lsl 1) + 1) in
+      Array.unsafe_set new_heap (3 * i + 2) ticket
+    done;
+    q.heap <- new_heap;
+    q.packed <- false
+
+  let[@inline] peek_prod q =
+    if q.packed then Q2.peek_prod q else Q3.peek_prod q
+
+  let[@inline] peek_path q =
+    if q.packed then Q2.peek_path q else Q3.peek_path q
+
+  let[@inline] insert q top prod path =
+    if debug then assert (Path.rightmost path == top);
+    (* Both endpoints are known when the path is discovered. *)
+    let ext = top.date - (Path.leftmost path).date in
+    assert (0 <= ext);
+    if q.packed then begin
+      if ext < max_ext then begin
+        assert (0 <= prod && prod <= prod_mask);
+        Q2.insert_key q ((ext lsl 20) lor (prod_mask - prod)) path
+      end
+      else begin
+        promote_to_unpacked q;
+        Q3.insert_with_ext q ext prod path
+      end
     end
+    else
+      Q3.insert_with_ext q ext prod path
+
+  let[@inline] discard_min q =
+    if q.packed then Q2.discard_min q else Q3.discard_min q
 
 end
 
@@ -571,7 +638,7 @@ let rec enqueue_paths queue top prod node n path =
   end
 
 and enqueue_paths_tree queue top prod n_minus_1 path
-    (t : (state, semv) GSS.edge MiniBabySet.tree) =
+    (t : ('s, 'v) GSS.edge MiniBabySet.tree) =
   match t with
   | MiniBabySet.TLeaf ->
       ()
@@ -581,6 +648,165 @@ and enqueue_paths_tree queue top prod n_minus_1 path
       enqueue_paths_tree queue top prod n_minus_1 path l;
       enqueue_paths queue top prod edge.node n_minus_1 (Path.grow edge path);
       enqueue_paths_tree queue top prod n_minus_1 path r
+
+(* -------------------------------------------------------------------------- *)
+
+(* Success (acceptance) is detected when a start production is reduced. *)
+
+(* Our ordering is such that a reduction task that concerns a start production
+   is always treated last. (Its extent is maximal, and the start symbol is
+   shallowest.) Therefore, the reduction queue must be empty. This implies that
+   this successful result is the only successful result that one might hope to
+   find at this input offset. *)
+
+(* This said, perhaps it would be possible to continue parsing and succeed
+   at a greater input offset. *)
+
+let accept (prod_length : int array) prod path =
+  assert (prod_length.(prod) = 1);
+  assert (Path.length path = 1);
+  let edge = Path.extract path in
+  edge.semv
+
+(* -------------------------------------------------------------------------- *)
+
+(* [compute_edges] and [compute] traverse the graph of the top nodes via
+   depth-first search to compute the deterministic depth of every top node,
+   as described by the long comment above [deterministic_mode]. *)
+
+let rec compute_edges now (t : ('s, 'v) GSS.edge MiniBabySet.tree) =
+  match t with
+  | MiniBabySet.TLeaf ->
+      ()
+  | MiniBabySet.TSingle edge ->
+      let child = edge.node in
+      if child.date = now then compute now child
+  | MiniBabySet.TNode { l; v = edge; r; _ } ->
+      compute_edges now l;
+      let child = edge.node in
+      if child.date = now then compute now child;
+      compute_edges now r
+
+and compute now node =
+  assert (node.date = now);
+  if node.ddepth = no_ddepth then
+    (* This node has not yet been visited. *)
+    let edges = node.edges in
+    if MiniBabySet.is_singleton edges then begin
+      let edge = MiniBabySet.extract_singleton edges in
+      let child = edge.node in
+      if child.date = now then
+        compute now child;
+      assert (child.ddepth <> no_ddepth);
+      node.ddepth <- 1 + child.ddepth
+    end
+    else begin
+      compute_edges now edges;
+      node.ddepth <- 0
+    end;
+    if verbose then
+      eprintf "The deterministic depth of node %s is %d.\n"
+        (show_node node) node.ddepth
+
+(* -------------------------------------------------------------------------- *)
+
+(* Helpers for unpacking [PackedIntArray.t] tables in [MakePacked]. *)
+
+let table_length ((k, s) : PackedIntArray.t) : int =
+  if k = 8 || k = 16 || k = 32 then
+    String.length s / (k lsr 3)
+  else if k = 1 || k = 2 || k = 4 then
+    String.length s * (8 / k)
+  else
+    invalid_arg "MenhirGLR.GLR.MakePacked: unsupported bit width"
+
+let unpack_array_map (f : int -> int) ((k, s) as table : PackedIntArray.t) : int array =
+  let n = table_length table in
+  Array.init n (fun i -> f (PackedIntArray.unpack k s i))
+
+let unpack_bitmap name ((k, s) : PackedIntArray.t) : string =
+  if k <> 1 then
+    invalid_arg
+      (sprintf "MenhirGLR.GLR.MakePacked: the %s bitmap must have bit width 1" name);
+  s
+
+let unpack_reductions_pool packed_data packed_entry : int array array =
+  let pool_data = unpack_array_map (fun x -> x) packed_data in
+  let pool_entry = unpack_array_map (fun x -> x) packed_entry in
+  (* [PackedIntArray.pack] may pad [pool_entry] with trailing zeros when
+     [k < 8]; entries [0..pool_len] are non-decreasing, whereas any padding
+     after a non-empty pool drops back to 0. *)
+  let m = Array.length pool_entry in
+  let pool_len = ref 0 in
+  while !pool_len + 1 < m && pool_entry.(!pool_len + 1) >= pool_entry.(!pool_len) do
+    incr pool_len
+  done;
+  Array.init !pool_len (fun i ->
+    let start_off = pool_entry.(i) in
+    let stop_off = pool_entry.(i + 1) in
+    Array.sub pool_data start_off (stop_off - start_off)
+  )
+
+(* -------------------------------------------------------------------------- *)
+
+module Make (D : DATA) = struct
+open D
+
+type node = (state, semv) GSS.node
+
+(* The components of the structure [D] that the parser uses at every step are
+   bound here, once. Inside the functions that follow, a reference to one of
+   these variables is a single read, whereas a reference to a component of
+   [D] follows a path through this structure every time it is evaluated. *)
+
+let start : int =
+  (Production.start :> int)
+
+let token2value =
+  Semv.token2value
+
+let unique_action_code =
+  State.unique_action_code
+
+let goto_prod =
+  State.goto_prod
+
+(* [is_start prod] determines whether the production [prod] is a start
+   production. It is defined in terms of [Production.start] as follows. *)
+
+let[@inline] is_start (prod : production) : bool =
+  (prod :> int) < start
+
+(* [action prod input path] executes the semantic action of the production
+   [prod], which must not be a start production. It fetches the semantic
+   action in the array [Production.actions], whose indexing is off by
+   [Production.start], and calls it; this is cheaper than a call to
+   [Production.action], which itself must call the semantic action. *)
+
+let actions =
+  Production.actions
+
+let n_prods =
+  start + Array.length actions
+
+let prod_length : int array =
+  Array.init n_prods (fun i -> Production.length (Obj.magic i : production))
+
+let prod_lhs : nonterminal array =
+  Array.init n_prods (fun i -> Production.lhs (Obj.magic i : production))
+
+let[@inline] action (prod : production) input path =
+  Array.unsafe_get actions ((prod :> int) - start) input path
+
+(* Somewhat remarkably, the fact that LR(1) states are integers in the range
+   [\[0, n)] is exploited only inside [Tops]. In the present file, states are
+   considered entirely opaque, except in [compare_nodes] above. *)
+
+module Tops =
+  Tops.Make(struct
+    type state = D.state
+    type semv = D.semv
+  end)
 
 (* -------------------------------------------------------------------------- *)
 
@@ -606,10 +832,11 @@ and enqueue_paths_tree queue top prod n_minus_1 path
 let accumulate_reduction_paths'' input queue top edge =
   if debug then assert (has_edge top edge);
   State.foreach_reduction top.state input @@ fun prod ->
-  let n = length prod in
+  let p = (prod :> int) in
+  let n = Array.unsafe_get prod_length p in
   if 0 < n then
     let path = Path.grow edge (Path.empty top) in
-    enqueue_paths queue top prod edge.node (n-1) path
+    enqueue_paths queue top p edge.node (n - 1) path
 
 (* [accumulate_reduction_paths' input queue top] searches for all reduction
    paths that start at the node [top] and are permitted by the current
@@ -617,9 +844,10 @@ let accumulate_reduction_paths'' input queue top edge =
 
 let accumulate_reduction_paths' input queue top =
   State.foreach_reduction top.state input @@ fun prod ->
-  let n = length prod in
+  let p = (prod :> int) in
+  let n = Array.unsafe_get prod_length p in
   let path = Path.empty top in
-  enqueue_paths queue top prod top n path
+  enqueue_paths queue top p top n path
 
 (* [accumulate_reduction_paths input queue tops] searches for all reduction
    paths that start at a top node in the set [tops] and are permitted by the
@@ -636,16 +864,9 @@ let[@inline] accumulate_reduction_paths input queue tops =
    extracted out of the priority queue. The task is to reduce the production
    [prod] along the path [path]. *)
 
-(* The parameter [input] is used to determine which reductions are enabled. *)
-
-(* The parameter [queue] is used to enqueue new reduction tasks. *)
-
-(* The parameter [tops] is used to test for the existence of top nodes
-   and to register new top nodes. *)
-
-let reduce input queue tops prod path =
+let reduce input queue tops (prod : production) path =
   if debug then assert (not (is_start prod));
-  if debug then check_path tops path;
+  if debug then check_path (Tops.present tops) path;
 
   (* Lock the edges of this path. *)
   if debug then Path.lock path;
@@ -688,7 +909,7 @@ let reduce input queue tops prod path =
       (* Test whether there exists an edge from [right] down to [left]. *)
       let edge = find_existing_edge right left in
 
-      if edge != sentinel_edge then begin
+      if edge != sentinel_edge () then begin
           (* There is already an edge. This edge carries a semantic value.
              We must merge it with the new semantic value [semv] that we
              have just computed. *)
@@ -698,7 +919,7 @@ let reduce input queue tops prod path =
           assert (edge.node == left);
           if verbose then merging right edge;
           if debug then assert (not edge.locked);
-          let nt = Production.lhs prod in
+          let nt = Array.unsafe_get prod_lhs (prod :> int) in
           edge.semv <- Semv.merge nt edge.semv semv input left.date right.date
       end
       else begin
@@ -766,33 +987,37 @@ let reduce input queue tops prod path =
 
 (* -------------------------------------------------------------------------- *)
 
-(* Success (acceptance) is detected when a start production is reduced. *)
-
-(* Our ordering, [Task.compare], is such that a reduction task that concerns
-   a start production is always treated last. (Its extent is maximal, and
-   the start symbol is shallowest.) Therefore, the reduction queue must be
-   empty. This implies that this successful result is the only successful
-   result that one might hope to find at this input offset. *)
-
-(* This said, perhaps it would be possible to continue parsing and succeed
-   at a greater input offset. *)
-
-let accept prod path =
-  assert (is_start prod);
-  assert (Production.length prod = 1);
-  assert (Path.length path = 1);
-  let edge = Path.extract path in
-  edge.semv
-
-(* -------------------------------------------------------------------------- *)
-
 (* The following two mutually recursive functions form the main loop of the
    GLR algorithm. The algorithm alternates between reductions and shifts. *)
 
 type work = {
-  queue: Q.t;
+  queue: (state, semv) Q.t;
   tops: Tops.t;
 }
+
+let compute_ddepths tops =
+  if debug then
+    assert (Tops.for_all tops @@ fun node -> node.ddepth = no_ddepth);
+  let now = Tops.date tops in
+  Tops.iter tops (compute now)
+
+let rec reset tops now node =
+  assert (node.date = now);
+  if verbose then eprintf "Registering node %s as a top node.\n"
+    (show_node node);
+  Tops.register tops node;
+  node.ddepth <- no_ddepth;
+  let edges = node.edges in
+  if MiniBabySet.is_singleton edges then begin
+    assert (MiniBabySet.is_singleton edges);
+    let edge = MiniBabySet.extract_singleton edges in
+    let child = edge.node in
+    if child.date = now then
+      reset tops now child
+  end
+  else
+    if debug then
+      assert (MiniBabySet.for_all (fun edge -> edge.node.date < now) edges)
 
 (* [exhaust_reductions ...] repeatedly performs reductions until the reduction
    queue [queue] becomes empty. A call [reduce ... path] can insert new
@@ -805,15 +1030,15 @@ let rec exhaust_reductions input ({ queue; tops } as work) =
     perform_shifts input work
   end
   else
-    let prod = Q.peek_prod queue
+    let prod : production = Obj.magic (Q.peek_prod queue)
     and path = Q.peek_path queue in
     Q.discard_min queue;
     if is_start prod then begin
       assert (Q.is_empty queue);
-      accept prod path
+      accept prod_length (prod :> int) path
     end
     else begin
-      if verbose then reducing prod path;
+      if verbose then reducing (Production.print prod) path;
       reduce input queue tops prod path;
       exhaust_reductions input work
     end
@@ -824,8 +1049,8 @@ let rec exhaust_reductions input ({ queue; tops } as work) =
    transfers control back to [exhaust_reductions]. *)
 
 and perform_shifts input ({ queue; tops } as work) =
-  if debug then check_GSS tops;
-  if verbose then show_tops tops;
+  if debug then check_GSS (Tops.iter tops);
+  if verbose then show_tops (Tops.cardinal tops) (Tops.iter tops);
   let date = Tops.date tops in
   (* Before consuming the next input symbol, retrieve its semantic value. *)
   let semv = token2value (Input.lookahead input) in
@@ -978,7 +1203,7 @@ and deterministic_mode work input top =
       let prod : production = Obj.magic (code lsr 2) in
       (* Test whether we can remain in deterministic mode. This is the case if
          the deterministic depth of the current node is large enough. *)
-      let n = length prod in
+      let n = Array.unsafe_get prod_length (prod :> int) in
       if top.ddepth < n then begin
         if verbose then eprintf
             "Unable to reduce down to depth %d in deterministic mode.\n" n;
@@ -988,9 +1213,9 @@ and deterministic_mode work input top =
         (* Construct the reduction path. *)
         let path = unique_path top n in
         if is_start prod then
-          accept prod path
+          accept prod_length (prod :> int) path
         else
-          let () = if verbose then reducing prod path in
+          let () = if verbose then reducing (Production.print prod) path in
           (* Lock the edges of this path. *)
           if debug then Path.lock path;
           (* Execute the semantic action. *)
@@ -1040,81 +1265,6 @@ and leave_deterministic_mode work input top =
   (* Start parsing in GLR mode again. *)
   normal_mode input work
 
-(* [reset] follows the unique path out of [top], as described above, and
-   resets the ddepth of every node along the path to [no_ddepth]. *)
-
-and reset tops now node =
-  assert (node.date = now);
-  if verbose then eprintf "Registering node %s as a top node.\n"
-    (show_node node);
-  Tops.register tops node;
-  node.ddepth <- no_ddepth;
-  let edges = node.edges in
-  if MiniBabySet.is_singleton edges then begin
-    assert (MiniBabySet.is_singleton edges);
-    let edge = MiniBabySet.extract_singleton edges in
-    let child = edge.node in
-    if child.date = now then
-      reset tops now child
-  end
-  else
-    (* There are several edges. The children cannot be top nodes,
-       I believe, because they must have been created in GLR mode,
-       before deterministic mode was entered. Do not visit them. *)
-    if debug then
-      assert (MiniBabySet.for_all (fun edge -> edge.node.date < now) edges)
-
-(* -------------------------------------------------------------------------- *)
-
-(* [compute_ddepths tops] computes the deterministic depth of every top node,
-   as described by the long comment above the function [deterministic_mode].  *)
-
-and compute_ddepths tops =
-  (* Every top node initially has ddepth [no_ddepth]. *)
-  if debug then
-    assert (Tops.for_all tops @@ fun node -> node.ddepth = no_ddepth);
-  (* Traverse the graph of the top nodes via depth-first search. Because this
-     graph is acyclic, we cannot possibly hit a node that is currently being
-     visited. Thus, when we reach a node, either its ddepth is [no_ddepth],
-     which means that this node has not yet been visited, or its ddepth has
-     already been set to its correct value. *)
-  let now = Tops.date tops in
-  Tops.iter tops (compute now)
-
-and compute_edges now (t : (state, semv) GSS.edge MiniBabySet.tree) =
-  match t with
-  | MiniBabySet.TLeaf ->
-      ()
-  | MiniBabySet.TSingle edge ->
-      let child = edge.node in
-      if child.date = now then compute now child
-  | MiniBabySet.TNode { l; v = edge; r; _ } ->
-      compute_edges now l;
-      let child = edge.node in
-      if child.date = now then compute now child;
-      compute_edges now r
-
-and compute now node =
-  assert (node.date = now);
-  if node.ddepth = no_ddepth then
-    (* This node has not yet been visited. *)
-    let edges = node.edges in
-    if MiniBabySet.is_singleton edges then begin
-      let edge = MiniBabySet.extract_singleton edges in
-      let child = edge.node in
-      if child.date = now then
-        compute now child;
-      assert (child.ddepth <> no_ddepth);
-      node.ddepth <- 1 + child.ddepth
-    end
-    else begin
-      compute_edges now edges;
-      node.ddepth <- 0
-    end;
-    if verbose then
-      eprintf "The deterministic depth of node %s is %d.\n"
-        (show_node node) node.ddepth
-
 (* -------------------------------------------------------------------------- *)
 
 (* The entry point. *)
@@ -1133,7 +1283,7 @@ let start state input =
   let work = lazy (
     let tops = Tops.create State.n in
     if debug then Tops.check tops;
-    { queue = Q.create top; tops }
+    { queue = Q.create ~n_prods top; tops }
   ) in
   (* Start parsing in deterministic mode (if enabled). *)
   if deterministic_mode_enabled then begin
@@ -1149,6 +1299,397 @@ let start state input =
     normal_mode input work
   end
 
+end (* Make *)
+
 (* -------------------------------------------------------------------------- *)
 
-end (* Make *)
+(* Direct packed-table GLR engine. *)
+
+(* Like [MenhirLib.TableInterpreter.Make], [MakePacked] unpacks the compact
+   tables once at functor instantiation into flat [int array]s (keeping the
+   1-bit bitmaps packed), and inlines all table lookups directly into the
+   engine functions using [Array.unsafe_get], avoiding indirect calls,
+   closure allocations, and [int list] allocations on fork states. *)
+
+module MakePacked (T : TableFormat.PACKED_TABLES) = struct
+
+type state = int
+type semv = Obj.t
+type node = (state, semv) GSS.node
+
+exception Error = T.Error
+
+let start = T.start
+let n_states = T.n
+let width = T.terminal_count
+let actions = T.semantic_action
+let n_prods = start + Array.length actions
+let token2terminal = T.token2terminal
+let token2value = T.token2value
+let merge = T.merge
+
+let dr = unpack_array_map (fun x -> x) T.packed_default_reduction
+let uab_s = unpack_bitmap "unique action" T.packed_unique_action_bitmap
+let ua_disp = unpack_array_map RowDisplacementDecode.decode T.packed_unique_action_displacement
+let ua_data = unpack_array_map (fun x -> x) T.packed_unique_action_data
+let sb_s = unpack_bitmap "shift" T.packed_shift_bitmap
+let shift_disp = unpack_array_map RowDisplacementDecode.decode T.packed_shift_displacement
+let shift_data = unpack_array_map (fun c -> c - 1) T.packed_shift_data
+let goto_disp = unpack_array_map RowDisplacementDecode.decode T.packed_goto_displacement
+let goto_data = unpack_array_map (fun c -> c - 1) T.packed_goto_data
+let prod_lhs = unpack_array_map (fun x -> x) T.packed_lhs
+let prod_length = unpack_array_map (fun x -> x) T.packed_length
+let red_idx_disp = unpack_array_map RowDisplacementDecode.decode T.packed_reductions_index_displacement
+let red_idx_data = unpack_array_map (fun x -> x) T.packed_reductions_index_data
+let red_pool =
+  unpack_reductions_pool
+    T.packed_reductions_pool_data
+    T.packed_reductions_pool_entry
+
+let () =
+  assert (Array.length dr >= n_states);
+  assert (Array.length ua_disp >= n_states);
+  assert (Array.length shift_disp >= n_states);
+  assert (Array.length goto_disp >= n_states);
+  assert (Array.length red_idx_disp >= n_states);
+  assert (Array.length prod_lhs >= n_prods);
+  assert (Array.length prod_length >= n_prods)
+
+module Tops =
+  Tops.Make(struct
+    type state = int
+    type semv = Obj.t
+  end)
+
+let prod_print prod =
+  sprintf "#%d" prod
+
+(* -------------------------------------------------------------------------- *)
+
+(* Populating the priority queue [queue] with reduction tasks. *)
+
+let accumulate_reduction_paths'' input queue top edge =
+  if debug then assert (has_edge top edge);
+  let s = top.state in
+  let c = Array.unsafe_get dr s in
+  if c <> 0 then begin
+    let prod = c lsr 2 in
+    let n = Array.unsafe_get prod_length prod in
+    if 0 < n then
+      let path = Path.grow edge (Path.empty top) in
+      enqueue_paths queue top prod edge.node (n - 1) path
+  end
+  else
+    let t = Input.lookahead_terminal input token2terminal in
+    if PackedIntArray.get1 uab_s (width * s + t) <> 0 then begin
+      let action = Array.unsafe_get ua_data (Array.unsafe_get ua_disp s + t) in
+      if action land 0b11 = 0b01 then begin
+        let prod = action lsr 2 in
+        let n = Array.unsafe_get prod_length prod in
+        if 0 < n then
+          let path = Path.grow edge (Path.empty top) in
+          enqueue_paths queue top prod edge.node (n - 1) path
+      end
+      else if action = 0b11 then begin
+        let idx = Array.unsafe_get red_idx_data (Array.unsafe_get red_idx_disp s + t) in
+        let prods = Array.unsafe_get red_pool idx in
+        let base_path = Path.grow edge (Path.empty top) in
+        for i = 0 to Array.length prods - 1 do
+          let prod = Array.unsafe_get prods i in
+          let n = Array.unsafe_get prod_length prod in
+          if 0 < n then
+            enqueue_paths queue top prod edge.node (n - 1) base_path
+        done
+      end
+    end
+
+let accumulate_reduction_paths' input queue top =
+  let s = top.state in
+  let c = Array.unsafe_get dr s in
+  if c <> 0 then begin
+    let prod = c lsr 2 in
+    let n = Array.unsafe_get prod_length prod in
+    enqueue_paths queue top prod top n (Path.empty top)
+  end
+  else
+    let t = Input.lookahead_terminal input token2terminal in
+    if PackedIntArray.get1 uab_s (width * s + t) <> 0 then begin
+      let action = Array.unsafe_get ua_data (Array.unsafe_get ua_disp s + t) in
+      if action land 0b11 = 0b01 then begin
+        let prod = action lsr 2 in
+        let n = Array.unsafe_get prod_length prod in
+        enqueue_paths queue top prod top n (Path.empty top)
+      end
+      else if action = 0b11 then begin
+        let idx = Array.unsafe_get red_idx_data (Array.unsafe_get red_idx_disp s + t) in
+        let prods = Array.unsafe_get red_pool idx in
+        let base_path = Path.empty top in
+        for i = 0 to Array.length prods - 1 do
+          let prod = Array.unsafe_get prods i in
+          let n = Array.unsafe_get prod_length prod in
+          enqueue_paths queue top prod top n base_path
+        done
+      end
+    end
+
+let[@inline] accumulate_reduction_paths input queue tops =
+  Tops.iter tops @@ fun top ->
+  accumulate_reduction_paths' input queue top
+
+(* -------------------------------------------------------------------------- *)
+
+(* [reduce ... prod path] performs a reduction task extracted from [queue]. *)
+
+let reduce input queue tops prod path =
+  if debug then assert (prod >= start);
+  if debug then check_path (Tops.present tops) path;
+  if debug then Path.lock path;
+  match Array.unsafe_get actions (prod - start) input path with
+  | exception Reject -> ()
+  | semv ->
+  let left = Path.leftmost path in
+  let state =
+    Array.unsafe_get goto_data
+      (Array.unsafe_get goto_disp left.state +
+       Array.unsafe_get prod_lhs prod)
+  in
+  assert (state >= 0);
+  let right = Tops.find_or_sentinel tops state in
+  if Tops.is_sentinel right then
+      let edge = { node = left; semv; locked = false } in
+      let date = Tops.date tops in
+      let edges = singleton edge
+      and ddepth = no_ddepth in
+      let right = { state; date; edges; ddepth } in
+      let top = right in
+      Tops.register tops top;
+      if debug then Tops.check tops;
+      if verbose then creating_new_node_and_edge top edge;
+      if verbose then eprintf "Discovering paths out of this new node...\n";
+      accumulate_reduction_paths' input queue top
+  else begin
+      assert (right.date = Tops.date tops);
+      let edge = find_existing_edge right left in
+      if edge != sentinel_edge () then begin
+          assert (edge.node == left);
+          if verbose then merging right edge;
+          if debug then assert (not edge.locked);
+          let nt = Array.unsafe_get prod_lhs prod in
+          edge.semv <- merge nt edge.semv semv input left.date right.date
+      end
+      else begin
+          let edge = { node = left; semv; locked = false } in
+          install right edge;
+          if verbose then creating_new_edge right edge;
+          let top = right in
+          if verbose then eprintf "Discovering paths out of this new edge...\n";
+          accumulate_reduction_paths'' input queue top edge
+      end
+  end
+
+(* -------------------------------------------------------------------------- *)
+
+(* Main loop and deterministic mode. *)
+
+type work = {
+  queue: (state, semv) Q.t;
+  tops: Tops.t;
+}
+
+let compute_ddepths tops =
+  if debug then
+    assert (Tops.for_all tops @@ fun node -> node.ddepth = no_ddepth);
+  let now = Tops.date tops in
+  Tops.iter tops (compute now)
+
+let rec reset tops now node =
+  assert (node.date = now);
+  if verbose then eprintf "Registering node %s as a top node.\n"
+    (show_node node);
+  Tops.register tops node;
+  node.ddepth <- no_ddepth;
+  let edges = node.edges in
+  if MiniBabySet.is_singleton edges then begin
+    assert (MiniBabySet.is_singleton edges);
+    let edge = MiniBabySet.extract_singleton edges in
+    let child = edge.node in
+    if child.date = now then
+      reset tops now child
+  end
+  else
+    if debug then
+      assert (MiniBabySet.for_all (fun edge -> edge.node.date < now) edges)
+
+let rec exhaust_reductions input ({ queue; tops } as work) =
+  if Q.is_empty queue then begin
+    compute_ddepths tops;
+    perform_shifts input work
+  end
+  else
+    let prod = Q.peek_prod queue
+    and path = Q.peek_path queue in
+    Q.discard_min queue;
+    if prod < start then begin
+      assert (Q.is_empty queue);
+      accept prod_length prod path
+    end
+    else begin
+      if verbose then reducing (prod_print prod) path;
+      reduce input queue tops prod path;
+      exhaust_reductions input work
+    end
+
+and perform_shifts input ({ queue; tops } as work) =
+  if debug then check_GSS (Tops.iter tops);
+  if verbose then show_tops (Tops.cardinal tops) (Tops.iter tops);
+  let date = Tops.date tops in
+  let semv = token2value (Input.lookahead input) in
+  Tops.bump tops;
+  if debug then Tops.check tops;
+  let () =
+    Tops.iter_prev tops @@ fun node ->
+    let s = node.state in
+    if Array.unsafe_get dr s = 0 then begin
+      let t = Input.lookahead_terminal input token2terminal in
+      if PackedIntArray.get1 sb_s (width * s + t) = 1 then begin
+        let state = Array.unsafe_get shift_data (Array.unsafe_get shift_disp s + t) in
+        assert (state >= 0);
+        let edge = { node; semv; locked = true } in
+        let top = Tops.find_or_sentinel tops state in
+        if not (Tops.is_sentinel top) then begin
+            if verbose then eprintf "Shifting from node %s to existing node %s.\n"
+              (show_node node) (show_node top);
+            install top edge
+        end
+        else begin
+            let date = date + 1
+            and edges = singleton edge
+            and ddepth = no_ddepth in
+            let top = { state; date; edges; ddepth } in
+            Tops.register tops top;
+            if verbose then eprintf "Shifting from node %s to new node %s.\n"
+              (show_node node) (show_node top);
+            if debug then Tops.check tops
+        end
+      end
+    end
+  in
+  Input.consume input;
+  if Tops.cardinal tops = 0 then
+    raise (Error (Tops.elements_prev tops));
+  assert (Q.is_empty queue);
+  if deterministic_mode_enabled && Tops.cardinal tops = 1 then
+    let () = compute_ddepths tops in
+    let top = Tops.extract_singleton tops in
+    if verbose then eprintf "Entering deterministic mode.\n%!";
+    deterministic_mode (Lazy.from_val work) input top
+  else
+    normal_mode input work
+
+and normal_mode input ({ queue; tops } as work) =
+  if verbose then eprintf "Discovering reduction paths...\n";
+  accumulate_reduction_paths input queue tops;
+  exhaust_reductions input work
+
+and deterministic_mode work input top =
+  assert (top.ddepth <> no_ddepth);
+  let s = top.state in
+  let c = Array.unsafe_get dr s in
+  let code =
+    if c <> 0 then c
+    else
+      let t = Input.lookahead_terminal input token2terminal in
+      if PackedIntArray.get1 uab_s (width * s + t) = 0 then 0
+      else Array.unsafe_get ua_data (Array.unsafe_get ua_disp s + t)
+  in
+  let opcode = code land 0b11 in
+  if opcode = 0b10 then begin
+      let state = code lsr 2 in
+      let node = top in
+      let semv = token2value (Input.lookahead input) in
+      let edge = { node; semv; locked = true } in
+      let date = node.date + 1
+      and edges = singleton edge
+      and ddepth = node.ddepth + 1 in
+      let top = { state; date; edges; ddepth } in
+      if verbose then creating_new_node_and_edge top edge;
+      Input.consume input;
+      deterministic_mode work input top
+  end
+  else if opcode = 0b01 then begin
+      let prod = code lsr 2 in
+      let n = Array.unsafe_get prod_length prod in
+      if top.ddepth < n then begin
+        if verbose then eprintf
+            "Unable to reduce down to depth %d in deterministic mode.\n" n;
+        leave_deterministic_mode work input top
+      end
+      else
+        let path = unique_path top n in
+        if prod < start then
+          accept prod_length prod path
+        else
+          let () = if verbose then reducing (prod_print prod) path in
+          if debug then Path.lock path;
+          match Array.unsafe_get actions (prod - start) input path with
+          | exception Reject -> raise (Error [top])
+          | semv ->
+          let left = Path.leftmost path in
+          let state =
+            Array.unsafe_get goto_data
+              (Array.unsafe_get goto_disp left.state +
+               Array.unsafe_get prod_lhs prod)
+          in
+          assert (state >= 0);
+          let node = left in
+          let edge = { node; semv; locked = false } in
+          let date = top.date in
+          let edges = singleton edge
+          and ddepth = left.ddepth + 1 in
+          let top = { state; date; edges; ddepth } in
+          if verbose then creating_new_node_and_edge top edge;
+          deterministic_mode work input top
+  end
+  else if code = 0b11 then begin
+      if verbose then eprintf
+        "Unable to remain in deterministic mode due to multiple actions.\n";
+      leave_deterministic_mode work input top
+  end
+  else
+      raise (Error [top])
+
+and leave_deterministic_mode work input top =
+  let ({ queue; tops } as work) = Lazy.force work in
+  assert (Q.is_empty queue);
+  assert (Tops.cardinal tops = 0);
+  if verbose then eprintf "Leaving deterministic mode.\n%!";
+  let now = top.date in
+  Tops.advance tops now;
+  reset tops now top;
+  if debug then Tops.check tops;
+  normal_mode input work
+
+let start state input =
+  let date = 0
+  and edges = MiniBabySet.empty
+  and ddepth = no_ddepth in
+  let top = { state; date; edges; ddepth } in
+  let work = lazy (
+    let tops = Tops.create n_states in
+    if debug then Tops.check tops;
+    { queue = Q.create ~n_prods top; tops }
+  ) in
+  if deterministic_mode_enabled then begin
+    if verbose then eprintf "Starting in deterministic mode.\n%!";
+    top.ddepth <- 0;
+    deterministic_mode work input top
+  end
+  else begin
+    let work = Lazy.force work in
+    let tops = work.tops in
+    Tops.register tops top;
+    if debug then Tops.check tops;
+    normal_mode input work
+  end
+
+end (* MakePacked *)

@@ -138,3 +138,55 @@ module type TABLES = sig
   val semantic_action: (token input -> (int, Obj.t) Path.t -> Obj.t) array
 
 end
+
+(**This signature extends {!TABLES} with direct access to the packed
+   representation of the tables that the GLR engine consults, allowing
+   [GLR.MakePacked] to unpack and read them directly without indirect
+   calls through accessor functions. *)
+module type PACKED_TABLES = sig
+
+  include TABLES
+
+  (**[terminal_count] is the number of terminal symbols, without [#]. *)
+  val terminal_count: int
+
+  (**The table that maps a production to its left-hand side. *)
+  val packed_lhs: PackedIntArray.t
+
+  (**The table that maps a production to its length. *)
+  val packed_length: PackedIntArray.t
+
+  (**The default reduction table. *)
+  val packed_default_reduction: PackedIntArray.t
+
+  (**The unique action bitmap. Its bit width is 1. Its rows have width
+     [terminal_count] and are laid out one after another. *)
+  val packed_unique_action_bitmap: PackedIntArray.t
+
+  (**The displacement table and data table of the compressed unique action
+     table. *)
+  val packed_unique_action_displacement: PackedIntArray.t
+  val packed_unique_action_data: PackedIntArray.t
+
+  (**The shift bitmap. Its bit width is 1. Its rows have width
+     [terminal_count] and are laid out one after another. *)
+  val packed_shift_bitmap: PackedIntArray.t
+
+  (**The displacement table and data table of the compressed shift table. *)
+  val packed_shift_displacement: PackedIntArray.t
+  val packed_shift_data: PackedIntArray.t
+
+  (**The displacement table and data table of the compressed reductions index
+     table. *)
+  val packed_reductions_index_displacement: PackedIntArray.t
+  val packed_reductions_index_data: PackedIntArray.t
+
+  (**The data table and entry table of the linearized reductions pool. *)
+  val packed_reductions_pool_data: PackedIntArray.t
+  val packed_reductions_pool_entry: PackedIntArray.t
+
+  (**The displacement table and data table of the compressed goto table. *)
+  val packed_goto_displacement: PackedIntArray.t
+  val packed_goto_data: PackedIntArray.t
+
+end
