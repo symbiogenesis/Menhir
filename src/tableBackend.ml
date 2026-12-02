@@ -133,15 +133,18 @@ let ti =
    the semantic action, then it is bound to the semantic value. The
    position variables are always bound. *)
 
-let reducecellparams prod i _symbol (next : pattern) : pattern =
+let reducecellparams prod semvars posvars length i _symbol (next : pattern) : pattern =
 
   let ids = Production.identifiers prod in
+  let id = ids.(i) in
+  let spv = sprintf "_startpos_%s_" id
+  and epv = sprintf "_endpos_%s_" id in
 
   PRecord [
     fstate, (if i = 0 then PVar state else PWildcard);
-    fsemv, PVar ids.(i);
-    fstartp, PVar (sprintf "_startpos_%s_" ids.(i));
-    fendp, PVar (sprintf "_endpos_%s_" ids.(i));
+    fsemv, (if StringSet.mem id semvars then PVar id else PWildcard);
+    fstartp, (if (length > 0 && i = 0) || StringSet.mem spv posvars then PVar spv else PWildcard);
+    fendp, (if (length > 0 && i = length - 1) || StringSet.mem epv posvars then PVar epv else PWildcard);
     fnext, next;
   ]
 
@@ -151,6 +154,64 @@ let reducecellparams prod i _symbol (next : pattern) : pattern =
 let endpos_of_top_stack_cell =
   ERecordAccess(EVar stack, fendp)
 
+(* Structural equality on [IL.typ], ignoring outer parentheses and source
+   locations on [Declared]. *)
+
+let rec strip_parens s =
+  let s = String.trim s in
+  let n = String.length s in
+  if n >= 2 && s.[0] = '(' && s.[n - 1] = ')' then
+    let rec wrapped i depth =
+      if i >= n - 1 then depth = 1
+      else
+        let d =
+          match s.[i] with
+          | '(' -> depth + 1
+          | ')' -> depth - 1
+          | _ -> depth
+        in
+        d > 0 && wrapped (i + 1) d
+    in
+    if wrapped 1 1 then strip_parens (String.sub s 1 (n - 2)) else s
+  else
+    s
+
+let ocamltype_content = function
+  | OCamlType.Declared s -> strip_parens (Located.value s)
+  | OCamlType.Inferred s -> strip_parens s
+
+let rec same_typ (t1 : typ) (t2 : typ) =
+  match t1, t2 with
+  | TypTextual o1, TypTextual o2 -> ocamltype_content o1 = ocamltype_content o2
+  | TypVar v1, TypVar v2 -> v1 = v2
+  | TypApp (c1, args1), TypApp (c2, args2) ->
+      c1 = c2 && List.length args1 = List.length args2 && List.for_all2 same_typ args1 args2
+  | TypTuple ts1, TypTuple ts2 ->
+      List.length ts1 = List.length ts2 && List.for_all2 same_typ ts1 ts2
+  | TypArrow (a1, b1), TypArrow (a2, b2) ->
+      same_typ a1 a2 && same_typ b1 b2
+  | TypAs (a1, s1), TypAs (a2, s2) ->
+      s1 = s2 && same_typ a1 a2
+  | _ -> false
+
+(* [is_identity_action prod] holds when [prod] has length 1, uses no position
+   keywords, simply returns its single RHS semantic value variable, and has
+   structurally equal input/output semantic value types. *)
+
+let is_identity_action prod =
+  Production.length prod = 1 &&
+  let nt, rhs = Production.def prod
+  and ids = Production.identifiers prod
+  and action = Production.action prod in
+  StringSet.is_empty (Action.posvars action) &&
+  not (Action.has_beforeend action) &&
+  same_typ (semvtype1 rhs.(0)) (semvtype nt) &&
+  let id = ids.(0) in
+  match Action.expr action with
+  | EVar v -> v = id
+  | ETextual s -> strip_parens (Located.value s) = id
+  | _ -> false
+
 (* This is the body of the [reduce] function associated with production
    [prod]. It assumes that the variable [stack] is bound. *)
 
@@ -158,38 +219,38 @@ let reducebody prod =
 
   let nt, rhs = Production.def prod
   and ids = Production.identifiers prod
-  and length = Production.length prod in
+  and length = Production.length prod
+  and action = Production.action prod in
+  let semvars = Action.semvars action
+  and posvars = Action.posvars action in
 
   (* Build a pattern that represents the shape of the stack. Out of
      the stack, we extract a state (except when the production is an
-     epsilon production) and a number of semantic values. *)
-
-  (* At the same time, build a series of casts. The semantic value
-     variables bound by the pattern [pat] have type [Obj.t]. They
-     must be cast to the correct type. *)
-
-  (* We want a [fold] that begins with the deepest cells in the stack.
-     Folding from left to right on [rhs] is appropriate. *)
+     epsilon production) and only the semantic values and positions
+     that are used by the action or the output cell. *)
 
   let (_ : int), pat, casts =
     Array.fold_left (fun (i, pat, casts) symbol ->
+      let casts =
+        if StringSet.mem ids.(i) semvars then
+          bcast ids.(i) (semvtype1 symbol) :: casts
+        else
+          casts
+      in
       i + 1,
-      reducecellparams prod i symbol pat,
-      bcast ids.(i) (semvtype1 symbol) :: casts
+      reducecellparams prod semvars posvars length i symbol pat,
+      casts
     ) (0, PVar stack, []) rhs
   in
 
-  (* Bind the conventional variable [beforeendp], for use by the semantic
-     action. If the semantic action does not use this variable, then this
-     binding is dead code and can be ignored by the OCaml compiler. Bind the
-     variables [startp] and [endp] for our own use below; they are used in the
-     construction of a new stack cell. The semantic action cannot use them,
-     because the keywords [$startpos] and [$endpos] are expanded away. *)
+  (* Bind [beforeendp] only if [$endpos($0)] is used by the semantic action.
+     Bind [startp] and [endp] for the new stack cell. *)
 
   let posbindings =
-    ( PVar beforeendp,
-      endpos_of_top_stack_cell
-    ) ::
+    (if Action.has_beforeend action then
+       [ PVar beforeendp, endpos_of_top_stack_cell ]
+     else
+       []) @
     ( PVar startp,
       if length > 0 then
         EVar (sprintf "_startpos_%s_" ids.(0))
@@ -211,7 +272,7 @@ let reducebody prod =
 
   let act =
     annotate (semvtype nt) @@
-    Action.expr (Production.action prod)
+    Action.expr action
   in
 
   ecomment (Production.print prod) @@
@@ -242,7 +303,10 @@ let reducebody prod =
    pattern produced by [reducecellparams] above. *)
 
 let stack_action prod =
-  EFun ([ PVar stack; PVar state ], reducebody prod)
+  if is_identity_action prod then
+    EVar (runtimelib ^ ".TableInterpreter.identity_action")
+  else
+    EFun ([ PVar stack; PVar state ], reducebody prod)
 
 (* Export the number of start productions. *)
 
@@ -433,6 +497,16 @@ let semantic_action =
     EVar (runtimelib ^ ".TableInterpreter.semantic_action_of_stack_action"),
     [ EVar "stack_action" ]
   )
+
+let needs_positions =
+  let b =
+    Production.foldx (fun prod acc ->
+      acc ||
+      let action = Production.action prod in
+      not (StringSet.is_empty (Action.posvars action)) || Action.has_beforeend action
+    ) false
+  in
+  def "needs_positions" @@ EData ((if b then "true" else "false"), [])
 
 (* -------------------------------------------------------------------------- *)
 
@@ -870,6 +944,7 @@ let program =
         List.map valdef (
           stack_action ::
           semantic_action ::
+          needs_positions ::
           def "terminal_count" (EIntConst (Terminal.n - 1)) ::
           token2terminal ::
           def "error_terminal" (EIntConst (Terminal.encode Terminal.error)) ::

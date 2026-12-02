@@ -286,6 +286,8 @@ let semantic_action_of_stack_action actions =
       action env.EngineTypes.stack env.EngineTypes.current
   ) actions
 
+let identity_action stack _ = stack
+
 (* -------------------------------------------------------------------------- *)
 
 (* The engine reads the tables at every step, so it is worth making each
@@ -393,15 +395,40 @@ module Make (T : TableFormat.PACKED_TABLES) = struct
   let ga = unpack_array_map (fun c -> c - 1) T.packed_goto_data
   let width = T.terminal_count
   let start_productions = T.start
-  let stack_action = T.stack_action
+  let n_prods = Array.length lhs
+  let stack_action_by_prod =
+    let sa = T.stack_action in
+    let n_sa = Array.length sa in
+    Array.init n_prods (fun p ->
+      let i = p - start_productions in
+      if i >= 0 && i < n_sa then Array.unsafe_get sa i
+      else identity_action
+    )
+  let is_id =
+    let sa = T.stack_action in
+    let n_sa = Array.length sa in
+    Array.init n_prods (fun p ->
+      let i = p - start_productions in
+      i >= 0 && i < n_sa && Array.unsafe_get sa i == identity_action
+    )
+  let needs_positions = T.needs_positions
   let token2terminal = T.token2terminal
   let token2value = T.token2value
   let error_terminal = T.error_terminal
   let error_value = ET.error_value
 
   (* Combine default-reduction check and [s * width] row-offset computation
-     into a single [row_base] table, and flatten the action table for
-     small/medium grammars so non-default lookups take one array read. *)
+     into a single [row_base] table (for fast loops), and flatten the action
+     table for small/medium grammars into 2-bit-tagged entries:
+       - 0: error
+       - 0b00 (non-zero, payload = nt + 1): identity reduce
+       - 0b01 (payload = prod): non-identity reduce or accept
+       - 0b10 (payload = state): shift/discard
+       - 0b11 (payload = state): shift/nodiscard
+     In [row_base]:
+       - >= 0: [s * width] (no default reduction)
+       - < 0, [(lnot base) land 1 = 0]: identity default reduction, [nt = (lnot base) lsr 1]
+       - < 0, [(lnot base) land 1 = 1]: non-identity default reduction / accept, [prod = (lnot base) lsr 1] *)
   let n_states = min (Array.length dr) (Array.length ad)
   let use_flat_action =
     (width = 0 || n_states <= 65536 / width)
@@ -409,8 +436,14 @@ module Make (T : TableFormat.PACKED_TABLES) = struct
   let row_base =
     Array.init n_states (fun s ->
       let code = Array.unsafe_get dr s in
-      if code <> 0 then lnot (code lsr 2)
-      else s * width
+      if code <> 0 then
+        let prod = code lsr 2 in
+        if Array.unsafe_get is_id prod then
+          lnot ((Array.unsafe_get lhs prod) lsl 1)
+        else
+          lnot ((prod lsl 1) lor 1)
+      else
+        s * width
     )
   let flat_action_tbl =
     if not use_flat_action then [||]
@@ -422,7 +455,16 @@ module Make (T : TableFormat.PACKED_TABLES) = struct
           let ad_s = Array.unsafe_get ad s in
           for t = 0 to width - 1 do
             if PackedIntArray.get1 error_s (base + t) = 1 then
-              Array.unsafe_set tbl (base + t) (Array.unsafe_get aa (ad_s + t))
+              let action = Array.unsafe_get aa (ad_s + t) in
+              let opcode = action land 0b11
+              and param = action lsr 2 in
+              let packed =
+                if opcode = 0b01 && Array.unsafe_get is_id param then
+                  (Array.unsafe_get lhs param + 1) lsl 2
+                else
+                  action
+              in
+              Array.unsafe_set tbl (base + t) packed
           done
       done;
       tbl
@@ -506,9 +548,9 @@ module Make (T : TableFormat.PACKED_TABLES) = struct
 
   let check_for_default_reduction (env : 'a env) : 'a checkpoint =
     let s = env.current in
-    let base = Array.unsafe_get row_base s in
-    if base < 0 then
-      announce_reduce env (lnot base)
+    let code = Array.unsafe_get dr s in
+    if code <> 0 then
+      announce_reduce env (code lsr 2)
     (* This is [check_for_error_token]. *)
     else if env.error then begin
       if log then
@@ -518,24 +560,32 @@ module Make (T : TableFormat.PACKED_TABLES) = struct
     else
       let (token, _, _) = env.triple in
       let terminal = token2terminal token in
-      let action =
-        if use_flat_action then
-          Array.unsafe_get flat_action_tbl (base + terminal)
-        else if PackedIntArray.get1 error_s (base + terminal) = 1 then
-          Array.unsafe_get aa (Array.unsafe_get ad s + terminal)
-        else
-          0
-      in
-      if action <> 0 then
+      if use_flat_action then
+        let action = Array.unsafe_get flat_action_tbl (s * width + terminal) in
+        if action <> 0 then
+          let opcode = action land 0b11
+          and param = action lsr 2 in
+          if opcode >= 0b10 then
+            shift env (opcode = 0b10) terminal (token2value token) param
+          else if opcode = 0b01 then
+            announce_reduce env param
+          else
+            let prod =
+              Array.unsafe_get aa (Array.unsafe_get ad s + terminal) lsr 2
+            in
+            announce_reduce env prod
+        else begin
+          if log then
+            Log.initiating_error_handling();
+          HandlingError { env with error = true }
+        end
+      else if PackedIntArray.get1 error_s (s * width + terminal) = 1 then
+        let action = Array.unsafe_get aa (Array.unsafe_get ad s + terminal) in
         let opcode = action land 0b11
         and param = action lsr 2 in
         if opcode >= 0b10 then
-          (* 0b10 : shift/discard *)
-          (* 0b11 : shift/nodiscard *)
           shift env (opcode = 0b10) terminal (token2value token) param
         else
-          (* 0b01 : reduce *)
-          (* 0b00 : cannot happen *)
           announce_reduce env param
       else begin
         (* This is [initiate]. *)
@@ -564,7 +614,8 @@ module Make (T : TableFormat.PACKED_TABLES) = struct
     if log then
       Log.reduce_or_accept prod;
     let stack =
-      stack_action.(prod - start_productions) env.stack env.current
+      if Array.unsafe_get is_id prod then env.stack
+      else (Array.unsafe_get stack_action_by_prod prod) env.stack env.current
     in
     let current =
       Array.unsafe_get ga
@@ -692,7 +743,14 @@ module Make (T : TableFormat.PACKED_TABLES) = struct
   = fun read triple terminal stack current ->
       let base = Array.unsafe_get row_base current in
       if base < 0 then
-        fast_reduce read triple terminal stack current (lnot base)
+        let d = lnot base in
+        if d land 1 = 0 then
+          let current =
+            Array.unsafe_get ga (Array.unsafe_get gd stack.state + (d lsr 1))
+          in
+          fast_run read triple terminal stack current
+        else
+          fast_reduce read triple terminal stack current (d lsr 1)
       else
         let terminal =
           if terminal >= 0 then terminal
@@ -711,9 +769,7 @@ module Make (T : TableFormat.PACKED_TABLES) = struct
         if action <> 0 then
           let opcode = action land 0b11
           and param = action lsr 2 in
-          if opcode = 0b01 then
-            fast_reduce read triple terminal stack current param
-          else
+          if opcode >= 0b10 then
             let (token, startp, endp) = triple in
             let stack = {
               state = current;
@@ -726,6 +782,13 @@ module Make (T : TableFormat.PACKED_TABLES) = struct
               fast_run read (read ()) (-1) stack param
             else
               fast_run read triple terminal stack param
+          else if opcode = 0b01 then
+            fast_reduce read triple terminal stack current param
+          else
+            let current =
+              Array.unsafe_get ga (Array.unsafe_get gd stack.state + (param - 1))
+            in
+            fast_run read triple terminal stack current
         else
           HandlingError { error = true; triple; stack; current }
 
@@ -736,7 +799,10 @@ module Make (T : TableFormat.PACKED_TABLES) = struct
       if prod < start_productions then
         Accepted (Obj.obj stack.semv)
       else
-        let stack = stack_action.(prod - start_productions) stack current in
+        let stack =
+          if Array.unsafe_get is_id prod then stack
+          else (Array.unsafe_get stack_action_by_prod prod) stack current
+        in
         let current =
           Array.unsafe_get ga
             (Array.unsafe_get gd stack.state + Array.unsafe_get lhs prod)
@@ -748,89 +814,22 @@ module Make (T : TableFormat.PACKED_TABLES) = struct
 
   (* Zero-tuple fast path for [entry]: reads tokens directly from [lexer] and
      [lexbuf] without allocating [(token, startp, endp)] triples or supplier
-     closures. *)
+     closures. When [not needs_positions], [lex_start_p] and [lex_curr_p] are
+     read only if a syntax error occurs. *)
 
-  let rec fast_entry_run lexer lexbuf token startp endp terminal stack current
-      : semantic_value checkpoint =
-    let base = Array.unsafe_get row_base current in
-    if base < 0 then
-      fast_entry_reduce lexer lexbuf token startp endp terminal stack current (lnot base)
-    else
-      let terminal =
-        if terminal >= 0 then terminal else token2terminal token
-      in
-      let action =
-        if use_flat_action then
-          Array.unsafe_get flat_action_tbl (base + terminal)
-        else if PackedIntArray.get1 error_s (base + terminal) = 1 then
-          Array.unsafe_get aa (Array.unsafe_get ad current + terminal)
-        else
-          0
-      in
-      if action <> 0 then
-        let opcode = action land 0b11
-        and param = action lsr 2 in
-        if opcode = 0b01 then
-          fast_entry_reduce lexer lexbuf token startp endp terminal stack current param
-        else
-          let stack = {
-            state = current;
-            semv = token2value token;
-            startp;
-            endp;
-            next = stack;
-          } in
-          if opcode = 0b10 then
-            fast_entry_discard lexer lexbuf stack param
-          else
-            fast_entry_run lexer lexbuf token startp endp terminal stack param
-      else
-        HandlingError { error = true; triple = (token, startp, endp); stack; current }
-
-  and fast_entry_reduce lexer lexbuf token startp endp terminal stack current prod
-      : semantic_value checkpoint =
-    if prod < start_productions then
-      Accepted (Obj.obj stack.semv)
-    else
-      let stack = stack_action.(prod - start_productions) stack current in
-      let current =
-        Array.unsafe_get ga
-          (Array.unsafe_get gd stack.state + Array.unsafe_get lhs prod)
-      in
-      fast_entry_run lexer lexbuf token startp endp terminal stack current
-
-  and fast_entry_discard lexer lexbuf stack current : semantic_value checkpoint =
-    let token = lexer lexbuf in
-    let startp = lexbuf.Lexing.lex_start_p
-    and endp = lexbuf.Lexing.lex_curr_p in
-    fast_entry_run lexer lexbuf token startp endp (-1) stack current
-
-  (* ------------------------------------------------------------------------ *)
-
-  (* The loops. *)
-
-  (* Each of the following loops is the loop of the same name in [Engine], as
-     it stood before it was optimized there: it calls [offer] and [resume]
-     (here, the functions that these two functions call) until the parser
-     stops. The only difference is that, when a token is needed and logging
-     is disabled, the fast path is taken until the parser accepts or detects
-     an error. Because every [InputNeeded] checkpoint leads there, the fast
-     path is left only when an error is being handled, and is entered again
-     when a token is needed. *)
-
-  let rec loop_ strategy read checkpoint =
+  let rec loop_fast strategy read checkpoint =
     match checkpoint with
     | InputNeeded env ->
         if log then
-          loop_ strategy read (discard env (read()))
+          loop_fast strategy read (discard env (read()))
         else
-          loop_ strategy read (fast_discard read env.stack env.current)
+          loop_fast strategy read (fast_discard read env.stack env.current)
     | Shifting (_, env, please_discard) ->
-        loop_ strategy read (run env please_discard)
+        loop_fast strategy read (run env please_discard)
     | AboutToReduce (env, prod) ->
-        loop_ strategy read (reduce env prod)
+        loop_fast strategy read (reduce env prod)
     | HandlingError env ->
-        loop_ strategy read (error strategy env)
+        loop_fast strategy read (error strategy env)
     | Accepted v ->
         v
     | Rejected ->
@@ -838,12 +837,12 @@ module Make (T : TableFormat.PACKED_TABLES) = struct
 
   let loop : 'a . ?strategy:strategy -> supplier -> 'a checkpoint -> 'a =
     fun ?(strategy=`Legacy) read checkpoint ->
-      loop_ strategy read checkpoint
+      loop_fast strategy read checkpoint
 
   let entry strategy (s : state) lexer lexbuf : semantic_value =
     let initial = lexbuf.Lexing.lex_curr_p in
     if log then
-      loop_ strategy (lexer_lexbuf_to_supplier lexer lexbuf) (start s initial)
+      loop_fast strategy (lexer_lexbuf_to_supplier lexer lexbuf) (start s initial)
     else
       let rec empty = {
         state = s;
@@ -852,25 +851,97 @@ module Make (T : TableFormat.PACKED_TABLES) = struct
         endp = initial;
         next = empty;
       } in
-      let rec entry_loop checkpoint =
+      let rec fast_entry_run token startp endp terminal stack current : semantic_value =
+        let base = Array.unsafe_get row_base current in
+        if base < 0 then
+          let d = lnot base in
+          if d land 1 = 0 then
+            let current =
+              Array.unsafe_get ga (Array.unsafe_get gd stack.state + (d lsr 1))
+            in
+            fast_entry_run token startp endp terminal stack current
+          else
+            fast_entry_reduce token startp endp terminal stack current (d lsr 1)
+        else
+          let terminal =
+            if terminal >= 0 then terminal else token2terminal token
+          in
+          let action =
+            if use_flat_action then
+              Array.unsafe_get flat_action_tbl (base + terminal)
+            else if PackedIntArray.get1 error_s (base + terminal) = 1 then
+              Array.unsafe_get aa (Array.unsafe_get ad current + terminal)
+            else
+              0
+          in
+          if action <> 0 then
+            let opcode = action land 0b11
+            and param = action lsr 2 in
+            if opcode >= 0b10 then
+              let stack = {
+                state = current;
+                semv = token2value token;
+                startp;
+                endp;
+                next = stack;
+              } in
+              if opcode = 0b10 then
+                fast_entry_discard stack param
+              else
+                fast_entry_run token startp endp terminal stack param
+            else if opcode = 0b01 then
+              fast_entry_reduce token startp endp terminal stack current param
+            else
+              let current =
+                Array.unsafe_get ga (Array.unsafe_get gd stack.state + (param - 1))
+              in
+              fast_entry_run token startp endp terminal stack current
+          else
+            let startp, endp =
+              if needs_positions then startp, endp
+              else lexbuf.Lexing.lex_start_p, lexbuf.Lexing.lex_curr_p
+            in
+            entry_recover
+              (HandlingError { error = true; triple = (token, startp, endp); stack; current })
+      and fast_entry_reduce token startp endp terminal stack current prod : semantic_value =
+        if prod < start_productions then
+          stack.semv
+        else
+          let stack =
+            if Array.unsafe_get is_id prod then stack
+            else (Array.unsafe_get stack_action_by_prod prod) stack current
+          in
+          let current =
+            Array.unsafe_get ga
+              (Array.unsafe_get gd stack.state + Array.unsafe_get lhs prod)
+          in
+          fast_entry_run token startp endp terminal stack current
+      and fast_entry_discard stack current : semantic_value =
+        let token = lexer lexbuf in
+        let startp, endp =
+          if needs_positions then lexbuf.Lexing.lex_start_p, lexbuf.Lexing.lex_curr_p
+          else initial, initial
+        in
+        fast_entry_run token startp endp (-1) stack current
+      and entry_recover (checkpoint : semantic_value checkpoint) : semantic_value =
         match checkpoint with
         | InputNeeded env ->
-            entry_loop (fast_entry_discard lexer lexbuf env.stack env.current)
+            fast_entry_discard env.stack env.current
         | Shifting (_, env, please_discard) ->
             if please_discard then
-              entry_loop (fast_entry_discard lexer lexbuf env.stack env.current)
+              fast_entry_discard env.stack env.current
             else
-              entry_loop (run env false)
+              entry_recover (run env false)
         | AboutToReduce (env, prod) ->
-            entry_loop (reduce env prod)
+            entry_recover (reduce env prod)
         | HandlingError env ->
-            entry_loop (error strategy env)
+            entry_recover (error strategy env)
         | Accepted v ->
             v
         | Rejected ->
             raise Error
       in
-      entry_loop (fast_entry_discard lexer lexbuf empty s)
+      fast_entry_discard empty s
 
   let rec loop_handle succeed fail read checkpoint =
     match checkpoint with
@@ -898,8 +969,16 @@ module Make (T : TableFormat.PACKED_TABLES) = struct
       triple terminal stack current =
     let base = Array.unsafe_get row_base current in
     if base < 0 then
-      fast_undo_reduce succeed fail read last_cp prev_triple last_stack last_current
-        triple terminal stack current (lnot base)
+      let d = lnot base in
+      if d land 1 = 0 then
+        let current =
+          Array.unsafe_get ga (Array.unsafe_get gd stack.state + (d lsr 1))
+        in
+        fast_undo_run succeed fail read last_cp prev_triple last_stack last_current
+          triple terminal stack current
+      else
+        fast_undo_reduce succeed fail read last_cp prev_triple last_stack last_current
+          triple terminal stack current (d lsr 1)
     else
       let terminal =
         if terminal >= 0 then terminal
@@ -918,10 +997,7 @@ module Make (T : TableFormat.PACKED_TABLES) = struct
       if action <> 0 then
         let opcode = action land 0b11
         and param = action lsr 2 in
-        if opcode = 0b01 then
-          fast_undo_reduce succeed fail read last_cp prev_triple last_stack last_current
-            triple terminal stack current param
-        else
+        if opcode >= 0b10 then
           let (token, startp, endp) = triple in
           let stack = {
             state = current;
@@ -936,6 +1012,15 @@ module Make (T : TableFormat.PACKED_TABLES) = struct
           else
             fast_undo_run succeed fail read last_cp prev_triple last_stack last_current
               triple terminal stack param
+        else if opcode = 0b01 then
+          fast_undo_reduce succeed fail read last_cp prev_triple last_stack last_current
+            triple terminal stack current param
+        else
+          let current =
+            Array.unsafe_get ga (Array.unsafe_get gd stack.state + (param - 1))
+          in
+          fast_undo_run succeed fail read last_cp prev_triple last_stack last_current
+            triple terminal stack current
       else
         let inputneeded =
           match last_cp with
@@ -956,7 +1041,10 @@ module Make (T : TableFormat.PACKED_TABLES) = struct
     if prod < start_productions then
       succeed (Obj.obj stack.semv)
     else
-      let stack = stack_action.(prod - start_productions) stack current in
+      let stack =
+        if Array.unsafe_get is_id prod then stack
+        else (Array.unsafe_get stack_action_by_prod prod) stack current
+      in
       let current =
         Array.unsafe_get ga
           (Array.unsafe_get gd stack.state + Array.unsafe_get lhs prod)

@@ -37,6 +37,14 @@ val semantic_action_of_stack_action:
   (('state, 'semantic_value, 'token) EngineTypes.env ->
    ('state, 'semantic_value) EngineTypes.stack) array
 
+(**[identity_action] is the shared action function for single-symbol
+   identity reductions ([A -> B { $1 }]), returning the input stack unchanged
+   without allocating a closure or stack cell. *)
+val identity_action:
+  ('state, 'semantic_value) EngineTypes.stack ->
+  'state ->
+  ('state, 'semantic_value) EngineTypes.stack
+
 (**This functor builds an LR engine out of the generated tables. Its
    sub-module [ET] is [MakeEngineTable (T)]. The engine has the same
    observable behavior as [Engine.Make (ET)], but is faster, because it

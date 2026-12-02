@@ -53,13 +53,12 @@ module Tables = struct
        (int)
 # 55 "demos/calc-unparsing/parser.ml"
          = Obj.magic i in
-        let _endpos__0_ = _menhir_stack.MenhirLib.EngineTypes.endp in
         let _startpos = _startpos_i_ in
         let _endpos = _endpos_i_ in
         let _v : (AST.main) = 
 # 46 "demos/calc-unparsing/parser.mly"
     ( EConst i )
-# 63 "demos/calc-unparsing/parser.ml"
+# 62 "demos/calc-unparsing/parser.ml"
          in
         {
           MenhirLib.EngineTypes.state = _menhir_s;
@@ -71,33 +70,30 @@ module Tables = struct
       (fun _menhir_stack _menhir_s ->
         let {
           MenhirLib.EngineTypes.state = _;
-          MenhirLib.EngineTypes.semv = _3;
-          MenhirLib.EngineTypes.startp = _startpos__3_;
+          MenhirLib.EngineTypes.semv = _;
+          MenhirLib.EngineTypes.startp = _;
           MenhirLib.EngineTypes.endp = _endpos__3_;
           MenhirLib.EngineTypes.next = {
             MenhirLib.EngineTypes.state = _;
             MenhirLib.EngineTypes.semv = e;
-            MenhirLib.EngineTypes.startp = _startpos_e_;
-            MenhirLib.EngineTypes.endp = _endpos_e_;
+            MenhirLib.EngineTypes.startp = _;
+            MenhirLib.EngineTypes.endp = _;
             MenhirLib.EngineTypes.next = {
               MenhirLib.EngineTypes.state = _menhir_s;
-              MenhirLib.EngineTypes.semv = _1;
+              MenhirLib.EngineTypes.semv = _;
               MenhirLib.EngineTypes.startp = _startpos__1_;
-              MenhirLib.EngineTypes.endp = _endpos__1_;
+              MenhirLib.EngineTypes.endp = _;
               MenhirLib.EngineTypes.next = _menhir_stack;
             };
           };
         } = _menhir_stack in
-        let _3 : unit = Obj.magic _3 in
         let e : (AST.main) = Obj.magic e in
-        let _1 : unit = Obj.magic _1 in
-        let _endpos__0_ = _menhir_stack.MenhirLib.EngineTypes.endp in
         let _startpos = _startpos__1_ in
         let _endpos = _endpos__3_ in
         let _v : (AST.main) = 
 # 52 "demos/calc-unparsing/parser.mly"
     ( e )
-# 101 "demos/calc-unparsing/parser.ml"
+# 97 "demos/calc-unparsing/parser.ml"
          in
         {
           MenhirLib.EngineTypes.state = _menhir_s;
@@ -110,31 +106,29 @@ module Tables = struct
         let {
           MenhirLib.EngineTypes.state = _;
           MenhirLib.EngineTypes.semv = e;
-          MenhirLib.EngineTypes.startp = _startpos_e_;
+          MenhirLib.EngineTypes.startp = _;
           MenhirLib.EngineTypes.endp = _endpos_e_;
           MenhirLib.EngineTypes.next = {
             MenhirLib.EngineTypes.state = _menhir_s;
-            MenhirLib.EngineTypes.semv = _1;
+            MenhirLib.EngineTypes.semv = _;
             MenhirLib.EngineTypes.startp = _startpos__1_;
-            MenhirLib.EngineTypes.endp = _endpos__1_;
+            MenhirLib.EngineTypes.endp = _;
             MenhirLib.EngineTypes.next = _menhir_stack;
           };
         } = _menhir_stack in
         let e : (AST.main) = Obj.magic e in
-        let _1 : unit = Obj.magic _1 in
-        let _endpos__0_ = _menhir_stack.MenhirLib.EngineTypes.endp in
         let _startpos = _startpos__1_ in
         let _endpos = _endpos_e_ in
         let _v =
           let op = 
 # 66 "demos/calc-unparsing/parser.mly"
         ( UNeg )
-# 133 "demos/calc-unparsing/parser.ml"
+# 127 "demos/calc-unparsing/parser.ml"
            in
           (
 # 58 "demos/calc-unparsing/parser.mly"
     ( EUnOp (op, e) )
-# 138 "demos/calc-unparsing/parser.ml"
+# 132 "demos/calc-unparsing/parser.ml"
            : (AST.main))
         in
         {
@@ -148,38 +142,36 @@ module Tables = struct
         let {
           MenhirLib.EngineTypes.state = _;
           MenhirLib.EngineTypes.semv = e2;
-          MenhirLib.EngineTypes.startp = _startpos_e2_;
+          MenhirLib.EngineTypes.startp = _;
           MenhirLib.EngineTypes.endp = _endpos_e2_;
           MenhirLib.EngineTypes.next = {
             MenhirLib.EngineTypes.state = _;
-            MenhirLib.EngineTypes.semv = _1;
-            MenhirLib.EngineTypes.startp = _startpos__1_;
-            MenhirLib.EngineTypes.endp = _endpos__1_;
+            MenhirLib.EngineTypes.semv = _;
+            MenhirLib.EngineTypes.startp = _;
+            MenhirLib.EngineTypes.endp = _;
             MenhirLib.EngineTypes.next = {
               MenhirLib.EngineTypes.state = _menhir_s;
               MenhirLib.EngineTypes.semv = e1;
               MenhirLib.EngineTypes.startp = _startpos_e1_;
-              MenhirLib.EngineTypes.endp = _endpos_e1_;
+              MenhirLib.EngineTypes.endp = _;
               MenhirLib.EngineTypes.next = _menhir_stack;
             };
           };
         } = _menhir_stack in
         let e2 : (AST.main) = Obj.magic e2 in
-        let _1 : unit = Obj.magic _1 in
         let e1 : (AST.main) = Obj.magic e1 in
-        let _endpos__0_ = _menhir_stack.MenhirLib.EngineTypes.endp in
         let _startpos = _startpos_e1_ in
         let _endpos = _endpos_e2_ in
         let _v =
           let op = 
 # 69 "demos/calc-unparsing/parser.mly"
         ( BAdd )
-# 178 "demos/calc-unparsing/parser.ml"
+# 170 "demos/calc-unparsing/parser.ml"
            in
           (
 # 63 "demos/calc-unparsing/parser.mly"
     ( EBinOp (e1, op, e2) )
-# 183 "demos/calc-unparsing/parser.ml"
+# 175 "demos/calc-unparsing/parser.ml"
            : (AST.main))
         in
         {
@@ -193,38 +185,36 @@ module Tables = struct
         let {
           MenhirLib.EngineTypes.state = _;
           MenhirLib.EngineTypes.semv = e2;
-          MenhirLib.EngineTypes.startp = _startpos_e2_;
+          MenhirLib.EngineTypes.startp = _;
           MenhirLib.EngineTypes.endp = _endpos_e2_;
           MenhirLib.EngineTypes.next = {
             MenhirLib.EngineTypes.state = _;
-            MenhirLib.EngineTypes.semv = _1;
-            MenhirLib.EngineTypes.startp = _startpos__1_;
-            MenhirLib.EngineTypes.endp = _endpos__1_;
+            MenhirLib.EngineTypes.semv = _;
+            MenhirLib.EngineTypes.startp = _;
+            MenhirLib.EngineTypes.endp = _;
             MenhirLib.EngineTypes.next = {
               MenhirLib.EngineTypes.state = _menhir_s;
               MenhirLib.EngineTypes.semv = e1;
               MenhirLib.EngineTypes.startp = _startpos_e1_;
-              MenhirLib.EngineTypes.endp = _endpos_e1_;
+              MenhirLib.EngineTypes.endp = _;
               MenhirLib.EngineTypes.next = _menhir_stack;
             };
           };
         } = _menhir_stack in
         let e2 : (AST.main) = Obj.magic e2 in
-        let _1 : unit = Obj.magic _1 in
         let e1 : (AST.main) = Obj.magic e1 in
-        let _endpos__0_ = _menhir_stack.MenhirLib.EngineTypes.endp in
         let _startpos = _startpos_e1_ in
         let _endpos = _endpos_e2_ in
         let _v =
           let op = 
 # 70 "demos/calc-unparsing/parser.mly"
         ( BSub )
-# 223 "demos/calc-unparsing/parser.ml"
+# 213 "demos/calc-unparsing/parser.ml"
            in
           (
 # 63 "demos/calc-unparsing/parser.mly"
     ( EBinOp (e1, op, e2) )
-# 228 "demos/calc-unparsing/parser.ml"
+# 218 "demos/calc-unparsing/parser.ml"
            : (AST.main))
         in
         {
@@ -238,38 +228,36 @@ module Tables = struct
         let {
           MenhirLib.EngineTypes.state = _;
           MenhirLib.EngineTypes.semv = e2;
-          MenhirLib.EngineTypes.startp = _startpos_e2_;
+          MenhirLib.EngineTypes.startp = _;
           MenhirLib.EngineTypes.endp = _endpos_e2_;
           MenhirLib.EngineTypes.next = {
             MenhirLib.EngineTypes.state = _;
-            MenhirLib.EngineTypes.semv = _1;
-            MenhirLib.EngineTypes.startp = _startpos__1_;
-            MenhirLib.EngineTypes.endp = _endpos__1_;
+            MenhirLib.EngineTypes.semv = _;
+            MenhirLib.EngineTypes.startp = _;
+            MenhirLib.EngineTypes.endp = _;
             MenhirLib.EngineTypes.next = {
               MenhirLib.EngineTypes.state = _menhir_s;
               MenhirLib.EngineTypes.semv = e1;
               MenhirLib.EngineTypes.startp = _startpos_e1_;
-              MenhirLib.EngineTypes.endp = _endpos_e1_;
+              MenhirLib.EngineTypes.endp = _;
               MenhirLib.EngineTypes.next = _menhir_stack;
             };
           };
         } = _menhir_stack in
         let e2 : (AST.main) = Obj.magic e2 in
-        let _1 : unit = Obj.magic _1 in
         let e1 : (AST.main) = Obj.magic e1 in
-        let _endpos__0_ = _menhir_stack.MenhirLib.EngineTypes.endp in
         let _startpos = _startpos_e1_ in
         let _endpos = _endpos_e2_ in
         let _v =
           let op = 
 # 71 "demos/calc-unparsing/parser.mly"
         ( BMul )
-# 268 "demos/calc-unparsing/parser.ml"
+# 256 "demos/calc-unparsing/parser.ml"
            in
           (
 # 63 "demos/calc-unparsing/parser.mly"
     ( EBinOp (e1, op, e2) )
-# 273 "demos/calc-unparsing/parser.ml"
+# 261 "demos/calc-unparsing/parser.ml"
            : (AST.main))
         in
         {
@@ -283,38 +271,36 @@ module Tables = struct
         let {
           MenhirLib.EngineTypes.state = _;
           MenhirLib.EngineTypes.semv = e2;
-          MenhirLib.EngineTypes.startp = _startpos_e2_;
+          MenhirLib.EngineTypes.startp = _;
           MenhirLib.EngineTypes.endp = _endpos_e2_;
           MenhirLib.EngineTypes.next = {
             MenhirLib.EngineTypes.state = _;
-            MenhirLib.EngineTypes.semv = _1;
-            MenhirLib.EngineTypes.startp = _startpos__1_;
-            MenhirLib.EngineTypes.endp = _endpos__1_;
+            MenhirLib.EngineTypes.semv = _;
+            MenhirLib.EngineTypes.startp = _;
+            MenhirLib.EngineTypes.endp = _;
             MenhirLib.EngineTypes.next = {
               MenhirLib.EngineTypes.state = _menhir_s;
               MenhirLib.EngineTypes.semv = e1;
               MenhirLib.EngineTypes.startp = _startpos_e1_;
-              MenhirLib.EngineTypes.endp = _endpos_e1_;
+              MenhirLib.EngineTypes.endp = _;
               MenhirLib.EngineTypes.next = _menhir_stack;
             };
           };
         } = _menhir_stack in
         let e2 : (AST.main) = Obj.magic e2 in
-        let _1 : unit = Obj.magic _1 in
         let e1 : (AST.main) = Obj.magic e1 in
-        let _endpos__0_ = _menhir_stack.MenhirLib.EngineTypes.endp in
         let _startpos = _startpos_e1_ in
         let _endpos = _endpos_e2_ in
         let _v =
           let op = 
 # 72 "demos/calc-unparsing/parser.mly"
         ( BDiv )
-# 313 "demos/calc-unparsing/parser.ml"
+# 299 "demos/calc-unparsing/parser.ml"
            in
           (
 # 63 "demos/calc-unparsing/parser.mly"
     ( EBinOp (e1, op, e2) )
-# 318 "demos/calc-unparsing/parser.ml"
+# 304 "demos/calc-unparsing/parser.ml"
            : (AST.main))
         in
         {
@@ -327,26 +313,24 @@ module Tables = struct
       (fun _menhir_stack _menhir_s ->
         let {
           MenhirLib.EngineTypes.state = _;
-          MenhirLib.EngineTypes.semv = _2;
-          MenhirLib.EngineTypes.startp = _startpos__2_;
+          MenhirLib.EngineTypes.semv = _;
+          MenhirLib.EngineTypes.startp = _;
           MenhirLib.EngineTypes.endp = _endpos__2_;
           MenhirLib.EngineTypes.next = {
             MenhirLib.EngineTypes.state = _menhir_s;
             MenhirLib.EngineTypes.semv = e;
             MenhirLib.EngineTypes.startp = _startpos_e_;
-            MenhirLib.EngineTypes.endp = _endpos_e_;
+            MenhirLib.EngineTypes.endp = _;
             MenhirLib.EngineTypes.next = _menhir_stack;
           };
         } = _menhir_stack in
-        let _2 : unit = Obj.magic _2 in
         let e : (AST.main) = Obj.magic e in
-        let _endpos__0_ = _menhir_stack.MenhirLib.EngineTypes.endp in
         let _startpos = _startpos_e_ in
         let _endpos = _endpos__2_ in
         let _v : (AST.main) = 
 # 41 "demos/calc-unparsing/parser.mly"
     ( e )
-# 350 "demos/calc-unparsing/parser.ml"
+# 334 "demos/calc-unparsing/parser.ml"
          in
         {
           MenhirLib.EngineTypes.state = _menhir_s;
@@ -359,6 +343,9 @@ module Tables = struct
   
   let semantic_action =
     MenhirLib.TableInterpreter.semantic_action_of_stack_action stack_action
+  
+  let needs_positions =
+    false
   
   let terminal_count =
     9
@@ -403,7 +390,7 @@ module Tables = struct
           Obj.repr (_v : 
 # 3 "demos/calc-unparsing/parser.mly"
        (int)
-# 407 "demos/calc-unparsing/parser.ml"
+# 394 "demos/calc-unparsing/parser.ml"
           )
       | EOL ->
           Obj.repr ()
@@ -641,7 +628,7 @@ module CST = struct
     method virtual visit_INT : 
 # 3 "demos/calc-unparsing/parser.mly"
        (int)
-# 645 "demos/calc-unparsing/parser.ml"
+# 632 "demos/calc-unparsing/parser.ml"
      -> 'r
     
     method virtual visit_EOL : 'r

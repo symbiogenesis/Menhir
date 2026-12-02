@@ -169,4 +169,7 @@ module type PACKED_TABLES = sig
                      int ->
                      (int, Obj.t) EngineTypes.stack) array
 
+  (**Whether any non-start semantic action accesses source positions. *)
+  val needs_positions: bool
+
 end
