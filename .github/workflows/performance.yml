@@ -119,7 +119,10 @@ jobs:
 
       - name: Build both revisions
         run: |
-          ref="${BASELINE_REF:-$DEFAULT_BASELINE}"
+          ref="${BASELINE_REF:-}"
+          ref="${ref#"${ref%%[![:space:]]*}"}"
+          ref="${ref%"${ref##*[![:space:]]}"}"
+          ref="${ref:-$DEFAULT_BASELINE}"
           if ! baseline=$(git rev-parse --verify --end-of-options "${ref}^{commit}" 2>/dev/null); then
             baseline=$(git rev-parse --verify --end-of-options "origin/${ref}^{commit}")
           fi
