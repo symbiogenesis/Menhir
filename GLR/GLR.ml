@@ -1616,7 +1616,7 @@ type work = {
   mutable det_semvs: Obj.t array;
 }
 
-let reduce input ({ queue; tops; _ } as work) prod path =
+let reduce input { queue; tops; _ } prod path =
   if debug then begin
     assert (prod >= start);
     check_path (Tops.present tops) path;
