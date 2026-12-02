@@ -16,6 +16,14 @@ Require Automaton.
 Require Import Alphabet Validator_classes.
 
 From Coq Require Import Bool PArith.BinPos FSets.FMapFacts MSetPositive FMapPositive PeanoNat.
+From Coq.Sorting Require Import Sorted.
+
+(** Lightweight balanced binary search tree for fast positive numbering lookup. **)
+Inductive bst (A : Type) :=
+| BLeaf
+| BNode (k : A) (v : positive) (l r : bst A).
+Arguments BLeaf {A}.
+Arguments BNode {A}.
 
 (** Internal alphabet numbering helper for fast positive-keyed maps/sets. **)
 Module InternalNumbering (C : ComparableM).
@@ -157,6 +165,223 @@ Module InternalNumbering (C : ComparableM).
     pose proof (build_to_from xs y Hy) as Hfy.
     rewrite Heq in Hfx. congruence.
   Qed.
+
+  Fixpoint find_bst_opt (t : bst C.t) (x : C.t) : option positive :=
+    match t with
+    | BLeaf => None
+    | BNode k v l r =>
+      match compare x k with
+      | Eq => Some v
+      | Lt => find_bst_opt l x
+      | Gt => find_bst_opt r x
+      end
+    end.
+
+  Fixpoint find_bst (t : bst C.t) (x : C.t) : positive :=
+    match t with
+    | BLeaf => 1%positive
+    | BNode k v l r =>
+      match compare x k with
+      | Eq => v
+      | Lt => find_bst l x
+      | Gt => find_bst r x
+      end
+    end.
+
+  Fixpoint build_bst_fuel (fuel n : nat) (xs : list (C.t * positive))
+    : bst C.t * list (C.t * positive) :=
+    match fuel, n with
+    | O, _ | _, O => (BLeaf, xs)
+    | S f, S n' =>
+      let half := Nat.div2 (S n') in
+      let '(l, rest1) := build_bst_fuel f half xs in
+      match rest1 with
+      | [] => (l, [])
+      | (k, v) :: rest2 =>
+        let '(r, rest3) := build_bst_fuel f (n' - half) rest2 in
+        (BNode k v l r, rest3)
+      end
+    end.
+
+  Definition of_map (m : Map.t positive) : bst C.t :=
+    let xs := Map.elements m in
+    let n := length xs in
+    fst (build_bst_fuel n n xs).
+
+  Lemma find_bst_default t x :
+    find_bst t x =
+    match find_bst_opt t x with
+    | Some p => p
+    | None => 1%positive
+    end.
+  Proof.
+    induction t as [|k v l IHl r IHr]; simpl; [reflexivity|].
+    destruct (compare x k); [reflexivity|exact IHl|exact IHr].
+  Qed.
+
+  Fixpoint inorder_bst (t : bst C.t) : list (C.t * positive) :=
+    match t with
+    | BLeaf => []
+    | BNode k v l r => inorder_bst l ++ (k, v) :: inorder_bst r
+    end.
+
+  Lemma build_bst_fuel_spec fuel n xs t rest :
+    n <= fuel ->
+    n <= length xs ->
+    build_bst_fuel fuel n xs = (t, rest) ->
+    xs = inorder_bst t ++ rest /\ length (inorder_bst t) = n.
+  Proof.
+    induction fuel as [|f IH] in n, xs, t, rest |- *; intros Hnf Hnl Hrun.
+    - destruct n; [simpl in Hrun; injection Hrun as <- <-; simpl; split; reflexivity|exfalso; inversion Hnf].
+    - destruct n as [|n']; [simpl in Hrun; injection Hrun as <- <-; simpl; split; reflexivity|].
+      simpl build_bst_fuel in Hrun.
+      set (half := Nat.div2 (S n')) in *.
+      assert (Hhalf_lt : half < S n') by (subst half; apply Nat.lt_div2, Nat.lt_0_succ).
+      assert (Hhalf_le_n' : half <= n') by (apply Nat.lt_succ_r; exact Hhalf_lt).
+      assert (Hhalf_le_f : half <= f) by (exact (Nat.le_trans _ _ _ Hhalf_le_n' (le_S_n _ _ Hnf))).
+      assert (Hhalf_le_xs : half <= length xs)
+        by (exact (Nat.le_trans _ _ _ (Nat.lt_le_incl _ _ Hhalf_lt) Hnl)).
+      destruct (build_bst_fuel f half xs) as [l rest1] eqn:E1.
+      destruct (IH half xs l rest1 Hhalf_le_f Hhalf_le_xs E1) as [Hxs1 Hlen1].
+      destruct rest1 as [|[k v] rest2].
+      { exfalso. rewrite Hxs1 length_app Hlen1 Nat.add_0_r in Hnl.
+        exact (Nat.lt_irrefl _ (Nat.le_lt_trans _ _ _ Hnl Hhalf_lt)). }
+      assert (Hrem_le_f : n' - half <= f)
+        by (exact (Nat.le_trans _ _ _ (Nat.le_sub_l n' half) (le_S_n _ _ Hnf))).
+      assert (Hrem_le_r2 : n' - half <= length rest2).
+      { rewrite Hxs1 length_app Hlen1 in Hnl. simpl length in Hnl.
+        rewrite Nat.add_succ_r in Hnl. apply le_S_n in Hnl.
+        rewrite -(Nat.sub_add half n' Hhalf_le_n') (Nat.add_comm (n' - half) half) in Hnl.
+        exact (proj2 (Nat.add_le_mono_l _ _ half) Hnl). }
+      destruct (build_bst_fuel f (n' - half) rest2) as [r rest3] eqn:E2.
+      destruct (IH (n' - half) rest2 r rest3 Hrem_le_f Hrem_le_r2 E2) as [Hr2 Hlen2].
+      rewrite E1 E2 in Hrun. injection Hrun as <- <-.
+      split.
+      + simpl inorder_bst. rewrite -app_assoc. simpl. rewrite -Hr2 -Hxs1. reflexivity.
+      + simpl inorder_bst. rewrite length_app Hlen1. simpl length.
+        rewrite Hlen2 Nat.add_succ_r. f_equal.
+        rewrite Nat.add_comm. exact (Nat.sub_add _ _ Hhalf_le_n').
+  Qed.
+
+  Lemma of_map_inorder m :
+    inorder_bst (of_map m) = Map.elements m.
+  Proof.
+    unfold of_map.
+    destruct build_bst_fuel as [t rest] eqn:E.
+    pose proof (build_bst_fuel_spec (length (Map.elements m)) (length (Map.elements m))
+                  (Map.elements m) t rest (Nat.le_refl _) (Nat.le_refl _) E) as [Heq Hlen].
+    simpl fst.
+    assert (Hnil : rest = []).
+    { destruct rest as [|x xs]; [reflexivity|].
+      exfalso. pose proof (f_equal (@length (C.t * positive)) Heq) as Hlen_eq.
+      rewrite length_app Hlen in Hlen_eq. simpl length in Hlen_eq.
+      rewrite Nat.add_succ_r in Hlen_eq.
+      apply (Nat.lt_irrefl (length (Map.elements m))).
+      rewrite {2}Hlen_eq. apply Nat.lt_succ_r, Nat.le_add_r. }
+    subst rest. rewrite app_nil_r in Heq. symmetry. exact Heq.
+  Qed.
+
+  Lemma strongly_sorted_app_split {A : Type} (R : A -> A -> Prop) xs a ys :
+    StronglySorted R (xs ++ a :: ys) ->
+    StronglySorted R xs /\
+    StronglySorted R ys /\
+    Forall (fun x => R x a) xs /\
+    Forall (R a) ys.
+  Proof.
+    induction xs as [|x xs IH]; simpl; intros HS.
+    - inversion HS; subst. repeat split; [constructor|assumption|constructor|assumption].
+    - inversion HS as [|? ? HS' Hfa]; subst.
+      destruct (IH HS') as (HSx & HSy & Hlx & Hly).
+      rewrite Forall_app in Hfa. destruct Hfa as [Hfax Hfa_ay].
+      inversion Hfa_ay; subst.
+      repeat split; [constructor; assumption|exact HSy|constructor; assumption|exact Hly].
+  Qed.
+
+  Lemma find_bst_opt_inorder {HC : ComparableLeibnizEq C.tComparable} t :
+    StronglySorted (Map.lt_key (elt:=positive)) (inorder_bst t) ->
+    forall x p, find_bst_opt t x = Some p <-> In (x, p) (inorder_bst t).
+  Proof.
+    induction t as [|k v l IHl r IHr]; intros HS x p; simpl.
+    - split; [discriminate|contradiction].
+    - apply strongly_sorted_app_split in HS as (HSl & HSr & Hlt_l & Hlt_r).
+      rewrite in_app_iff. simpl In.
+      destruct (compare x k) eqn:Hcmp.
+      + apply compare_eq in Hcmp. subst x.
+        split.
+        * intro H. injection H as <-. right. left. reflexivity.
+        * intros [Hin|[Heq|Hin]].
+          -- rewrite Forall_forall in Hlt_l. specialize (Hlt_l _ Hin).
+             unfold Map.lt_key in Hlt_l. simpl in Hlt_l.
+             change (compare k k = Lt) in Hlt_l. rewrite compare_refl in Hlt_l. discriminate.
+          -- injection Heq as ->. reflexivity.
+          -- rewrite Forall_forall in Hlt_r. specialize (Hlt_r _ Hin).
+             unfold Map.lt_key in Hlt_r. simpl in Hlt_r.
+             change (compare k k = Lt) in Hlt_r. rewrite compare_refl in Hlt_r. discriminate.
+      + rewrite (IHl HSl x p). split.
+        * intro Hin. left. exact Hin.
+        * intros [Hin|[Heq|Hin]].
+          -- exact Hin.
+          -- injection Heq as -> _. rewrite compare_refl in Hcmp. discriminate.
+          -- exfalso. rewrite Forall_forall in Hlt_r. specialize (Hlt_r _ Hin).
+             unfold Map.lt_key in Hlt_r. simpl in Hlt_r.
+             change (compare k x = Lt) in Hlt_r.
+             pose proof (compare_trans x k x Lt Hcmp Hlt_r) as Hxx.
+             rewrite compare_refl in Hxx. discriminate.
+      + rewrite (IHr HSr x p). split.
+        * intro Hin. right. right. exact Hin.
+        * intros [Hin|[Heq|Hin]].
+          -- exfalso. rewrite Forall_forall in Hlt_l. specialize (Hlt_l _ Hin).
+             unfold Map.lt_key in Hlt_l. simpl in Hlt_l.
+             change (compare x k = Lt) in Hlt_l. rewrite Hcmp in Hlt_l. discriminate.
+          -- injection Heq as -> _. rewrite compare_refl in Hcmp. discriminate.
+          -- exact Hin.
+  Qed.
+
+  Lemma lt_key_trans : Relations_1.Transitive (Map.lt_key (elt:=positive)).
+  Proof.
+    intros [k1 v1] [k2 v2] [k3 v3] H12 H23.
+    unfold Map.lt_key in *. simpl in *. exact (OT.lt_trans H12 H23).
+  Qed.
+
+  Lemma find_bst_opt_correct {HC : ComparableLeibnizEq C.tComparable} m x :
+    find_bst_opt (of_map m) x = Map.find x m.
+  Proof.
+    assert (HS : StronglySorted (Map.lt_key (elt:=positive)) (inorder_bst (of_map m))).
+    { rewrite of_map_inorder. apply Sorted_StronglySorted; [exact lt_key_trans|apply Map.elements_3]. }
+    destruct (Map.find x m) as [p|] eqn:Hm.
+    - apply (proj2 (find_bst_opt_inorder _ HS x p)).
+      rewrite of_map_inorder.
+      apply Map.find_2, Map.elements_1 in Hm.
+      rewrite InA_alt in Hm. destruct Hm as [[y q] [[Hy Hq] Hin]].
+      simpl in *. apply compare_eq in Hy. subst y q. exact Hin.
+    - destruct (find_bst_opt (of_map m) x) as [p|] eqn:Hbst; [|reflexivity].
+      exfalso. apply (proj1 (find_bst_opt_inorder _ HS x p)) in Hbst.
+      rewrite of_map_inorder in Hbst.
+      assert (HinA : InA (Map.eq_key_elt (elt:=positive)) (x, p) (Map.elements m)).
+      { apply InA_alt. exists (x, p). split; [split; [apply OT.eq_refl|reflexivity]|exact Hbst]. }
+      apply Map.elements_2, Map.find_1 in HinA. congruence.
+  Qed.
+
+  Lemma find_bst_correct {HC : ComparableLeibnizEq C.tComparable} m x :
+    find_bst (of_map m) x = find_pos m x.
+  Proof.
+    unfold find_pos. rewrite find_bst_default find_bst_opt_correct. reflexivity.
+  Qed.
+
+  Lemma build_bst_find_pos_inj {HC : ComparableLeibnizEq C.tComparable} xs x y :
+    In x xs -> In y xs ->
+    find_bst (of_map (fst (build xs))) x = find_bst (of_map (fst (build xs))) y -> x = y.
+  Proof.
+    intros Hx Hy. rewrite !find_bst_correct.
+    exact (build_find_pos_inj xs x y Hx Hy).
+  Qed.
+
+  Lemma build_bst_to_from {HC : ComparableLeibnizEq C.tComparable} xs x :
+    In x xs ->
+    PositiveMap.find (find_bst (of_map (fst (build xs))) x) (snd (build xs)) = Some x.
+  Proof.
+    rewrite find_bst_correct. exact (build_to_from xs x).
+  Qed.
 End InternalNumbering.
 
 Local Fixpoint rev_pos_aux (acc p : positive) : positive :=
@@ -261,39 +486,61 @@ Local Definition pmap_fold_short {A B : Type}
   (f : positive -> A -> B -> option B) (m : PositiveMap.t A) (init : B) : option B :=
   pmap_fold_short_aux f m init xH.
 
-Local Lemma pmap_fold_short_aux_spec {A B : Type}
+Local Lemma pmap_fold_short_inv_aux_spec {A B : Type}
+  (Inv : B -> Prop)
   (R : B -> B -> Prop)
   (R_refl : forall b, R b b)
   (R_trans : forall b1 b2 b3, R b1 b2 -> R b2 b3 -> R b1 b3)
   (Post : positive -> A -> B -> Prop)
   (Post_mono : forall k v b1 b2, R b1 b2 -> Post k v b1 -> Post k v b2)
   (f : positive -> A -> B -> option B)
-  (Hf : forall k v b b', f k v b = Some b' -> R b b' /\ Post k v b')
+  (Hf : forall k v b b', Inv b -> f k v b = Some b' -> Inv b' /\ R b b' /\ Post k v b')
   m acc p_rev final :
+  Inv acc ->
   pmap_fold_short_aux f m acc p_rev = Some final ->
+  Inv final /\
   R acc final /\
   (forall q v, PositiveMap.find q m = Some v -> Post (rev_pos_aux q p_rev) v final).
 Proof.
-  induction m as [|l IHl o r IHr] in acc, p_rev, final |- *; simpl; intros Hrun.
-  - injection Hrun as <-. split; [apply R_refl|].
+  induction m as [|l IHl o r IHr] in acc, p_rev, final |- *; simpl; intros Hinv Hrun.
+  - injection Hrun as <-. split; [exact Hinv|split; [apply R_refl|]].
     intros q v Hfind. destruct q; discriminate.
   - destruct (pmap_fold_short_aux f l acc (xO p_rev)) as [acc1|] eqn:Hl; [|discriminate].
-    destruct (IHl _ _ _ Hl) as [HRl HPl].
+    destruct (IHl _ _ _ Hinv Hl) as [Hinv1 [HRl HPl]].
     destruct o as [v0|].
     + destruct (f (rev_pos_aux xH p_rev) v0 acc1) as [acc2|] eqn:Hf0; [|discriminate].
-      destruct (Hf _ _ _ _ Hf0) as [HR0 HP0].
-      destruct (IHr _ _ _ Hrun) as [HRr HPr].
-      split; [exact (R_trans _ _ _ HRl (R_trans _ _ _ HR0 HRr))|].
+      destruct (Hf _ _ _ _ Hinv1 Hf0) as [Hinv2 [HR0 HP0]].
+      destruct (IHr _ _ _ Hinv2 Hrun) as [Hinvf [HRr HPr]].
+      split; [exact Hinvf|split; [exact (R_trans _ _ _ HRl (R_trans _ _ _ HR0 HRr))|]].
       intros q v Hfind. destruct q as [q'|q'|]; simpl in *.
       * exact (HPr q' v Hfind).
       * exact (Post_mono _ _ _ _ (R_trans _ _ _ HR0 HRr) (HPl q' v Hfind)).
       * injection Hfind as <-. exact (Post_mono _ _ _ _ HRr HP0).
-    + destruct (IHr _ _ _ Hrun) as [HRr HPr].
-      split; [exact (R_trans _ _ _ HRl HRr)|].
+    + destruct (IHr _ _ _ Hinv1 Hrun) as [Hinvf [HRr HPr]].
+      split; [exact Hinvf|split; [exact (R_trans _ _ _ HRl HRr)|]].
       intros q v Hfind. destruct q as [q'|q'|]; simpl in *.
       * exact (HPr q' v Hfind).
       * exact (Post_mono _ _ _ _ HRr (HPl q' v Hfind)).
       * discriminate.
+Qed.
+
+Local Lemma pmap_fold_short_inv_spec {A B : Type}
+  (Inv : B -> Prop)
+  (R : B -> B -> Prop)
+  (R_refl : forall b, R b b)
+  (R_trans : forall b1 b2 b3, R b1 b2 -> R b2 b3 -> R b1 b3)
+  (Post : positive -> A -> B -> Prop)
+  (Post_mono : forall k v b1 b2, R b1 b2 -> Post k v b1 -> Post k v b2)
+  (f : positive -> A -> B -> option B)
+  (Hf : forall k v b b', Inv b -> f k v b = Some b' -> Inv b' /\ R b b' /\ Post k v b')
+  m init final :
+  Inv init ->
+  pmap_fold_short f m init = Some final ->
+  Inv final /\
+  R init final /\
+  (forall q v, PositiveMap.find q m = Some v -> Post q v final).
+Proof.
+  exact (pmap_fold_short_inv_aux_spec Inv R R_refl R_trans Post Post_mono f Hf m init xH final).
 Qed.
 
 Local Lemma pmap_fold_short_spec {A B : Type}
@@ -309,7 +556,10 @@ Local Lemma pmap_fold_short_spec {A B : Type}
   R init final /\
   (forall q v, PositiveMap.find q m = Some v -> Post q v final).
 Proof.
-  exact (pmap_fold_short_aux_spec R R_refl R_trans Post Post_mono f Hf m init xH final).
+  intros Hrun.
+  destruct (pmap_fold_short_inv_spec (fun _ => True) R R_refl R_trans Post Post_mono f
+              (fun k v b b' _ Hb => conj I (Hf k v b b' Hb)) m init final I Hrun) as [_ Hres].
+  exact Hres.
 Qed.
 
 Module Make(Import A:Automaton.T).
@@ -1351,10 +1601,38 @@ Local Definition find_prod_index (m : PositiveMap.t (list (production * positive
   | None => []
   end.
 
+Local Lemma fold_left_ext {A B : Type} (f g : A -> B -> A) :
+  (forall a x, f a x = g a x) ->
+  forall xs acc, fold_left f xs acc = fold_left g xs acc.
+Proof.
+  intros Hfg xs. induction xs as [|x rest IH]; intro acc; simpl; [reflexivity|].
+  rewrite Hfg. apply IH.
+Qed.
+
+Local Lemma fold_left_pair {A B C : Type} (f : A -> C -> A) (g : B -> C -> B) xs a0 b0 :
+  fold_left (fun '(a, b) x => (f a x, g b x)) xs (a0, b0) =
+  (fold_left f xs a0, fold_left g xs b0).
+Proof.
+  induction xs as [|x rest IH] in a0, b0 |- *; simpl; [reflexivity|].
+  apply IH.
+Qed.
+
 Local Definition ps_of_terminals (term_to_pos : TermNum.Map.t positive) (ts : list terminal)
   : PositiveSet.t :=
   fold_left (fun acc t => PositiveSet.add (TermNum.find_pos term_to_pos t) acc)
     ts PositiveSet.empty.
+
+Local Definition ps_of_terminals_bst (term_bst : bst terminal) (ts : list terminal)
+  : PositiveSet.t :=
+  fold_left (fun acc t => PositiveSet.add (TermNum.find_bst term_bst t) acc)
+    ts PositiveSet.empty.
+
+Local Lemma ps_of_terminals_bst_eq term_to_pos ts :
+  ps_of_terminals_bst (TermNum.of_map term_to_pos) ts = ps_of_terminals term_to_pos ts.
+Proof.
+  unfold ps_of_terminals_bst, ps_of_terminals.
+  apply fold_left_ext. intros acc t. rewrite TermNum.find_bst_correct. reflexivity.
+Qed.
 
 Local Lemma ps_of_terminals_fold term_to_pos ts acc k :
   PositiveSet.In k (fold_left (fun s t => PositiveSet.add (TermNum.find_pos term_to_pos t) s) ts acc) <->
@@ -1447,6 +1725,108 @@ Local Definition fast_indexed_items_map
       (fast_indexed_state_prod_map term_to_pos prod_to_pos lookaheads cache (items state)) acc
   ) (all_list : list state) (PositiveMap.empty _).
 
+Local Definition add_ps_item_bst
+  (prod_bst : bst production)
+  (acc : prod_items_map) (prod : production) (pos : nat) (lset : PositiveSet.t)
+  : prod_items_map :=
+  let p_pos := ProdNum.find_bst prod_bst prod in
+  PositiveMap.add p_pos (add_pos_lset pos lset (find_prod_entries acc p_pos)) acc.
+
+Local Lemma add_ps_item_bst_eq prod_to_pos acc prod pos lset :
+  add_ps_item_bst (ProdNum.of_map prod_to_pos) acc prod pos lset =
+  add_ps_item prod_to_pos acc prod pos lset.
+Proof.
+  unfold add_ps_item_bst, add_ps_item. rewrite ProdNum.find_bst_correct. reflexivity.
+Qed.
+
+Local Definition fast_state_prod_map_bst
+  (term_bst : bst terminal) (prod_bst : bst production)
+  (itms : list item) : prod_items_map :=
+  fold_left (fun acc item =>
+    add_ps_item_bst prod_bst acc
+      (prod_item item) (dot_pos_item item)
+      (ps_of_terminals_bst term_bst (lookaheads_item item))
+  ) itms (PositiveMap.empty _).
+
+Local Definition fast_items_map_bst
+  (term_bst : bst terminal)
+  (prod_bst : bst production)
+  (state_bst : bst state) : state_items_map :=
+  fold_left (fun acc (state : state) =>
+    PositiveMap.add (StateNum.find_bst state_bst state)
+      (fast_state_prod_map_bst term_bst prod_bst (items_of_state state)) acc
+  ) (all_list : list state) (PositiveMap.empty _).
+
+Local Lemma fast_items_map_bst_eq term_to_pos prod_to_pos state_to_pos :
+  fast_items_map_bst (TermNum.of_map term_to_pos) (ProdNum.of_map prod_to_pos)
+    (StateNum.of_map state_to_pos) =
+  fast_items_map term_to_pos prod_to_pos state_to_pos.
+Proof.
+  unfold fast_items_map_bst, fast_items_map.
+  apply fold_left_ext. intros acc state.
+  rewrite StateNum.find_bst_correct. f_equal.
+  unfold fast_state_prod_map_bst, fast_state_prod_map.
+  apply fold_left_ext. intros acc0 item.
+  rewrite add_ps_item_bst_eq ps_of_terminals_bst_eq. reflexivity.
+Qed.
+
+Local Definition cache_ps_sets_bst
+  (term_bst : bst terminal)
+  (lookaheads : positive -> list terminal) (ids : list positive)
+  : PositiveMap.t PositiveSet.t :=
+  fold_left (fun acc id =>
+    PositiveMap.add id (ps_of_terminals_bst term_bst (lookaheads id)) acc
+  ) ids (PositiveMap.empty _).
+
+Local Definition find_ps_lookaheads_bst
+  (term_bst : bst terminal)
+  (lookaheads : positive -> list terminal)
+  (cache : PositiveMap.t PositiveSet.t) (id : positive) : PositiveSet.t :=
+  match PositiveMap.find id cache with
+  | Some s => s
+  | None => ps_of_terminals_bst term_bst (lookaheads id)
+  end.
+
+Local Definition fast_indexed_state_prod_map_bst
+  (term_bst : bst terminal) (prod_bst : bst production)
+  (lookaheads : positive -> list terminal) (cache : PositiveMap.t PositiveSet.t)
+  (itms : list (production * nat * positive)) : prod_items_map :=
+  fold_left (fun acc '(prod, pos, id) =>
+    add_ps_item_bst prod_bst acc prod pos (find_ps_lookaheads_bst term_bst lookaheads cache id)
+  ) itms (PositiveMap.empty _).
+
+Local Definition fast_indexed_items_map_bst
+  (lookaheads : positive -> list terminal) (ids : list positive)
+  (items : state -> list (production * nat * positive))
+  (term_bst : bst terminal)
+  (prod_bst : bst production)
+  (state_bst : bst state) : state_items_map :=
+  let cache := cache_ps_sets_bst term_bst lookaheads ids in
+  fold_left (fun acc (state : state) =>
+    PositiveMap.add (StateNum.find_bst state_bst state)
+      (fast_indexed_state_prod_map_bst term_bst prod_bst lookaheads cache (items state)) acc
+  ) (all_list : list state) (PositiveMap.empty _).
+
+Local Lemma fast_indexed_items_map_bst_eq
+  lookaheads ids items term_to_pos prod_to_pos state_to_pos :
+  fast_indexed_items_map_bst lookaheads ids items
+    (TermNum.of_map term_to_pos) (ProdNum.of_map prod_to_pos) (StateNum.of_map state_to_pos) =
+  fast_indexed_items_map lookaheads ids items term_to_pos prod_to_pos state_to_pos.
+Proof.
+  unfold fast_indexed_items_map_bst, fast_indexed_items_map.
+  have Hcache : cache_ps_sets_bst (TermNum.of_map term_to_pos) lookaheads ids =
+                cache_ps_sets term_to_pos lookaheads ids.
+  { unfold cache_ps_sets_bst, cache_ps_sets.
+    apply fold_left_ext. intros acc id. rewrite ps_of_terminals_bst_eq. reflexivity. }
+  rewrite Hcache. apply fold_left_ext. intros acc state.
+  rewrite StateNum.find_bst_correct. f_equal.
+  unfold fast_indexed_state_prod_map_bst, fast_indexed_state_prod_map.
+  apply fold_left_ext. intros acc0 [[prod pos] id].
+  rewrite add_ps_item_bst_eq. f_equal.
+  unfold find_ps_lookaheads_bst, find_ps_lookaheads.
+  destruct (PositiveMap.find id _); [reflexivity|apply ps_of_terminals_bst_eq].
+Qed.
+
 Local Definition cache_ps_agrees
   (term_to_pos : TermNum.Map.t positive) (lookaheads : positive -> list terminal)
   (cache : PositiveMap.t PositiveSet.t) : Prop :=
@@ -1521,17 +1901,44 @@ Local Definition add_nt_req (nt_pos : positive) (req : PositiveSet.t)
   let prev := find_ps_map nt_req nt_pos in
   PositiveMap.add nt_pos (PositiveSet.union req prev) nt_req.
 
-Local Definition req_of_future
-  (term_to_pos : TermNum.Map.t positive)
-  (nt_to_pos : NtNum.Map.t positive)
+Inductive step_info :=
+| StepEnd
+| StepShift (t : terminal) (t_pos : positive)
+| StepGoto (nt : nonterminal) (nt_pos : positive) (nullable_rest : bool) (first_rest : PositiveSet.t).
+
+Local Definition find_prod_steps (m : PositiveMap.t (list step_info)) (p_pos : positive) : list step_info :=
+  match PositiveMap.find p_pos m with
+  | Some steps => steps
+  | None => [StepEnd]
+  end.
+
+Local Fixpoint nth_step (pos : nat) (steps : list step_info) : step_info :=
+  match pos, steps with
+  | O, s :: _ => s
+  | S pos', _ :: rest => nth_step pos' rest
+  | _, [] => StepEnd
+  end.
+
+Local Fixpoint build_steps_aux
+  (term_bst : bst terminal) (nt_bst : bst nonterminal)
   (first_nterm_ps : PositiveMap.t PositiveSet.t)
-  (fut : list symbol) (lset : PositiveSet.t) : PositiveSet.t :=
-  match fut with
-  | [] => lset
-  | T t2 :: _ => PositiveSet.singleton (TermNum.find_pos term_to_pos t2)
-  | NT _ :: _ =>
-    let fst := first_word_ps term_to_pos nt_to_pos first_nterm_ps fut in
-    if nullable_word fut then PositiveSet.union lset fst else fst
+  (word : list symbol)
+  : list step_info * bool * PositiveSet.t :=
+  match word with
+  | [] => ([StepEnd], true, PositiveSet.empty)
+  | T t :: q =>
+    let '(q_steps, _, _) := build_steps_aux term_bst nt_bst first_nterm_ps q in
+    let t_pos := TermNum.find_bst term_bst t in
+    (StepShift t t_pos :: q_steps, false, PositiveSet.singleton t_pos)
+  | NT nt :: q =>
+    let '(q_steps, q_null, q_first) := build_steps_aux term_bst nt_bst first_nterm_ps q in
+    let nt_pos := NtNum.find_bst nt_bst nt in
+    let sym_first := find_ps_map first_nterm_ps nt_pos in
+    let step := StepGoto nt nt_pos q_null q_first in
+    if nullable_nterm nt then
+      (step :: q_steps, q_null, PositiveSet.union sym_first q_first)
+    else
+      (step :: q_steps, false, sym_first)
   end.
 
 Local Definition check_end_reduce_ok
@@ -1552,68 +1959,84 @@ Local Definition check_end_reduce_ok
     end
   end.
 
-Local Definition check_shift_ok
-  (state_to_pos : StateNum.Map.t positive)
-  (sim : state_items_map)
-  (act : action) (p_pos : positive) (pos : nat) (lset : PositiveSet.t) (t : terminal) : bool :=
-  match act with
-  | Lookahead_act awp =>
-    match awp t with
-    | Shift_act s2 _ =>
-      let s2_pm := find_state_map sim (StateNum.find_pos state_to_pos s2) in
-      PositiveSet.subset lset (find_pos_lset (S pos) (find_prod_entries s2_pm p_pos))
-    | _ => false
-    end
-  | _ => false
-  end.
-
-Local Definition check_goto_ok
-  (state_to_pos : StateNum.Map.t positive)
-  (sim : state_items_map)
-  (s : state) (p_pos : positive) (pos : nat) (lset : PositiveSet.t) (nt : nonterminal) : bool :=
-  match goto_table s nt with
-  | Some (exist _ s2 _) =>
-    let s2_pm := find_state_map sim (StateNum.find_pos state_to_pos s2) in
-    PositiveSet.subset lset (find_pos_lset (S pos) (find_prod_entries s2_pm p_pos))
-  | None => false
-  end.
+Local Definition cache_map := PositiveMap.t (option prod_items_map).
+Local Definition step_state := (PositiveMap.t PositiveSet.t * cache_map * cache_map)%type.
 
 Local Definition check_single_entry
-  (term_to_pos : TermNum.Map.t positive)
   (pos_to_term : PositiveMap.t terminal)
-  (nt_to_pos : NtNum.Map.t positive)
   (pos_to_prod : PositiveMap.t production)
-  (state_to_pos : StateNum.Map.t positive)
-  (first_nterm_ps : PositiveMap.t PositiveSet.t)
+  (state_bst : bst state)
   (sim : state_items_map)
-  (s : state) (act : action) (p_pos : positive) (rhs_fwd : list symbol)
-  (nt_req : PositiveMap.t PositiveSet.t) (entry : nat * PositiveSet.t)
-  : option (PositiveMap.t PositiveSet.t) :=
+  (s : state) (act : action) (p_pos : positive) (steps : list step_info)
+  (st : step_state) (entry : nat * PositiveSet.t)
+  : option step_state :=
+  let '(nt_req, shift_cache, goto_cache) := st in
   let '(pos, lset) := entry in
-  match drop_symbols pos rhs_fwd with
-  | [] =>
-    if check_end_reduce_ok pos_to_term pos_to_prod act p_pos lset then Some nt_req else None
-  | T t :: _ =>
-    if check_shift_ok state_to_pos sim act p_pos pos lset t then Some nt_req else None
-  | NT nt :: fut' =>
-    if check_goto_ok state_to_pos sim s p_pos pos lset nt then
-      let nt_pos := NtNum.find_pos nt_to_pos nt in
-      let req := req_of_future term_to_pos nt_to_pos first_nterm_ps fut' lset in
-      Some (add_nt_req nt_pos req nt_req)
-    else None
+  match nth_step pos steps with
+  | StepEnd =>
+    if check_end_reduce_ok pos_to_term pos_to_prod act p_pos lset then Some st else None
+  | StepShift t t_pos =>
+    let '(res, shift_cache') :=
+      match PositiveMap.find t_pos shift_cache with
+      | Some cached => (cached, shift_cache)
+      | None =>
+        let computed :=
+          match act with
+          | Lookahead_act awp =>
+            match awp t with
+            | Shift_act s2 _ => Some (find_state_map sim (StateNum.find_bst state_bst s2))
+            | _ => None
+            end
+          | _ => None
+          end in
+        (computed, PositiveMap.add t_pos computed shift_cache)
+      end in
+    match res with
+    | Some s2_pm =>
+      if PositiveSet.subset lset (find_pos_lset (S pos) (find_prod_entries s2_pm p_pos))
+      then Some (nt_req, shift_cache', goto_cache)
+      else None
+    | None => None
+    end
+  | StepGoto nt nt_pos nullable_rest first_rest =>
+    let '(res, goto_cache') :=
+      match PositiveMap.find nt_pos goto_cache with
+      | Some cached => (cached, goto_cache)
+      | None =>
+        let computed :=
+          match goto_table s nt with
+          | Some (exist _ s2 _) => Some (find_state_map sim (StateNum.find_bst state_bst s2))
+          | None => None
+          end in
+        (computed, PositiveMap.add nt_pos computed goto_cache)
+      end in
+    match res with
+    | Some s2_pm =>
+      if PositiveSet.subset lset (find_pos_lset (S pos) (find_prod_entries s2_pm p_pos)) then
+        let req :=
+          if nullable_rest then
+            match first_rest with
+            | PositiveSet.Leaf => lset
+            | _ => PositiveSet.union lset first_rest
+            end
+          else first_rest in
+        Some (add_nt_req nt_pos req nt_req, shift_cache, goto_cache')
+      else None
+    | None => None
+    end
   end.
 
-Local Fixpoint check_prod_entries_list
-  (step : PositiveMap.t PositiveSet.t -> nat * PositiveSet.t -> option (PositiveMap.t PositiveSet.t))
+Local Fixpoint check_prod_entries_list {A : Type}
+  (step : A -> nat * PositiveSet.t -> option A)
   (entries : list (nat * PositiveSet.t))
-  (nt_req : PositiveMap.t PositiveSet.t)
-  : option (PositiveMap.t PositiveSet.t) :=
+  (acc : A)
+  : option A :=
   match entries with
-  | [] => Some nt_req
+  | [] => Some acc
   | e :: rest =>
-    match step nt_req e with
+    match step acc e with
     | None => None
-    | Some nt_req' => check_prod_entries_list step rest nt_req'
+    | Some acc' => check_prod_entries_list step rest acc'
     end
   end.
 
@@ -1626,88 +2049,91 @@ Local Definition check_nt_req_entry
     (find_prod_index prod_index nt_pos).
 
 Local Definition check_state_fast
-  (term_to_pos : TermNum.Map.t positive)
   (pos_to_term : PositiveMap.t terminal)
-  (nt_to_pos : NtNum.Map.t positive)
   (pos_to_prod : PositiveMap.t production)
-  (state_to_pos : StateNum.Map.t positive)
-  (first_nterm_ps : PositiveMap.t PositiveSet.t)
-  (prod_rhs_fwd : PositiveMap.t (list symbol))
+  (state_bst : bst state)
+  (prod_steps : PositiveMap.t (list step_info))
   (prod_index : PositiveMap.t (list (production * positive)))
   (sim : state_items_map) (s : state) : bool :=
-  let s_prod_map := find_state_map sim (StateNum.find_pos state_to_pos s) in
+  let s_prod_map := find_state_map sim (StateNum.find_bst state_bst s) in
   let act := action_table s in
   match pmap_fold_short
-          (fun p_pos entries nt_req =>
-            let rhs_fwd := find_rhs prod_rhs_fwd p_pos in
+          (fun p_pos entries st =>
+            let steps := find_prod_steps prod_steps p_pos in
             check_prod_entries_list
-              (check_single_entry term_to_pos pos_to_term nt_to_pos pos_to_prod
-                 state_to_pos first_nterm_ps sim s act p_pos rhs_fwd)
-              entries nt_req)
-          s_prod_map (PositiveMap.empty _) with
+              (check_single_entry pos_to_term pos_to_prod
+                 state_bst sim s act p_pos steps)
+              entries st)
+          s_prod_map (PositiveMap.empty _, PositiveMap.empty _, PositiveMap.empty _) with
   | None => false
-  | Some final_nt_req =>
+  | Some (final_nt_req, _, _) =>
     pmap_forallb_k (check_nt_req_entry prod_index s_prod_map) final_nt_req
   end.
 
 Local Definition check_first_stable_ps
-  (term_to_pos : TermNum.Map.t positive)
-  (nt_to_pos : NtNum.Map.t positive)
-  (prod_to_pos : ProdNum.Map.t positive)
+  (nt_bst : bst nonterminal)
+  (prod_bst : bst production)
   (first_nterm_ps : PositiveMap.t PositiveSet.t)
-  (prod_rhs_fwd : PositiveMap.t (list symbol)) : bool :=
+  (prod_first : PositiveMap.t PositiveSet.t) : bool :=
   forallb (fun p =>
     PositiveSet.subset
-      (first_word_ps term_to_pos nt_to_pos first_nterm_ps
-         (find_rhs prod_rhs_fwd (ProdNum.find_pos prod_to_pos p)))
-      (find_ps_map first_nterm_ps (NtNum.find_pos nt_to_pos (prod_lhs p)))) all_list.
+      (find_ps_map prod_first (ProdNum.find_bst prod_bst p))
+      (find_ps_map first_nterm_ps (NtNum.find_bst nt_bst (prod_lhs p)))) all_list.
 
 Local Definition check_start_future_ps
-  (nt_to_pos : NtNum.Map.t positive)
-  (state_to_pos : StateNum.Map.t positive)
+  (nt_bst : bst nonterminal)
+  (state_bst : bst state)
   (all_terms_ps : PositiveSet.t)
   (prod_index : PositiveMap.t (list (production * positive)))
   (sim : state_items_map) : bool :=
   forallb (fun (init : initstate) =>
-    let init_pm := find_state_map sim (StateNum.find_pos state_to_pos (Init init)) in
-    let prods := find_prod_index prod_index (NtNum.find_pos nt_to_pos (start_nt init)) in
+    let init_pm := find_state_map sim (StateNum.find_bst state_bst (Init init)) in
+    let prods := find_prod_index prod_index (NtNum.find_bst nt_bst (start_nt init)) in
     forallb (fun '(_, p_pos) =>
       PositiveSet.subset all_terms_ps (find_pos_lset 0 (find_prod_entries init_pm p_pos)))
       prods) all_list.
 
 Local Definition run_with_numbering
-  (build_sim : TermNum.Map.t positive -> ProdNum.Map.t positive -> StateNum.Map.t positive -> state_items_map)
+  (build_sim : bst terminal -> bst production -> bst state -> state_items_map)
   : bool :=
   let '(term_to_pos, pos_to_term) := TermNum.build all_list in
   let '(nt_to_pos, _) := NtNum.build all_list in
   let '(prod_to_pos, pos_to_prod) := ProdNum.build all_list in
   let '(state_to_pos, _) := StateNum.build all_list in
-  let all_terms_ps := ps_of_terminals term_to_pos all_list in
+  let term_bst := TermNum.of_map term_to_pos in
+  let nt_bst := NtNum.of_map nt_to_pos in
+  let prod_bst := ProdNum.of_map prod_to_pos in
+  let state_bst := StateNum.of_map state_to_pos in
+  let all_terms_ps := ps_of_terminals_bst term_bst all_list in
   let first_nterm_ps :=
     fold_left (fun acc nt =>
-      PositiveMap.add (NtNum.find_pos nt_to_pos nt)
-        (ps_of_terminals term_to_pos (first_nterm nt)) acc
+      PositiveMap.add (NtNum.find_bst nt_bst nt)
+        (ps_of_terminals_bst term_bst (first_nterm nt)) acc
     ) all_list (PositiveMap.empty _) in
-  let prod_rhs_fwd :=
-    fold_left (fun acc p =>
-      PositiveMap.add (ProdNum.find_pos prod_to_pos p) (rev' (prod_rhs_rev p)) acc
-    ) all_list (PositiveMap.empty _) in
+  let '(prod_steps, prod_first) :=
+    fold_left (fun '(steps_acc, fst_acc) p =>
+      let p_pos := ProdNum.find_bst prod_bst p in
+      let '(steps, _, fst_ps) :=
+        build_steps_aux term_bst nt_bst first_nterm_ps (rev' (prod_rhs_rev p)) in
+      (PositiveMap.add p_pos steps steps_acc,
+       PositiveMap.add p_pos fst_ps fst_acc)
+    ) all_list (PositiveMap.empty _, PositiveMap.empty _) in
   let prod_index :=
     fold_left (fun acc p =>
-      let nt_pos := NtNum.find_pos nt_to_pos (prod_lhs p) in
-      let p_pos := ProdNum.find_pos prod_to_pos p in
+      let nt_pos := NtNum.find_bst nt_bst (prod_lhs p) in
+      let p_pos := ProdNum.find_bst prod_bst p in
       PositiveMap.add nt_pos ((p, p_pos) :: find_prod_index acc nt_pos) acc
     ) all_list (PositiveMap.empty _) in
-  let sim := build_sim term_to_pos prod_to_pos state_to_pos in
+  let sim := build_sim term_bst prod_bst state_bst in
   (check_nullable_stable tt &&
-   check_first_stable_ps term_to_pos nt_to_pos prod_to_pos first_nterm_ps prod_rhs_fwd &&
-   check_start_future_ps nt_to_pos state_to_pos all_terms_ps prod_index sim &&
+   check_first_stable_ps nt_bst prod_bst first_nterm_ps prod_first &&
+   check_start_future_ps nt_bst state_bst all_terms_ps prod_index sim &&
    check_start_goto tt &&
-   forallb (check_state_fast term_to_pos pos_to_term nt_to_pos pos_to_prod state_to_pos
-              first_nterm_ps prod_rhs_fwd prod_index sim) all_list)%bool.
+   forallb (check_state_fast pos_to_term pos_to_prod state_bst
+              prod_steps prod_index sim) all_list)%bool.
 
 Local Lemma run_with_numbering_ext b1 b2 :
-  (forall tm pm sm, b1 tm pm sm = b2 tm pm sm) ->
+  (forall tb pb sb, b1 tb pb sb = b2 tb pb sb) ->
   run_with_numbering b1 = run_with_numbering b2.
 Proof.
   intros Hext. unfold run_with_numbering.
@@ -2102,8 +2528,81 @@ Proof.
     intros x Hx. apply PositiveSet.union_spec. left. exact Hx.
 Qed.
 
+Local Definition step_matches
+  (term_to_pos : TermNum.Map.t positive)
+  (nt_to_pos : NtNum.Map.t positive)
+  (first_nterm_ps : PositiveMap.t PositiveSet.t)
+  (st : step_info) (fut : list symbol) : Prop :=
+  match st, fut with
+  | StepEnd, [] => True
+  | StepShift t t_pos, T t' :: _ => t = t' /\ t_pos = TermNum.find_pos term_to_pos t
+  | StepGoto nt nt_pos nul_r fst_r, NT nt' :: q =>
+    nt = nt' /\
+    nt_pos = NtNum.find_pos nt_to_pos nt /\
+    nul_r = nullable_word q /\
+    fst_r = first_word_ps term_to_pos nt_to_pos first_nterm_ps q
+  | _, _ => False
+  end.
+
+Local Definition step_wf
+  (term_to_pos : TermNum.Map.t positive)
+  (nt_to_pos : NtNum.Map.t positive)
+  (st : step_info) : Prop :=
+  match st with
+  | StepEnd => True
+  | StepShift t t_pos => t_pos = TermNum.find_pos term_to_pos t
+  | StepGoto nt nt_pos _ _ => nt_pos = NtNum.find_pos nt_to_pos nt
+  end.
+
+Local Lemma nth_step_wf term_to_pos nt_to_pos steps pos :
+  Forall (step_wf term_to_pos nt_to_pos) steps ->
+  step_wf term_to_pos nt_to_pos (nth_step pos steps).
+Proof.
+  induction steps as [|s rest IH] in pos |- *; intros Hfa; destruct pos; simpl.
+  - exact I.
+  - exact I.
+  - inversion Hfa; subst; assumption.
+  - inversion Hfa; subst; apply IH; assumption.
+Qed.
+
+Local Lemma build_steps_aux_spec term_to_pos nt_to_pos first_nterm_ps word steps nul fst_ps :
+  build_steps_aux (TermNum.of_map term_to_pos) (NtNum.of_map nt_to_pos) first_nterm_ps word =
+  (steps, nul, fst_ps) ->
+  nul = nullable_word word /\
+  fst_ps = first_word_ps term_to_pos nt_to_pos first_nterm_ps word /\
+  Forall (step_wf term_to_pos nt_to_pos) steps /\
+  forall pos, step_matches term_to_pos nt_to_pos first_nterm_ps (nth_step pos steps) (drop_symbols pos word).
+Proof.
+  induction word as [|s q IH] in steps, nul, fst_ps |- *; intros Hrun; simpl in Hrun.
+  - injection Hrun as <- <- <-.
+    repeat split; [constructor; [exact I|constructor]|].
+    intros pos; destruct pos as [|[|?]]; simpl; exact I.
+  - destruct (build_steps_aux (TermNum.of_map term_to_pos) (NtNum.of_map nt_to_pos) first_nterm_ps q)
+      as [[q_steps q_null] q_first] eqn:Eq.
+    destruct (IH _ _ _ eq_refl) as (IHnull & IHfst & IHwf & IHpos).
+    destruct s as [t|nt].
+    + injection Hrun as <- <- <-.
+      rewrite TermNum.find_bst_correct. repeat split; try reflexivity.
+      * constructor; [simpl; reflexivity|exact IHwf].
+      * intros pos. destruct pos as [|pos']; simpl; [split; reflexivity|exact (IHpos pos')].
+    + rewrite NtNum.find_bst_correct in Hrun.
+      assert (Hwf_head : step_wf term_to_pos nt_to_pos
+        (StepGoto nt (NtNum.find_pos nt_to_pos nt) q_null q_first)) by (simpl; reflexivity).
+      destruct (nullable_nterm nt) eqn:Hnt; injection Hrun as <- <- <-; simpl.
+      * repeat split.
+        -- rewrite Hnt. exact IHnull.
+        -- rewrite Hnt IHfst. reflexivity.
+        -- constructor; [exact Hwf_head|exact IHwf].
+        -- intros pos. destruct pos as [|pos']; simpl; [repeat split; assumption|exact (IHpos pos')].
+      * repeat split.
+        -- rewrite Hnt. reflexivity.
+        -- rewrite Hnt. reflexivity.
+        -- constructor; [exact Hwf_head|exact IHwf].
+        -- intros pos. destruct pos as [|pos']; simpl; [repeat split; assumption|exact (IHpos pos')].
+Qed.
+
 Local Lemma fast_validator_sound :
-  run_with_numbering fast_items_map = true -> complete.
+  run_with_numbering fast_items_map_bst = true -> complete.
 Proof.
   unfold run_with_numbering.
   destruct (TermNum.build all_list) as [term_to_pos pos_to_term] eqn:Hterm_num.
@@ -2116,62 +2615,166 @@ Proof.
   have Hpp : prod_to_pos = fst (ProdNum.build all_list) by rewrite Hprod_num.
   have Hpp_from : pos_to_prod = snd (ProdNum.build all_list) by rewrite Hprod_num.
   have Hsp : state_to_pos = fst (StateNum.build all_list) by rewrite Hstate_num.
-  set (all_terms_ps := ps_of_terminals term_to_pos all_list).
+  set (term_bst := TermNum.of_map term_to_pos).
+  set (nt_bst := NtNum.of_map nt_to_pos).
+  set (prod_bst := ProdNum.of_map prod_to_pos).
+  set (state_bst := StateNum.of_map state_to_pos).
+  set (all_terms_ps := ps_of_terminals_bst term_bst all_list).
   set (first_nterm_ps :=
     fold_left (fun acc nt =>
-      PositiveMap.add (NtNum.find_pos nt_to_pos nt)
-        (ps_of_terminals term_to_pos (first_nterm nt)) acc) all_list (PositiveMap.empty _)).
-  set (prod_rhs_fwd :=
-    fold_left (fun acc p =>
-      PositiveMap.add (ProdNum.find_pos prod_to_pos p) (rev' (prod_rhs_rev p)) acc)
-      all_list (PositiveMap.empty _)).
+      PositiveMap.add (NtNum.find_bst nt_bst nt)
+        (ps_of_terminals_bst term_bst (first_nterm nt)) acc) all_list (PositiveMap.empty _)).
+  destruct (fold_left
+    (fun '(steps_acc, fst_acc) p =>
+      let p_pos := ProdNum.find_bst prod_bst p in
+      let '(steps, _, fst_ps) :=
+        build_steps_aux term_bst nt_bst first_nterm_ps (rev' (prod_rhs_rev p)) in
+      (PositiveMap.add p_pos steps steps_acc, PositiveMap.add p_pos fst_ps fst_acc))
+    all_list (PositiveMap.empty _, PositiveMap.empty _)) as [prod_steps prod_first] eqn:Hsteps_fold.
   set (prod_index :=
+    fold_left (fun acc p =>
+      let nt_pos := NtNum.find_bst nt_bst (prod_lhs p) in
+      let p_pos := ProdNum.find_bst prod_bst p in
+      PositiveMap.add nt_pos ((p, p_pos) :: find_prod_index acc nt_pos) acc)
+      all_list (PositiveMap.empty _)).
+  set (sim := fast_items_map_bst term_bst prod_bst state_bst).
+  move=> /andb_prop [/andb_prop [/andb_prop [/andb_prop [Hnull Hfirst] Hstartf] Hstartg] Hstates].
+  have Hfn_eq :
+    first_nterm_ps =
+    fold_left (fun acc nt =>
+      PositiveMap.add (NtNum.find_pos nt_to_pos nt)
+        (ps_of_terminals term_to_pos (first_nterm nt)) acc) all_list (PositiveMap.empty _).
+  { unfold first_nterm_ps, nt_bst, term_bst.
+    apply fold_left_ext. intros acc nt.
+    rewrite NtNum.find_bst_correct ps_of_terminals_bst_eq. reflexivity. }
+  have Hpi_eq :
+    prod_index =
     fold_left (fun acc p =>
       let nt_pos := NtNum.find_pos nt_to_pos (prod_lhs p) in
       let p_pos := ProdNum.find_pos prod_to_pos p in
       PositiveMap.add nt_pos ((p, p_pos) :: find_prod_index acc nt_pos) acc)
-      all_list (PositiveMap.empty _)).
-  set (sim := fast_items_map term_to_pos prod_to_pos state_to_pos).
-  move=> /andb_prop [/andb_prop [/andb_prop [/andb_prop [Hnull Hfirst] Hstartf] Hstartg] Hstates].
-  have H_null : nullable_stable.
-  { unfold nullable_stable, check_nullable_stable in *.
-    move: Hnull => /forallb_forall Hfor p.
-    specialize (Hfor p (all_list_forall _)).
-    by destruct (nullable_word (prod_rhs_rev p)). }
-  have H_rhs : forall p, find_rhs prod_rhs_fwd (ProdNum.find_pos prod_to_pos p) = rev' (prod_rhs_rev p).
+      all_list (PositiveMap.empty _).
+  { unfold prod_index, nt_bst, prod_bst.
+    apply fold_left_ext. intros acc p.
+    rewrite NtNum.find_bst_correct ProdNum.find_bst_correct. reflexivity. }
+  have Hsim_eq : sim = fast_items_map term_to_pos prod_to_pos state_to_pos.
+  { exact (fast_items_map_bst_eq term_to_pos prod_to_pos state_to_pos). }
+  have Hsteps_eq :
+    prod_steps =
+    fold_left (fun acc p =>
+      PositiveMap.add (ProdNum.find_pos prod_to_pos p)
+        (fst (fst (build_steps_aux term_bst nt_bst first_nterm_ps (rev' (prod_rhs_rev p))))) acc)
+      all_list (PositiveMap.empty _) /\
+    prod_first =
+    fold_left (fun acc p =>
+      PositiveMap.add (ProdNum.find_pos prod_to_pos p)
+        (snd (build_steps_aux term_bst nt_bst first_nterm_ps (rev' (prod_rhs_rev p)))) acc)
+      all_list (PositiveMap.empty _).
+  { have Hsplit :
+      (prod_steps, prod_first) =
+      fold_left
+        (fun '(steps_acc, fst_acc) p =>
+          (PositiveMap.add (ProdNum.find_pos prod_to_pos p)
+             (fst (fst (build_steps_aux term_bst nt_bst first_nterm_ps (rev' (prod_rhs_rev p))))) steps_acc,
+           PositiveMap.add (ProdNum.find_pos prod_to_pos p)
+             (snd (build_steps_aux term_bst nt_bst first_nterm_ps (rev' (prod_rhs_rev p)))) fst_acc))
+        all_list (PositiveMap.empty _, PositiveMap.empty _).
+    { rewrite -Hsteps_fold. apply fold_left_ext. intros [sa fa] p.
+      unfold prod_bst. rewrite ProdNum.find_bst_correct.
+      destruct build_steps_aux as [[st nu] fs]; reflexivity. }
+    rewrite fold_left_pair in Hsplit. injection Hsplit as -> ->. split; reflexivity. }
+  destruct Hsteps_eq as [Hprod_steps_eq Hprod_first_eq].
+  have H_steps_p : forall p,
+    find_prod_steps prod_steps (ProdNum.find_pos prod_to_pos p) =
+    fst (fst (build_steps_aux term_bst nt_bst first_nterm_ps (rev' (prod_rhs_rev p)))).
   { intros p.
     assert (Hf :
-      PositiveMap.find (ProdNum.find_pos prod_to_pos p) prod_rhs_fwd = Some (rev' (prod_rhs_rev p))).
-    { apply (fold_left_pmap_overwrite (ProdNum.find_pos prod_to_pos) (fun q => rev' (prod_rhs_rev q))).
+      PositiveMap.find (ProdNum.find_pos prod_to_pos p) prod_steps =
+      Some (fst (fst (build_steps_aux term_bst nt_bst first_nterm_ps (rev' (prod_rhs_rev p)))))).
+    { rewrite Hprod_steps_eq.
+      apply (fold_left_pmap_overwrite (ProdNum.find_pos prod_to_pos)
+               (fun q => fst (fst (build_steps_aux term_bst nt_bst first_nterm_ps (rev' (prod_rhs_rev q)))))).
       - intros x y Hx Hy Heq. rewrite Hpp in Heq.
         exact (ProdNum.build_find_pos_inj all_list _ _ Hx Hy Heq).
       - intros; apply all_list_forall.
       - apply all_list_forall.
       - left. apply all_list_forall. }
-    unfold find_rhs. rewrite Hf. reflexivity. }
+    unfold find_prod_steps. rewrite Hf. reflexivity. }
+  have H_pfst_p : forall p,
+    find_ps_map prod_first (ProdNum.find_pos prod_to_pos p) =
+    snd (build_steps_aux term_bst nt_bst first_nterm_ps (rev' (prod_rhs_rev p))).
+  { intros p.
+    assert (Hf :
+      PositiveMap.find (ProdNum.find_pos prod_to_pos p) prod_first =
+      Some (snd (build_steps_aux term_bst nt_bst first_nterm_ps (rev' (prod_rhs_rev p))))).
+    { rewrite Hprod_first_eq.
+      apply (fold_left_pmap_overwrite (ProdNum.find_pos prod_to_pos)
+               (fun q => snd (build_steps_aux term_bst nt_bst first_nterm_ps (rev' (prod_rhs_rev q))))).
+      - intros x y Hx Hy Heq. rewrite Hpp in Heq.
+        exact (ProdNum.build_find_pos_inj all_list _ _ Hx Hy Heq).
+      - intros; apply all_list_forall.
+      - apply all_list_forall.
+      - left. apply all_list_forall. }
+    unfold find_ps_map. rewrite Hf. reflexivity. }
+  have H_prod_steps_wf : forall p_pos,
+    Forall (step_wf term_to_pos nt_to_pos) (find_prod_steps prod_steps p_pos).
+  { assert (Hfold_wf : forall ps acc,
+      (forall q, Forall (step_wf term_to_pos nt_to_pos) (find_prod_steps acc q)) ->
+      forall q, Forall (step_wf term_to_pos nt_to_pos)
+        (find_prod_steps
+           (fold_left (fun m p =>
+             PositiveMap.add (ProdNum.find_pos prod_to_pos p)
+               (fst (fst (build_steps_aux term_bst nt_bst first_nterm_ps (rev' (prod_rhs_rev p))))) m)
+             ps acc) q)).
+    { induction ps as [|p ps IH]; intros acc Hacc q; simpl; [exact (Hacc q)|].
+      apply IH. intros k. unfold find_prod_steps at 1.
+      destruct (Pos.eq_dec (ProdNum.find_pos prod_to_pos p) k) as [<-|Hne].
+      - rewrite PositiveMap.gss.
+        destruct (build_steps_aux term_bst nt_bst first_nterm_ps (rev' (prod_rhs_rev p)))
+          as [[st nu] fs] eqn:Ebs.
+        exact (proj1 (proj2 (proj2 (build_steps_aux_spec term_to_pos nt_to_pos first_nterm_ps (rev' (prod_rhs_rev p)) st nu fs Ebs)))).
+      - rewrite (PositiveMap.gso _ _ (not_eq_sym Hne)). exact (Hacc k). }
+    rewrite Hprod_steps_eq. apply Hfold_wf.
+    intros q. unfold find_prod_steps. rewrite PositiveMap.gempty.
+    constructor; [exact I|constructor]. }
+  have H_null : nullable_stable.
+  { unfold nullable_stable, check_nullable_stable in *.
+    move: Hnull => /forallb_forall Hfor p.
+    specialize (Hfor p (all_list_forall _)).
+    by destruct (nullable_word (prod_rhs_rev p)). }
   have H_first : first_stable.
   { unfold first_stable, check_first_stable_ps in *.
     move: Hfirst => /forallb_forall Hfor p t Ht.
     specialize (Hfor p (all_list_forall _)).
+    unfold prod_bst, nt_bst in Hfor.
+    rewrite ProdNum.find_bst_correct NtNum.find_bst_correct H_pfst_p in Hfor.
+    destruct (build_steps_aux term_bst nt_bst first_nterm_ps (rev' (prod_rhs_rev p)))
+      as [[st nu] fs] eqn:Ebs.
+    destruct (build_steps_aux_spec term_to_pos nt_to_pos first_nterm_ps (rev' (prod_rhs_rev p)) st nu fs Ebs)
+      as (_ & Hfs & _).
+    simpl snd in Hfor. rewrite Hfs in Hfor.
     apply PositiveSet.subset_spec in Hfor.
-    apply (first_nterm_ps_iff term_to_pos nt_to_pos first_nterm_ps (prod_lhs p) t Htp Hnp eq_refl).
-    apply Hfor. rewrite H_rhs.
-    apply (first_word_ps_iff term_to_pos nt_to_pos first_nterm_ps (rev' (prod_rhs_rev p)) t Htp Hnp eq_refl).
+    apply (first_nterm_ps_iff term_to_pos nt_to_pos first_nterm_ps (prod_lhs p) t Htp Hnp Hfn_eq).
+    apply Hfor.
+    apply (first_word_ps_iff term_to_pos nt_to_pos first_nterm_ps (rev' (prod_rhs_rev p)) t Htp Hnp Hfn_eq).
     exact Ht. }
   have H_startf : start_future.
   { unfold start_future, check_start_future_ps in *.
     move: Hstartf => /forallb_forall Hfor init p Hlhs t.
     specialize (Hfor init (all_list_forall _)).
+    unfold nt_bst, state_bst in Hfor.
+    rewrite NtNum.find_bst_correct StateNum.find_bst_correct in Hfor.
     move: Hfor => /forallb_forall Hforp.
     have Hin_idx :
       In (p, ProdNum.find_pos prod_to_pos p)
         (find_prod_index prod_index (NtNum.find_pos nt_to_pos (start_nt init))).
-    { rewrite -Hlhs. apply prod_index_in, all_list_forall. }
+    { rewrite -Hlhs Hpi_eq. apply prod_index_in, all_list_forall. }
     specialize (Hforp _ Hin_idx).
     apply PositiveSet.subset_spec in Hforp.
     exists 0. split; [reflexivity|].
     apply (fast_items_map_iff_items_map term_to_pos prod_to_pos state_to_pos (Init init) p 0 t Htp Hpp Hsp).
-    apply Hforp.
+    rewrite -Hsim_eq. apply Hforp.
+    unfold all_terms_ps, term_bst. rewrite ps_of_terminals_bst_eq.
     apply (ps_of_terminals_spec term_to_pos all_list t Htp), all_list_forall. }
   have H_startg : start_goto.
   { unfold start_goto, check_start_goto in *.
@@ -2186,17 +2789,41 @@ Proof.
           (find_state_map sim (StateNum.find_pos state_to_pos s)) = Some entries /\
         In (pos, lset) entries /\
         PositiveSet.In (TermNum.find_pos term_to_pos lookahead) lset /\
-        check_single_entry term_to_pos pos_to_term nt_to_pos pos_to_prod
-          state_to_pos first_nterm_ps sim s (action_table s)
-          (ProdNum.find_pos prod_to_pos prod)
-          (find_rhs prod_rhs_fwd (ProdNum.find_pos prod_to_pos prod))
-          final_nt_req (pos, lset) <> None /\
-        (match drop_symbols pos (find_rhs prod_rhs_fwd (ProdNum.find_pos prod_to_pos prod)) with
-         | NT nt :: fut' =>
+        (match nth_step pos (find_prod_steps prod_steps (ProdNum.find_pos prod_to_pos prod)) with
+         | StepEnd =>
+           check_end_reduce_ok pos_to_term pos_to_prod (action_table s)
+             (ProdNum.find_pos prod_to_pos prod) lset = true
+         | StepShift t _ =>
+           match action_table s with
+           | Lookahead_act awp =>
+             match awp t with
+             | Shift_act s2 _ =>
+               PositiveSet.subset lset
+                 (find_pos_lset (S pos)
+                   (find_prod_entries
+                     (find_state_map sim (StateNum.find_pos state_to_pos s2))
+                     (ProdNum.find_pos prod_to_pos prod))) = true
+             | _ => False
+             end
+           | _ => False
+           end
+         | StepGoto nt nt_pos nul_r fst_r =>
+           (match goto_table s nt with
+            | Some (exist _ s2 _) =>
+              PositiveSet.subset lset
+                (find_pos_lset (S pos)
+                  (find_prod_entries
+                    (find_state_map sim (StateNum.find_pos state_to_pos s2))
+                    (ProdNum.find_pos prod_to_pos prod))) = true
+            | None => False
+            end) /\
            exists s2,
-             PositiveMap.find (NtNum.find_pos nt_to_pos nt) final_nt_req = Some s2 /\
-             PositiveSet.Subset (req_of_future term_to_pos nt_to_pos first_nterm_ps fut' lset) s2
-         | _ => True
+             PositiveMap.find nt_pos final_nt_req = Some s2 /\
+             PositiveSet.Subset
+               (if nul_r then
+                  match fst_r with PositiveSet.Leaf => lset | _ => PositiveSet.union lset fst_r end
+                else fst_r)
+               s2
          end) /\
         pmap_forallb_k
           (check_nt_req_entry prod_index (find_state_map sim (StateNum.find_pos state_to_pos s)))
@@ -2205,124 +2832,343 @@ Proof.
     move: Hstates => /forallb_forall Hfor_s.
     specialize (Hfor_s s (all_list_forall _)).
     unfold check_state_fast in Hfor_s.
+    unfold state_bst in Hfor_s. rewrite StateNum.find_bst_correct in Hfor_s.
     set (s_pm := find_state_map sim (StateNum.find_pos state_to_pos s)) in *.
     apply (fast_items_map_iff_items_map term_to_pos prod_to_pos state_to_pos s prod pos lookahead Htp Hpp Hsp) in Hlook.
-    change (fast_items_map term_to_pos prod_to_pos state_to_pos) with sim in Hlook.
+    rewrite -Hsim_eq in Hlook.
     change (find_state_map sim (StateNum.find_pos state_to_pos s)) with s_pm in Hlook.
     unfold find_prod_entries in Hlook.
     destruct (PositiveMap.find (ProdNum.find_pos prod_to_pos prod) s_pm) as [entries|] eqn:Hfind_e;
       [|exfalso; exact (PositiveSet.empty_spec Hlook)].
     destruct (find_pos_lset_in_list entries pos _ Hlook) as (lset & Hin_e & Hin_lset).
-    destruct (pmap_fold_short _ s_pm (PositiveMap.empty _)) as [final_nt_req|] eqn:Hfold;
-      [|discriminate].
+    destruct (pmap_fold_short
+                (fun p_pos entries st =>
+                   check_prod_entries_list
+                     (check_single_entry pos_to_term pos_to_prod state_bst sim s (action_table s) p_pos
+                        (find_prod_steps prod_steps p_pos))
+                     entries st)
+                s_pm
+                (PositiveMap.empty PositiveSet.t,
+                 PositiveMap.empty (option prod_items_map),
+                 PositiveMap.empty (option prod_items_map)))
+      as [[[final_nt_req final_sc] final_gc]|] eqn:Hfold;
+      [|rewrite Hfold in Hfor_s; discriminate].
+    pose (shift_cache_ok (sc : cache_map) :=
+      forall t_pos res, PositiveMap.find t_pos sc = Some res ->
+        forall t, TermNum.find_pos term_to_pos t = t_pos ->
+          res = match action_table s with
+                | Lookahead_act awp =>
+                  match awp t with
+                  | Shift_act s2 _ => Some (find_state_map sim (StateNum.find_pos state_to_pos s2))
+                  | _ => None
+                  end
+                | _ => None
+                end).
+    pose (goto_cache_ok (gc : cache_map) :=
+      forall nt_pos res, PositiveMap.find nt_pos gc = Some res ->
+        forall nt, NtNum.find_pos nt_to_pos nt = nt_pos ->
+          res = match goto_table s nt with
+                | Some (exist _ s2 _) => Some (find_state_map sim (StateNum.find_pos state_to_pos s2))
+                | None => None
+                end).
+    pose (caches_ok (st : step_state) :=
+      shift_cache_ok (snd (fst st)) /\ goto_cache_ok (snd st)).
     pose (entry_ok (p_pos : positive) (nt_req : PositiveMap.t PositiveSet.t) (e : nat * PositiveSet.t) :=
       let '(p0, ls) := e in
-      check_single_entry term_to_pos pos_to_term nt_to_pos pos_to_prod
-        state_to_pos first_nterm_ps sim s (action_table s) p_pos
-        (find_rhs prod_rhs_fwd p_pos) nt_req (p0, ls) <> None /\
-      match drop_symbols p0 (find_rhs prod_rhs_fwd p_pos) with
-      | NT nt :: fut' =>
+      match nth_step p0 (find_prod_steps prod_steps p_pos) with
+      | StepEnd =>
+        check_end_reduce_ok pos_to_term pos_to_prod (action_table s) p_pos ls = true
+      | StepShift t _ =>
+        match action_table s with
+        | Lookahead_act awp =>
+          match awp t with
+          | Shift_act s2 _ =>
+            PositiveSet.subset ls
+              (find_pos_lset (S p0)
+                (find_prod_entries
+                  (find_state_map sim (StateNum.find_pos state_to_pos s2)) p_pos)) = true
+          | _ => False
+          end
+        | _ => False
+        end
+      | StepGoto nt nt_pos nul_r fst_r =>
+        (match goto_table s nt with
+         | Some (exist _ s2 _) =>
+           PositiveSet.subset ls
+             (find_pos_lset (S p0)
+               (find_prod_entries
+                 (find_state_map sim (StateNum.find_pos state_to_pos s2)) p_pos)) = true
+         | None => False
+         end) /\
         exists s2,
-          PositiveMap.find (NtNum.find_pos nt_to_pos nt) nt_req = Some s2 /\
-          PositiveSet.Subset (req_of_future term_to_pos nt_to_pos first_nterm_ps fut' ls) s2
-      | _ => True
+          PositiveMap.find nt_pos nt_req = Some s2 /\
+          PositiveSet.Subset
+            (if nul_r then
+               match fst_r with PositiveSet.Leaf => ls | _ => PositiveSet.union ls fst_r end
+             else fst_r)
+            s2
       end).
+    pose (state_R (st1 st2 : step_state) :=
+      nt_req_sub (fst (fst st1)) (fst (fst st2)) /\
+      (caches_ok st1 -> caches_ok st2)).
+    assert (HR_refl : forall st, state_R st st).
+    { intros st. split; [apply nt_req_sub_refl|auto]. }
+    assert (HR_trans : forall st1 st2 st3, state_R st1 st2 -> state_R st2 st3 -> state_R st1 st3).
+    { intros st1 st2 st3 [H12 C12] [H23 C23].
+      split; [exact (nt_req_sub_trans _ _ _ H12 H23)|auto]. }
     assert (Hentry_mono : forall p_pos e r1 r2,
       nt_req_sub r1 r2 -> entry_ok p_pos r1 e -> entry_ok p_pos r2 e).
-    { intros p_pos [p0 ls] r1 r2 Hsub [Hchk Hcl]. split.
-      - unfold check_single_entry in *.
-        destruct (drop_symbols p0 (find_rhs prod_rhs_fwd p_pos)) as [|[t0|nt0] fut0];
-          [destruct (check_end_reduce_ok _ _ _ _ _); [discriminate|contradiction]
-          |destruct (check_shift_ok _ _ _ _ _ _ _); [discriminate|contradiction]
-          |destruct (check_goto_ok _ _ _ _ _ _ _); [discriminate|contradiction]].
-      - destruct (drop_symbols p0 (find_rhs prod_rhs_fwd p_pos)) as [|[t0|nt0] fut0]; [exact I|exact I|].
-        destruct Hcl as (s2 & Hs2 & Hsub2).
-        destruct (Hsub _ _ Hs2) as (s3 & Hs3 & Hsub23).
-        exists s3. split; [exact Hs3|intros ? ?; auto]. }
-    assert (Hstep_spec : forall p_pos r0 e r1,
-      check_single_entry term_to_pos pos_to_term nt_to_pos pos_to_prod
-        state_to_pos first_nterm_ps sim s (action_table s) p_pos
-        (find_rhs prod_rhs_fwd p_pos) r0 e = Some r1 ->
-      nt_req_sub r0 r1 /\ entry_ok p_pos r1 e).
-    { intros p_pos r0 [p0 ls] r1 Hstep.
+    { intros p_pos [p0 ls] r1 r2 Hsub Hok.
+      unfold entry_ok in *.
+      destruct (nth_step p0 (find_prod_steps prod_steps p_pos)) as [|t t_pos|nt nt_pos nul_r fst_r];
+        try exact Hok.
+      destruct Hok as [Hgo (s2 & Hs2 & Hsub2)]. split; [exact Hgo|].
+      destruct (Hsub _ _ Hs2) as (s3 & Hs3 & Hsub23).
+      exists s3. split; [exact Hs3|intros ? ?; auto]. }
+    assert (Hstep_mono : forall p_pos st0 e st1,
+      check_single_entry pos_to_term pos_to_prod state_bst sim s (action_table s) p_pos
+        (find_prod_steps prod_steps p_pos) st0 e = Some st1 ->
+      nt_req_sub (fst (fst st0)) (fst (fst st1))).
+    { intros p_pos [[r0 sc0] gc0] [p0 ls] st1 Hstep.
       unfold check_single_entry in Hstep.
-      destruct (drop_symbols p0 (find_rhs prod_rhs_fwd p_pos)) as [|[t0|nt0] fut0] eqn:Edrop.
-      - destruct (check_end_reduce_ok _ _ _ _ _) eqn:Hok;
-          [injection Hstep as <-|discriminate].
-        split; [apply nt_req_sub_refl|].
-        split; [unfold check_single_entry; rewrite Edrop Hok; discriminate|rewrite Edrop; exact I].
-      - destruct (check_shift_ok _ _ _ _ _ _ _) eqn:Hok;
-          [injection Hstep as <-|discriminate].
-        split; [apply nt_req_sub_refl|].
-        split; [unfold check_single_entry; rewrite Edrop Hok; discriminate|rewrite Edrop; exact I].
-      - destruct (check_goto_ok _ _ _ _ _ _ _) eqn:Hok;
-          [injection Hstep as <-|discriminate].
-        destruct (add_nt_req_sub (NtNum.find_pos nt_to_pos nt0)
-                    (req_of_future term_to_pos nt_to_pos first_nterm_ps fut0 ls) r0) as [Hsub Hhas].
-        split; [exact Hsub|].
-        split; [unfold check_single_entry; rewrite Edrop Hok; discriminate|].
-        rewrite Edrop. exact Hhas. }
-    assert (Hlist_spec : forall p_pos es r0 r1,
+      destruct (nth_step p0 (find_prod_steps prod_steps p_pos)) as [|t t_pos|nt nt_pos nul_r fst_r].
+      - destruct (check_end_reduce_ok _ _ _ _ _); [injection Hstep as <-; apply nt_req_sub_refl|discriminate].
+      - destruct (PositiveMap.find t_pos sc0) as [[s2_pm|]|].
+        + destruct (PositiveSet.subset ls _); [injection Hstep as <-; apply nt_req_sub_refl|discriminate].
+        + discriminate.
+        + destruct (match action_table s with
+                    | Lookahead_act awp =>
+                      match awp t with
+                      | Shift_act s2 _ => Some (find_state_map sim (StateNum.find_bst state_bst s2))
+                      | _ => None
+                      end
+                    | Default_reduce_act _ => None
+                    end) as [s2_pm|].
+          * destruct (PositiveSet.subset ls _); [injection Hstep as <-; apply nt_req_sub_refl|discriminate].
+          * discriminate.
+      - destruct (PositiveMap.find nt_pos gc0) as [[s2_pm|]|].
+        + destruct (PositiveSet.subset ls _);
+            [injection Hstep as <-; exact (proj1 (add_nt_req_sub _ _ _))|discriminate].
+        + discriminate.
+        + destruct (goto_table s nt) as [[s2 _]|].
+          * destruct (PositiveSet.subset ls _);
+              [injection Hstep as <-; exact (proj1 (add_nt_req_sub _ _ _))|discriminate].
+          * discriminate. }
+    assert (Hstep_spec : forall p_pos st0 e st1,
+      caches_ok st0 ->
+      check_single_entry pos_to_term pos_to_prod state_bst sim s (action_table s) p_pos
+        (find_prod_steps prod_steps p_pos) st0 e = Some st1 ->
+      state_R st0 st1 /\ caches_ok st1 /\ entry_ok p_pos (fst (fst st1)) e).
+    { intros p_pos [[r0 sc0] gc0] [p0 ls] st1 [Hsc0 Hgc0] Hstep.
+      unfold check_single_entry in Hstep.
+      pose proof (nth_step_wf term_to_pos nt_to_pos _ p0 (H_prod_steps_wf p_pos)) as Hwf_s.
+      destruct (nth_step p0 (find_prod_steps prod_steps p_pos)) as [|t t_pos|nt nt_pos nul_r fst_r] eqn:Enth.
+      - destruct (check_end_reduce_ok _ _ _ _ _) eqn:Hok; [injection Hstep as <-|discriminate].
+        split; [split; [apply nt_req_sub_refl|intros _; split; [exact Hsc0|exact Hgc0]]|].
+        split; [split; [exact Hsc0|exact Hgc0]|].
+        unfold entry_ok. rewrite Enth. exact Hok.
+      - simpl in Hwf_s.
+        set (computed :=
+          match action_table s with
+          | Lookahead_act awp =>
+            match awp t with
+            | Shift_act s2 _ => Some (find_state_map sim (StateNum.find_bst state_bst s2))
+            | _ => None
+            end
+          | _ => None
+          end) in *.
+        have Hcomp_eq :
+          computed =
+          match action_table s with
+          | Lookahead_act awp =>
+            match awp t with
+            | Shift_act s2 _ => Some (find_state_map sim (StateNum.find_pos state_to_pos s2))
+            | _ => None
+            end
+          | _ => None
+          end.
+        { subst computed. destruct (action_table s) as [|awp]; [reflexivity|].
+          destruct (awp t) as [s2 _| |]; try reflexivity.
+          unfold state_bst. rewrite StateNum.find_bst_correct. reflexivity. }
+        destruct (PositiveMap.find t_pos sc0) as [cached|] eqn:Hfind_sc.
+        + have Hcached : cached = computed.
+          { rewrite Hcomp_eq. exact (Hsc0 _ _ Hfind_sc _ (eq_sym Hwf_s)). }
+          destruct cached as [s2_pm|]; [|discriminate].
+          destruct (PositiveSet.subset ls _) eqn:Hsub; [injection Hstep as <-|discriminate].
+          split; [split; [apply nt_req_sub_refl|intros _; split; [exact Hsc0|exact Hgc0]]|].
+          split; [split; [exact Hsc0|exact Hgc0]|].
+          unfold entry_ok. rewrite Enth.
+          rewrite Hcomp_eq in Hcached.
+          destruct (action_table s) as [|awp]; [discriminate|].
+          destruct (awp t) as [s2 _| |]; try discriminate.
+          injection Hcached as ->. exact Hsub.
+        + have Hsc1 : shift_cache_ok (PositiveMap.add t_pos computed sc0).
+          { intros k res Hfind t' Ht'.
+            destruct (Pos.eq_dec t_pos k) as [<-|Hne].
+            - rewrite PositiveMap.gss in Hfind. injection Hfind as <-.
+              have Hteq : t = t'.
+              { rewrite Hwf_s in Ht'.
+                rewrite Htp in Ht'.
+                exact (eq_sym (TermNum.build_find_pos_inj all_list _ _ (all_list_forall _) (all_list_forall _) Ht')). }
+              subst t'. exact Hcomp_eq.
+            - rewrite (PositiveMap.gso _ _ (not_eq_sym Hne)) in Hfind.
+              exact (Hsc0 _ _ Hfind _ Ht'). }
+          destruct computed as [s2_pm|] eqn:Ecomp; [|discriminate].
+          destruct (PositiveSet.subset ls _) eqn:Hsub; [injection Hstep as <-|discriminate].
+          split; [split; [apply nt_req_sub_refl|intros _; split; [exact Hsc1|exact Hgc0]]|].
+          split; [split; [exact Hsc1|exact Hgc0]|].
+          unfold entry_ok. rewrite Enth.
+          destruct (action_table s) as [|awp]; [discriminate|].
+          destruct (awp t) as [s2 _| |]; try discriminate.
+          injection Hcomp_eq as ->. exact Hsub.
+      - simpl in Hwf_s.
+        set (computed :=
+          match goto_table s nt with
+          | Some (exist _ s2 _) => Some (find_state_map sim (StateNum.find_bst state_bst s2))
+          | None => None
+          end) in *.
+        have Hcomp_eq :
+          computed =
+          match goto_table s nt with
+          | Some (exist _ s2 _) => Some (find_state_map sim (StateNum.find_pos state_to_pos s2))
+          | None => None
+          end.
+        { subst computed. destruct (goto_table s nt) as [[s2 _]|]; [|reflexivity].
+          unfold state_bst. rewrite StateNum.find_bst_correct. reflexivity. }
+        destruct (PositiveMap.find nt_pos gc0) as [cached|] eqn:Hfind_gc.
+        + have Hcached : cached = computed.
+          { rewrite Hcomp_eq. exact (Hgc0 _ _ Hfind_gc _ (eq_sym Hwf_s)). }
+          destruct cached as [s2_pm|]; [|discriminate].
+          destruct (PositiveSet.subset ls _) eqn:Hsub; [injection Hstep as <-|discriminate].
+          destruct (add_nt_req_sub nt_pos
+            (if nul_r then match fst_r with PositiveSet.Leaf => ls | _ => PositiveSet.union ls fst_r end else fst_r)
+            r0) as [Hrsub Hhas].
+          split; [split; [exact Hrsub|intros _; split; [exact Hsc0|exact Hgc0]]|].
+          split; [split; [exact Hsc0|exact Hgc0]|].
+          unfold entry_ok. rewrite Enth.
+          rewrite Hcomp_eq in Hcached.
+          destruct (goto_table s nt) as [[s2 _]|]; [|discriminate].
+          injection Hcached as ->. split; [exact Hsub|exact Hhas].
+        + have Hgc1 : goto_cache_ok (PositiveMap.add nt_pos computed gc0).
+          { intros k res Hfind nt' Hnt'.
+            destruct (Pos.eq_dec nt_pos k) as [<-|Hne].
+            - rewrite PositiveMap.gss in Hfind. injection Hfind as <-.
+              have Hnteq : nt = nt'.
+              { rewrite Hwf_s in Hnt'.
+                rewrite Hnp in Hnt'.
+                exact (eq_sym (NtNum.build_find_pos_inj all_list _ _ (all_list_forall _) (all_list_forall _) Hnt')). }
+              subst nt'. exact Hcomp_eq.
+            - rewrite (PositiveMap.gso _ _ (not_eq_sym Hne)) in Hfind.
+              exact (Hgc0 _ _ Hfind _ Hnt'). }
+          destruct computed as [s2_pm|] eqn:Ecomp; [|discriminate].
+          destruct (PositiveSet.subset ls _) eqn:Hsub; [injection Hstep as <-|discriminate].
+          destruct (add_nt_req_sub nt_pos
+            (if nul_r then match fst_r with PositiveSet.Leaf => ls | _ => PositiveSet.union ls fst_r end else fst_r)
+            r0) as [Hrsub Hhas].
+          split; [split; [exact Hrsub|intros _; split; [exact Hsc0|exact Hgc1]]|].
+          split; [split; [exact Hsc0|exact Hgc1]|].
+          unfold entry_ok. rewrite Enth.
+          destruct (goto_table s nt) as [[s2 _]|]; [|discriminate].
+          injection Hcomp_eq as ->. split; [exact Hsub|exact Hhas]. }
+    pose (Post p_pos es st := caches_ok st /\ forall e, In e es -> entry_ok p_pos (fst (fst st)) e).
+    assert (Hlist_spec : forall p_pos es st0 st1,
       check_prod_entries_list
-        (check_single_entry term_to_pos pos_to_term nt_to_pos pos_to_prod
-           state_to_pos first_nterm_ps sim s (action_table s) p_pos (find_rhs prod_rhs_fwd p_pos))
-        es r0 = Some r1 ->
-      nt_req_sub r0 r1 /\ (forall e, In e es -> entry_ok p_pos r1 e)).
-    { intros p_pos es. induction es as [|e rest IHe]; intros r0 r1 Hlst; simpl in Hlst.
-      - injection Hlst as <-. split; [apply nt_req_sub_refl|intros ? []].
-      - destruct (check_single_entry _ _ _ _ _ _ _ _ _ _ _ r0 e) as [rmid|] eqn:Hs; [|discriminate].
-        destruct (Hstep_spec _ _ _ _ Hs) as [Hsub01 Hoka].
-        destruct (IHe _ _ Hlst) as [Hsub12 Hokrest].
-        split; [exact (nt_req_sub_trans _ _ _ Hsub01 Hsub12)|].
-        intros e' [<-|Hin]; [exact (Hentry_mono _ _ _ _ Hsub12 Hoka)|exact (Hokrest _ Hin)]. }
-    pose (Post p_pos es nt_req := forall e, In e es -> entry_ok p_pos nt_req e).
+        (check_single_entry pos_to_term pos_to_prod state_bst sim s (action_table s) p_pos
+           (find_prod_steps prod_steps p_pos))
+        es st0 = Some st1 ->
+      state_R st0 st1 /\ (caches_ok st0 -> Post p_pos es st1)).
+    { intros p_pos es. induction es as [|e rest IHe]; intros st0 st1 Hlst; simpl in Hlst.
+      - injection Hlst as <-. split; [apply HR_refl|intros Hc; split; [exact Hc|intros ? []]].
+      - destruct (check_single_entry _ _ _ _ _ _ _ _ st0 e) as [st_mid|] eqn:Hs; [|discriminate].
+        destruct (IHe _ _ Hlst) as [[Hsub_mid Hc_mid] Hpost_rest].
+        split.
+        + split.
+          * exact (nt_req_sub_trans _ _ _ (Hstep_mono _ _ _ _ Hs) Hsub_mid).
+          * intros Hc0. exact (Hc_mid (proj1 (proj2 (Hstep_spec _ _ _ _ Hc0 Hs)))).
+        + intros Hc0.
+          destruct (Hstep_spec _ _ _ _ Hc0 Hs) as [_ [Hc1 Hoka]].
+          destruct (Hpost_rest Hc1) as [Hc_fin Hok_rest].
+          split; [exact Hc_fin|].
+          intros e' [<-|Hin]; [exact (Hentry_mono _ _ _ _ Hsub_mid Hoka)|exact (Hok_rest _ Hin)]. }
+    assert (Hinit_caches : caches_ok (PositiveMap.empty _, PositiveMap.empty _, PositiveMap.empty _)).
+    { split; intros k res Hfind; rewrite PositiveMap.gempty in Hfind; discriminate. }
     assert (Hfold_res :
-      nt_req_sub (PositiveMap.empty _) final_nt_req /\
-      (forall q es, PositiveMap.find q s_pm = Some es -> Post q es final_nt_req)).
-    { eapply (pmap_fold_short_spec nt_req_sub nt_req_sub_refl nt_req_sub_trans Post).
-      - intros k es b1 b2 Hsub HP e He. exact (Hentry_mono k e b1 b2 Hsub (HP e He)).
-      - intros k es b b' Hb. exact (Hlist_spec k es b b' Hb).
-      - exact Hfold. }
-    destruct Hfold_res as [_ Hpost].
-    destruct (Hpost _ _ Hfind_e _ Hin_e) as [Hchk Hcl].
-    exists entries, lset, final_nt_req. repeat split; auto. }
+      forall q es, PositiveMap.find q s_pm = Some es ->
+        forall e, In e es -> entry_ok q final_nt_req e).
+    { pose (FoldPost (p_pos : positive) (es : list (nat * PositiveSet.t)) (st : step_state) :=
+        forall e, In e es -> entry_ok p_pos (fst (fst st)) e).
+      destruct (pmap_fold_short_inv_spec caches_ok state_R HR_refl HR_trans FoldPost
+                  (fun k es b1 b2 '(conj Hsub _) HP e He => Hentry_mono k e _ _ Hsub (HP e He))
+                  (fun p_pos entries st =>
+                     check_prod_entries_list
+                       (check_single_entry pos_to_term pos_to_prod state_bst sim s (action_table s) p_pos
+                          (find_prod_steps prod_steps p_pos))
+                       entries st)
+                  (fun k es b b' Hcb Hb =>
+                     match Hlist_spec k es b b' Hb with
+                     | conj HR Hpost =>
+                       match Hpost Hcb with
+                       | conj Hcb' Hfor => conj Hcb' (conj HR Hfor)
+                       end
+                     end)
+                  s_pm
+                  (PositiveMap.empty PositiveSet.t,
+                   PositiveMap.empty (option prod_items_map),
+                   PositiveMap.empty (option prod_items_map))
+                  (final_nt_req, final_sc, final_gc) Hinit_caches Hfold) as [_ [_ Hpost]].
+      exact Hpost. }
+    pose proof (Hfold_res _ _ Hfind_e _ Hin_e) as Hentry_res.
+    unfold entry_ok in Hentry_res.
+    rewrite Hfold in Hfor_s.
+    exists entries, lset, final_nt_req.
+    split; [reflexivity|split; [exact Hin_e|split; [exact Hin_lset|split; [exact Hentry_res|exact Hfor_s]]]]. }
   have H_shift : terminal_shift.
   { intros s1 prod fut lookahead (pos & -> & Hlook).
     destruct (H_state_entry s1 prod pos lookahead Hlook)
       as (entries & lset & final_nt_req & _ & _ & Hin_ls & Hchk & _).
-    unfold check_single_entry, check_shift_ok in Hchk.
-    have Hfut : drop_symbols pos (find_rhs prod_rhs_fwd (ProdNum.find_pos prod_to_pos prod)) = future_of_prod prod pos.
-    { unfold future_of_prod. rewrite H_rhs. reflexivity. }
-    rewrite Hfut in Hchk.
+    destruct (build_steps_aux term_bst nt_bst first_nterm_ps (rev' (prod_rhs_rev prod)))
+      as [[steps nu] fs] eqn:Ebs.
+    destruct (build_steps_aux_spec term_to_pos nt_to_pos first_nterm_ps (rev' (prod_rhs_rev prod)) steps nu fs Ebs)
+      as (_ & _ & _ & Hpos_match).
+    specialize (Hpos_match pos).
+    have Hsteps_eq_p : find_prod_steps prod_steps (ProdNum.find_pos prod_to_pos prod) = steps.
+    { rewrite H_steps_p Ebs. reflexivity. }
+    rewrite Hsteps_eq_p in Hchk.
+    change (drop_symbols pos (rev' (prod_rhs_rev prod))) with (future_of_prod prod pos) in Hpos_match.
     destruct (future_of_prod prod pos) as [|[t|nt] fut'] eqn:EQ; [exact I| |exact I].
+    destruct (nth_step pos steps) as [|t0 t_pos|]; try contradiction.
+    destruct Hpos_match as [-> _].
     destruct (action_table s1) as [p|awp]; [contradiction|].
     destruct (awp t) as [s2 H2|p|]; [|contradiction|contradiction].
-    destruct (PositiveSet.subset _ _) eqn:Hsub; [|contradiction].
-    apply PositiveSet.subset_spec in Hsub.
+    apply PositiveSet.subset_spec in Hchk.
     exists (S pos). split.
     - unfold future_of_prod in *. rewrite drop_symbols_S EQ //.
     - apply (fast_items_map_iff_items_map term_to_pos prod_to_pos state_to_pos s2 prod (S pos) lookahead Htp Hpp Hsp).
-      exact (Hsub _ Hin_ls). }
+      rewrite -Hsim_eq. exact (Hchk _ Hin_ls). }
   have H_reduce : end_reduce.
   { intros s prod fut lookahead (pos & -> & Hlook).
     destruct (H_state_entry s prod pos lookahead Hlook)
       as (entries & lset & final_nt_req & _ & _ & Hin_ls & Hchk & _).
-    unfold check_single_entry, check_end_reduce_ok in Hchk.
-    have Hfut : drop_symbols pos (find_rhs prod_rhs_fwd (ProdNum.find_pos prod_to_pos prod)) = future_of_prod prod pos.
-    { unfold future_of_prod. rewrite H_rhs. reflexivity. }
-    rewrite Hfut in Hchk.
+    destruct (build_steps_aux term_bst nt_bst first_nterm_ps (rev' (prod_rhs_rev prod)))
+      as [[steps nu] fs] eqn:Ebs.
+    destruct (build_steps_aux_spec term_to_pos nt_to_pos first_nterm_ps (rev' (prod_rhs_rev prod)) steps nu fs Ebs)
+      as (_ & _ & _ & Hpos_match).
+    specialize (Hpos_match pos).
+    have Hsteps_eq_p : find_prod_steps prod_steps (ProdNum.find_pos prod_to_pos prod) = steps.
+    { rewrite H_steps_p Ebs. reflexivity. }
+    rewrite Hsteps_eq_p in Hchk.
+    change (drop_symbols pos (rev' (prod_rhs_rev prod))) with (future_of_prod prod pos) in Hpos_match.
     destruct (future_of_prod prod pos) as [|[t|nt] fut'] eqn:EQ; [|exact I|exact I].
+    destruct (nth_step pos steps); try contradiction.
+    unfold check_end_reduce_ok in Hchk.
     have Hpos_prod : PositiveMap.find (ProdNum.find_pos prod_to_pos prod) pos_to_prod = Some prod.
     { rewrite Hpp Hpp_from. apply ProdNum.build_to_from, all_list_forall. }
     rewrite Hpos_prod in Hchk.
     destruct (action_table s) as [p|awt].
-    - destruct (compare_eqb p prod) eqn:Heq; [by apply compare_eqb_iff|contradiction].
-    - destruct (pset_pmap_forallb
-                  (fun t => match awt t with Reduce_act p => compare_eqb p prod | _ => false end)
-                  lset pos_to_term) eqn:Hpset; [|contradiction].
-      have Hterm : PositiveMap.find (TermNum.find_pos term_to_pos lookahead) pos_to_term = Some lookahead.
+    - by apply compare_eqb_iff.
+    - have Hterm : PositiveMap.find (TermNum.find_pos term_to_pos lookahead) pos_to_term = Some lookahead.
       { rewrite Htp Hpt. apply TermNum.build_to_from, all_list_forall. }
-      pose proof (pset_pmap_forallb_spec _ lset pos_to_term Hpset _ _ Hin_ls Hterm) as Hact.
+      pose proof (pset_pmap_forallb_spec _ lset pos_to_term Hchk _ _ Hin_ls Hterm) as Hact.
       cbv beta in Hact. revert Hact.
       destruct (awt lookahead) as [s2 H2|p|];
         [by []|intros Hact; by apply compare_eqb_iff|by []]. }
@@ -2330,27 +3176,42 @@ Proof.
   { intros s1 prod fut lookahead (pos & -> & Hlook).
     destruct (H_state_entry s1 prod pos lookahead Hlook)
       as (entries & lset & final_nt_req & _ & _ & Hin_ls & Hchk & _).
-    unfold check_single_entry, check_goto_ok in Hchk.
-    have Hfut : drop_symbols pos (find_rhs prod_rhs_fwd (ProdNum.find_pos prod_to_pos prod)) = future_of_prod prod pos.
-    { unfold future_of_prod. rewrite H_rhs. reflexivity. }
-    rewrite Hfut in Hchk.
+    destruct (build_steps_aux term_bst nt_bst first_nterm_ps (rev' (prod_rhs_rev prod)))
+      as [[steps nu] fs] eqn:Ebs.
+    destruct (build_steps_aux_spec term_to_pos nt_to_pos first_nterm_ps (rev' (prod_rhs_rev prod)) steps nu fs Ebs)
+      as (_ & _ & _ & Hpos_match).
+    specialize (Hpos_match pos).
+    have Hsteps_eq_p : find_prod_steps prod_steps (ProdNum.find_pos prod_to_pos prod) = steps.
+    { rewrite H_steps_p Ebs. reflexivity. }
+    rewrite Hsteps_eq_p in Hchk.
+    change (drop_symbols pos (rev' (prod_rhs_rev prod))) with (future_of_prod prod pos) in Hpos_match.
     destruct (future_of_prod prod pos) as [|[t|nt] fut'] eqn:EQ; [exact I|exact I|].
+    destruct (nth_step pos steps) as [| |nt0 nt_pos nul_r fst_r]; try contradiction.
+    destruct Hpos_match as [-> _].
+    destruct Hchk as [Hgo _].
     destruct (goto_table s1 nt) as [[s2 H2]|]; [|contradiction].
-    destruct (PositiveSet.subset _ _) eqn:Hsub; [|contradiction].
-    apply PositiveSet.subset_spec in Hsub.
+    apply PositiveSet.subset_spec in Hgo.
     exists (S pos). split.
     - unfold future_of_prod in *. rewrite drop_symbols_S EQ //.
     - apply (fast_items_map_iff_items_map term_to_pos prod_to_pos state_to_pos s2 prod (S pos) lookahead Htp Hpp Hsp).
-      exact (Hsub _ Hin_ls). }
+      rewrite -Hsim_eq. exact (Hgo _ Hin_ls). }
   have H_closed : non_terminal_closed.
   { intros s1 prod fut lookahead (pos & -> & Hlook).
     destruct (H_state_entry s1 prod pos lookahead Hlook)
-      as (entries & lset & final_nt_req & _ & _ & Hin_ls & _ & Hcl & Hforall_req).
-    have Hfut : drop_symbols pos (find_rhs prod_rhs_fwd (ProdNum.find_pos prod_to_pos prod)) = future_of_prod prod pos.
-    { unfold future_of_prod. rewrite H_rhs. reflexivity. }
-    rewrite Hfut in Hcl.
+      as (entries & lset & final_nt_req & _ & _ & Hin_ls & Hchk & Hforall_req).
+    destruct (build_steps_aux term_bst nt_bst first_nterm_ps (rev' (prod_rhs_rev prod)))
+      as [[steps nu] fs] eqn:Ebs.
+    destruct (build_steps_aux_spec term_to_pos nt_to_pos first_nterm_ps (rev' (prod_rhs_rev prod)) steps nu fs Ebs)
+      as (_ & _ & _ & Hpos_match).
+    specialize (Hpos_match pos).
+    have Hsteps_eq_p : find_prod_steps prod_steps (ProdNum.find_pos prod_to_pos prod) = steps.
+    { rewrite H_steps_p Ebs. reflexivity. }
+    rewrite Hsteps_eq_p in Hchk.
+    change (drop_symbols pos (rev' (prod_rhs_rev prod))) with (future_of_prod prod pos) in Hpos_match.
     destruct (future_of_prod prod pos) as [|[t|nt] fut'] eqn:EQ; [exact I|exact I|].
-    destruct Hcl as (req_s2 & Hfind_req & Hsub_req).
+    destruct (nth_step pos steps) as [| |nt0 nt_pos nul_r fst_r]; try contradiction.
+    destruct Hpos_match as [-> [-> [-> ->]]].
+    destruct Hchk as [_ (req_s2 & Hfind_req & Hsub_req)].
     pose proof (pmap_forallb_k_spec _ final_nt_req Hforall_req _ _ Hfind_req) as Hchk_nt.
     unfold check_nt_req_entry in Hchk_nt.
     move: Hchk_nt => /forallb_forall Hfor_p.
@@ -2358,50 +3219,107 @@ Proof.
     have Hin_idx :
       In (p, ProdNum.find_pos prod_to_pos p)
         (find_prod_index prod_index (NtNum.find_pos nt_to_pos nt)).
-    { rewrite -Hlhs. apply prod_index_in, all_list_forall. }
+    { rewrite -Hlhs Hpi_eq. apply prod_index_in, all_list_forall. }
     specialize (Hfor_p _ Hin_idx).
     apply PositiveSet.subset_spec in Hfor_p.
     have Hmem_p0 : forall tok,
       PositiveSet.In (TermNum.find_pos term_to_pos tok)
-        (req_of_future term_to_pos nt_to_pos first_nterm_ps fut' lset) ->
+        (if nullable_word fut' then
+           match first_word_ps term_to_pos nt_to_pos first_nterm_ps fut' with
+           | PositiveSet.Leaf => lset
+           | _ => PositiveSet.union lset (first_word_ps term_to_pos nt_to_pos first_nterm_ps fut')
+           end
+         else first_word_ps term_to_pos nt_to_pos first_nterm_ps fut') ->
       state_has_future s1 p (future_of_prod p 0) tok.
     { intros tok Htok. exists 0. split; [reflexivity|].
       apply (fast_items_map_iff_items_map term_to_pos prod_to_pos state_to_pos s1 p 0 tok Htp Hpp Hsp).
-      apply Hfor_p, Hsub_req, Htok. }
-    destruct fut' as [|[t2|nt2] fut2].
-    - simpl. split.
-      + apply Hmem_p0. exact Hin_ls.
-      + intros look2 Hemp. exfalso. exact (TerminalSet.empty_1 Hemp).
-    - simpl. split; [exact I|].
-      intros look2 Hsing%TerminalSet.singleton_1%compare_eq. subst look2.
-      apply Hmem_p0. apply PositiveSet.singleton_spec. reflexivity.
-    - split.
-      + destruct (nullable_word (NT nt2 :: fut2)) eqn:Hnul; [|exact I].
-        apply Hmem_p0. unfold req_of_future. rewrite Hnul.
-        apply PositiveSet.union_spec. left. exact Hin_ls.
-      + intros look2 Hlook2. apply Hmem_p0. unfold req_of_future.
-        apply (first_word_ps_iff term_to_pos nt_to_pos first_nterm_ps (NT nt2 :: fut2) look2 Htp Hnp eq_refl) in Hlook2.
-        destruct (nullable_word (NT nt2 :: fut2)).
+      rewrite -Hsim_eq. apply Hfor_p, Hsub_req, Htok. }
+    split.
+    - destruct (nullable_word fut') eqn:Hnul; [|exact I].
+      apply Hmem_p0.
+      destruct (first_word_ps term_to_pos nt_to_pos first_nterm_ps fut').
+      + exact Hin_ls.
+      + apply PositiveSet.union_spec. left. exact Hin_ls.
+    - intros look2 Hlook2. apply Hmem_p0.
+      apply (first_word_ps_iff term_to_pos nt_to_pos first_nterm_ps fut' look2 Htp Hnp Hfn_eq) in Hlook2.
+      destruct (nullable_word fut').
+      + destruct (first_word_ps term_to_pos nt_to_pos first_nterm_ps fut') eqn:Efst.
+        * exfalso. exact (PositiveSet.empty_spec Hlook2).
         * apply PositiveSet.union_spec. right. exact Hlook2.
-        * exact Hlook2. }
+      + exact Hlook2. }
   unfold complete. repeat split; assumption.
 Qed.
 
-Definition is_complete (_ : unit) := run_with_numbering fast_items_map.
+Local Definition cache_ps_agrees_bst
+  (term_bst : bst terminal) (lookaheads : positive -> list terminal)
+  (cache : PositiveMap.t PositiveSet.t) : Prop :=
+  forall id data, PositiveMap.find id cache = Some data ->
+    data = ps_of_terminals_bst term_bst (lookaheads id).
+
+Local Lemma cache_ps_sets_bst_agrees_aux term_bst lookaheads ids acc :
+  cache_ps_agrees_bst term_bst lookaheads acc ->
+  cache_ps_agrees_bst term_bst lookaheads
+    (fold_left (fun m id => PositiveMap.add id (ps_of_terminals_bst term_bst (lookaheads id)) m) ids acc).
+Proof.
+  induction ids as [|id ids IH] in acc |- *; intros Hacc; simpl; [exact Hacc|].
+  apply IH. intros key data Hfind.
+  destruct (Pos.eq_dec id key) as [<-|Hne].
+  - rewrite PositiveMap.gss in Hfind. now injection Hfind as <-.
+  - rewrite (PositiveMap.gso _ _ (not_eq_sym Hne)) in Hfind. exact (Hacc _ _ Hfind).
+Qed.
+
+Local Lemma fast_indexed_state_prod_map_bst_correct
+  term_bst prod_bst lookaheads cache items :
+  cache_ps_agrees_bst term_bst lookaheads cache ->
+  fast_indexed_state_prod_map_bst term_bst prod_bst lookaheads cache items =
+  fast_state_prod_map_bst term_bst prod_bst (map (expand_item lookaheads) items).
+Proof.
+  intros Hcache.
+  unfold fast_indexed_state_prod_map_bst, fast_state_prod_map_bst.
+  generalize (PositiveMap.empty (list (nat * PositiveSet.t))).
+  induction items as [|[[prod pos] id] rest IH]; intro acc; simpl; [reflexivity|].
+  assert (Hset : find_ps_lookaheads_bst term_bst lookaheads cache id =
+                 ps_of_terminals_bst term_bst (lookaheads id)).
+  { unfold find_ps_lookaheads_bst. destruct (PositiveMap.find id cache) as [d|] eqn:Hf.
+    - exact (Hcache _ _ Hf).
+    - reflexivity. }
+  rewrite Hset. apply IH.
+Qed.
+
+Local Lemma fast_indexed_items_map_bst_correct
+  lookaheads ids items term_bst prod_bst state_bst :
+  (forall state, items_of_state state = map (expand_item lookaheads) (items state)) ->
+  fast_indexed_items_map_bst lookaheads ids items term_bst prod_bst state_bst =
+  fast_items_map_bst term_bst prod_bst state_bst.
+Proof.
+  intros Hitems.
+  unfold fast_indexed_items_map_bst, fast_items_map_bst.
+  assert (Hcache : cache_ps_agrees_bst term_bst lookaheads (cache_ps_sets_bst term_bst lookaheads ids)).
+  { apply cache_ps_sets_bst_agrees_aux. intros id data H. rewrite PositiveMap.gempty in H. discriminate. }
+  generalize (PositiveMap.empty prod_items_map).
+  generalize (all_list : list state). intros states.
+  induction states as [|st rest IH]; intro acc; simpl; [reflexivity|].
+  rewrite (Hitems st) (fast_indexed_state_prod_map_bst_correct _ _ _ _ _ Hcache).
+  apply IH.
+Qed.
+
+Definition is_complete (_ : unit) := run_with_numbering fast_items_map_bst.
 
 Lemma complete_is_validator : IsValidator complete (is_complete ()).
 Proof. exact fast_validator_sound. Qed.
 
 Definition indexed_is_complete lookaheads ids items (_ : unit) :=
-  run_with_numbering (fast_indexed_items_map lookaheads ids items).
+  run_with_numbering (fast_indexed_items_map_bst lookaheads ids items).
 
 Lemma indexed_is_complete_correct lookaheads ids items :
   (forall state, items_of_state state = map (expand_item lookaheads) (items state)) ->
   indexed_is_complete lookaheads ids items = is_complete.
 Proof.
   intros Hitems. unfold indexed_is_complete, is_complete.
-  rewrite (run_with_numbering_ext (fast_indexed_items_map lookaheads ids items) fast_items_map
-             (fun tm pm sm => fast_indexed_items_map_correct lookaheads ids items tm pm sm Hitems)).
+  rewrite (run_with_numbering_ext
+             (fast_indexed_items_map_bst lookaheads ids items)
+             fast_items_map_bst
+             (fun tb pb sb => fast_indexed_items_map_bst_correct lookaheads ids items tb pb sb Hitems)).
   reflexivity.
 Qed.
 

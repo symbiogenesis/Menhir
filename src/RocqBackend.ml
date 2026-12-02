@@ -325,7 +325,7 @@ module Run () = struct
           Terminal.iter_real (fun t ->
             try
               let target = SymbolMap.find (Symbol.T t) (Lr1.transitions node) in
-              fprintf f "    | %s => Shift_act %s (eq_refl _)\n" (print_term t) (print_nis target)
+              fprintf f "    | %s => Shift_act %s eq_refl\n" (print_term t) (print_nis target)
             with Not_found ->
               try
                 let prod = MList.single (TerminalMap.find t (Lr1.reductions node)) in
@@ -338,18 +338,32 @@ module Run () = struct
     fprintf f "  end.\n\n"
 
   let write_gotos f =
-    fprintf f "Definition goto_table (state:state) (nt:nonterminal) :=\n";
-    fprintf f "  match state, nt return option { s:noninitstate | NT nt = last_symb_of_non_init_state s } with\n";
-    let has_none = ref false in
+    fprintf f "Definition goto_table (state:state) (nt:nonterminal) :\n";
+    fprintf f "  option { s:noninitstate | NT nt = last_symb_of_non_init_state s } :=\n";
+    fprintf f "  match state with\n";
+    let outer_has_none = ref false in
     lr1_iter_nonfinal (fun node ->
+      let inner_has_none = ref false in
+      let gotos = ref [] in
       Nonterminal.iterx (fun nt ->
-        try
-          let target = SymbolMap.find (Symbol.N nt) (Lr1.transitions node) in
-          fprintf f "  | %s, %s => " (print_st node) (print_nterm nt);
-          if is_final_state target then fprintf f "None"
-          else fprintf f "Some (exist _ %s (eq_refl _))\n" (print_nis target)
-        with Not_found -> has_none := true));
-    if !has_none then fprintf f "  | _, _ => None\n";
+        match SymbolMap.find (Symbol.N nt) (Lr1.transitions node) with
+        | target when not (is_final_state target) ->
+            gotos := (nt, target) :: !gotos
+        | _ -> inner_has_none := true
+        | exception Not_found -> inner_has_none := true);
+      match !gotos with
+      | [] -> outer_has_none := true
+      | rev_gotos ->
+        fprintf f "  | %s =>\n" (print_st node);
+        fprintf f "    match nt return option { s:noninitstate | NT nt = last_symb_of_non_init_state s } with\n";
+        List.iter (fun (nt, target) ->
+          fprintf f "    | %s => Some (exist _ %s eq_refl)\n"
+            (print_nterm nt) (print_nis target)
+        ) (List.rev rev_gotos);
+        if !inner_has_none then fprintf f "    | _ => None\n";
+        fprintf f "    end\n"
+    );
+    if !outer_has_none then fprintf f "  | _ => None\n";
     fprintf f "  end.\n\n"
 
   let write_last_symb f =
@@ -438,24 +452,26 @@ module Run () = struct
               id
         in
         let b = Buffer.create 256 in
+        bprintf b "Local Definition item_entry (p:production) (n:nat) (id:positive) : production * nat * positive := (p, n, id).\n";
+        bprintf b "Extract Constant item_entry => \"fun _ _ _ -> assert false\".\n\n";
+        bprintf b "Definition indexed_items_of_state (s:state) : list (production * nat * positive) :=\n";
+        bprintf b "  match s with\n";
         lr1_iter_nonfinal (fun node ->
-          bprintf b "Definition indexed_items_of_state_%d : list (production * nat * positive) :=\n" (Lr1.encode node);
-          bprintf b "  [ ";
+          bprintf b "  | %s =>\n    [ " (print_st node);
           let first = ref true in
           Item.Map.iter (fun item lookaheads ->
             let prod, pos = Item.export item in
             if not (Production.is_start prod) then begin
                 if !first then first := false
-                else bprintf b ";\n    ";
-                bprintf b "(%s, %d, %d%%positive)"
+                else bprintf b ";\n      ";
+                bprintf b "(item_entry %s %d %d%%positive)"
                   (print_prod prod) pos (get_lookaheadset_id lookaheads);
             end
           ) (Lr0.CLR1.closure (Lr0.ALR1.export (Lr1.state node)));
-          bprintf b " ]%%list.\n";
-          bprintf b "Extract Inlined Constant indexed_items_of_state_%d => \"assert false\".\n\n"
-            (Lr1.encode node)
+          bprintf b " ]%%list\n"
         );
-        Buffer.output_buffer f b;
+        bprintf b "  end.\n";
+        bprintf b "Extract Inlined Constant indexed_items_of_state => \"fun _ -> assert false\".\n\n";
 
         let ids = List.init (!next_id - 1) (fun index -> index + 1) in
         fprintf f "Definition lookahead_list (id : positive) : list terminal :=\n";
@@ -471,12 +487,7 @@ module Run () = struct
           (String.concat "; " printed_ids);
         fprintf f "Extract Inlined Constant lookahead_ids => \"assert false\".\n\n";
 
-        fprintf f "Definition indexed_items_of_state (s:state) : list (production * nat * positive) :=\n";
-        fprintf f "  match s with\n";
-        lr1_iter_nonfinal (fun node ->
-          fprintf f "  | %s => indexed_items_of_state_%d\n" (print_st node) (Lr1.encode node));
-        fprintf f "  end.\n";
-        fprintf f "Extract Inlined Constant indexed_items_of_state => \"fun _ -> assert false\".\n\n";
+        Buffer.output_buffer f b;
 
         fprintf f "Definition items_of_state (s:state) : list item :=\n";
         fprintf f "  List.map (fun '(prod, pos, id) =>\n";
@@ -525,14 +536,15 @@ module Run () = struct
       begin
         fprintf f "Theorem complete:\n";
         fprintf f "  MenhirLibParser.complete_validator tt = true.\n";
-        fprintf f "Proof.\n";
-        fprintf f "  pose (validate := MenhirLibParser.Complete.Valid.indexed_is_complete\n";
-        fprintf f "    Aut.lookahead_list Aut.lookahead_ids Aut.indexed_items_of_state).\n";
-        fprintf f "  assert (Heq : validate = MenhirLibParser.complete_validator).\n";
-        fprintf f "  { apply MenhirLibParser.Complete.Valid.indexed_is_complete_correct. reflexivity. }\n";
-        fprintf f "  refine (eq_ind _ (fun check : unit -> bool => check tt = true) _ _ Heq).\n";
-        fprintf f "  exact (eq_refl true <: validate tt = true).\n";
-        fprintf f "Qed.\n\n";
+        fprintf f "Proof\n";
+        fprintf f "  let validate := MenhirLibParser.Complete.Valid.indexed_is_complete\n";
+        fprintf f "    Aut.lookahead_list Aut.lookahead_ids Aut.indexed_items_of_state in\n";
+        fprintf f "  eq_ind validate (fun check : unit -> bool => check tt = true)\n";
+        fprintf f "    (eq_refl true <: validate tt = true)\n";
+        fprintf f "    MenhirLibParser.complete_validator\n";
+        fprintf f "    (MenhirLibParser.Complete.Valid.indexed_is_complete_correct\n";
+        fprintf f "       Aut.lookahead_list Aut.lookahead_ids Aut.indexed_items_of_state\n";
+        fprintf f "       (fun _ => eq_refl)).\n\n";
       end;
 
     ProductionMap.iter (fun prod node ->
