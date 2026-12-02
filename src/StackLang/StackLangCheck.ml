@@ -301,6 +301,51 @@ end
    invocation of [wt] and allows [casetag] instructions to be examined
    efficiently. *)
 
+(* A hash table keyed by [(lower, final)], avoiding polymorphic [=] and
+   [Hashtbl.hash] on [Invariant.shape] because [cell.states] is a [Lazy.t]
+   that can be [lazy (assert false)] (created by [Invariant.clobber]). *)
+
+module ShapeFinalTbl = Hashtbl.Make (struct
+  type t = Invariant.shape * final
+
+  let equal (sh1, f1) (sh2, f2) =
+    Option.equal Grammar.Nonterminal.equal f1 f2 &&
+    let n = Invariant.length sh1 in
+    n = Invariant.length sh2 &&
+    let rec loop i =
+      i = n ||
+      (Invariant.similar (Invariant.get sh1 i) (Invariant.get sh2 i) &&
+       loop (i + 1))
+    in
+    loop 0
+
+  let hash (sh, f) =
+    let h =
+      ref (match f with None -> -1 | Some nt -> Grammar.Nonterminal.encode nt)
+    in
+    for i = 0 to Invariant.length sh - 1 do
+      let cell = Invariant.get sh i in
+      let symbol_code =
+        match Invariant.symbol cell with
+        | Grammar.Symbol.T t ->
+            Grammar.Terminal.encode t lsl 1
+        | Grammar.Symbol.N nt ->
+            (Grammar.Nonterminal.encode nt lsl 1) lor 1
+      in
+      let cell_code =
+        (symbol_code lsl 1) lor (if Invariant.holds_state cell then 1 else 0)
+      in
+      h := !h * 65599 + cell_code
+    done;
+    !h land max_int
+end)
+
+type dead_entry = {
+  dead_bits : Bytes.t;
+  dead_count : int;
+  dead_tags : (int * tag) list;
+}
+
 type table = {
   (* A function that is equivalent to [lookup program]. *)
   find : label -> typed_block;
@@ -312,6 +357,9 @@ type table = {
      It is used (and reset) by [wt_casetag]. Outside [wt_casetag], no tag
      is marked. *)
   mark : Bytes.t;
+  (* A memoization table mapping [(lower, final)] to the precomputed set
+     of provably dead tags in [info]. *)
+  dead_cache : dead_entry ShapeFinalTbl.t;
 }
 
 let unmarked, marked =
@@ -331,7 +379,8 @@ let make_table program : table =
   ) program.states;
   let mark = Bytes.make n unmarked in
   let find = index program in
-  { find; info; mark }
+  let dead_cache = ShapeFinalTbl.create 64 in
+  { find; info; mark; dead_cache }
 
 (* The type-checking environment. *)
 
@@ -616,6 +665,40 @@ let compatible sh1 sh2 =
 let wt_dead lower final bty =
   not (compatible lower bty.stack && Final.compatible final bty.final)
 
+(* [get_dead table lower final] returns the precomputed dead-tag summary for
+   [(lower, final)], computing and caching it on first query. [dead_tags] is
+   stored in ascending tag-index order so iterating over it and prepending
+   yields decreasing tag-index order. *)
+
+let get_dead table lower final : dead_entry =
+  let key = (lower, final) in
+  try
+    ShapeFinalTbl.find table.dead_cache key
+  with Not_found ->
+    let info = table.info in
+    let n = Array.length info in
+    let dead_bits = Bytes.make n '\000' in
+    let dead_count = ref 0 in
+    let dead_tags = ref [] in
+    for i = 0 to n - 1 do
+      match info.(i) with
+      | Some (tag, bty) ->
+          if wt_dead lower final bty then begin
+            Bytes.unsafe_set dead_bits i '\001';
+            incr dead_count;
+            dead_tags := (i, tag) :: !dead_tags
+          end
+      | None ->
+          ()
+    done;
+    let entry = {
+      dead_bits;
+      dead_count = !dead_count;
+      dead_tags = List.rev !dead_tags;
+    } in
+    ShapeFinalTbl.add table.dead_cache key entry;
+    entry
+
 (* [wt_block env block] type-checks the block [block]. It returns a new block,
    where provably dead branches in [casetag] instructions have been removed. *)
 
@@ -765,11 +848,17 @@ and wt_casetag env branches : tagbranch list =
       assert (k <= length stack);
       let lower, upper = split stack k in
 
+      let { dead_bits; dead_count; dead_tags } =
+        get_dead env.table lower final
+      in
+
       (* Check the explicit branches. A branch whose body is [IDead `Dynamic]
          after this check is made implicit, for the sake of compactness. *)
       let explicit =
         trim (
-          Block.map_shared (wt_casetag_branch env lower upper final) branches
+          Block.map_shared
+            (wt_casetag_branch env lower upper final dead_bits)
+            branches
         )
       in
 
@@ -782,32 +871,42 @@ and wt_casetag env branches : tagbranch list =
          provably dead branches. It wants us to prove that we know what we
          are doing. *)
 
-      (* Because this loop is executed once per tag and per [casetag]
-         instruction, it is kept cheap: the tags are enumerated by scanning
-         the array [info]; the covered tags are recognized thanks to a mark;
-         and an implicit branch is examined by [wt_dead], which allocates no
-         memory. A covered tag necessarily exists (otherwise the call to
-         [wt_casetag_branch] above would have failed), so its code is a
-         valid index into the arrays [info] and [mark]. *)
+      (* Because this operation is executed once per [casetag] instruction,
+         we look up the cached dead-tag summary for [(lower, final)]. When
+         marking the covered tags in [branches], we count how many dead tags
+         are already covered; if all [dead_count] dead tags are covered (or
+         if [dead_count = 0]), we skip scanning for missing implicit dead
+         branches completely. Otherwise, we iterate only over [dead_tags]
+         (stored in ascending index order, so prepending produces decreasing
+         order of tags in front of [explicit], matching [complete]). A
+         covered tag necessarily exists (otherwise [wt_casetag_branch]
+         above would have failed), so its code is a valid index into [mark]
+         and [dead_bits]. *)
 
-      (* The new explicit branches are inserted in front of the list, in
-         decreasing order of tags; this is the order in which the function
-         [complete] would insert them. *)
-
-      let { info; mark; _ } = env.table in
-      let set c (TagSingle tag, _) = Bytes.set mark (Tag.encode tag) c in
-      List.iter (set marked) branches;
-      let accu = ref explicit in
-      for i = 0 to Array.length info - 1 do
-        match info.(i) with
-        | Some (tag, bty) ->
-            if Bytes.get mark i = unmarked && wt_dead lower final bty then
+      if dead_count = 0 then
+        explicit
+      else begin
+        let { mark; _ } = env.table in
+        let marked_dead = ref 0 in
+        List.iter (fun (TagSingle tag, _) ->
+          let idx = Tag.encode tag in
+          if Bytes.unsafe_get mark idx = unmarked then begin
+            Bytes.unsafe_set mark idx marked;
+            if Bytes.unsafe_get dead_bits idx <> '\000' then
+              incr marked_dead
+          end
+        ) branches;
+        let accu = ref explicit in
+        if !marked_dead < dead_count then
+          List.iter (fun (i, tag) ->
+            if Bytes.unsafe_get mark i = unmarked then
               accu := (TagSingle tag, IDead `Static) :: !accu
-        | None ->
-            ()
-      done;
-      List.iter (set unmarked) branches;
-      !accu
+          ) dead_tags;
+        List.iter (fun (TagSingle tag, _) ->
+          Bytes.unsafe_set mark (Tag.encode tag) unmarked
+        ) branches;
+        !accu
+      end
 
   | Constant tag ->
       (* This [ICaseTag] instruction inspects the [state] register,
@@ -821,10 +920,11 @@ and wt_casetag env branches : tagbranch list =
 (* [wt_casetag_branch] checks one explicit branch in an [ICaseTag]
    instruction. The current stack is [append lower upper], where [upper]
    represents the top [k] stack cells, and where [env.sync] is [Synced k].
-   [final] is the current final type. [tag] is the tag of interest. [block]
-   is the block that must be checked under a refined environment. *)
+   [final] is the current final type. [dead_bits] is the cached bitmask of
+   provably dead tags for [(lower, final)]. [branch] is the branch that must
+   be checked under a refined environment. *)
 
-and wt_casetag_branch env lower upper final branch : tagbranch =
+and wt_casetag_branch env lower upper final dead_bits branch : tagbranch =
 
   (* Both the stack type and the final type may be refined. The lower part
      of the stack is refined: we can take the meet (the conjunction) of the
@@ -835,14 +935,14 @@ and wt_casetag_branch env lower upper final branch : tagbranch =
   let (tagpat, block) = branch in
   let TagSingle tag = tagpat in
   let bty = wt_invariant env tag in
-  if wt_dead lower final bty then begin
+  if Bytes.unsafe_get dead_bits (Tag.encode tag) <> '\000' then begin
     (* A provably dead tag, due either to a mismatch of the stack shapes
        or a mismatch of the final types. Replace the body of this branch
        with a DEAD instruction. *)
     (* Once a branch has been found dead, it remains explicit, so it is
-       examined again every time the program is checked. This is why
-       [wt_dead] is used here. In a development build, we verify that it
-       agrees with [meet] and [Final.lub]. *)
+       examined again every time the program is checked. In a development
+       build, we verify that [dead_bits] agrees with [meet] and
+       [Final.lub]. *)
     assert (
       Profile.release ||
       match meet lower bty.stack, Final.lub final bty.final with
@@ -867,7 +967,7 @@ and wt_casetag_branch env lower upper final branch : tagbranch =
         if block' == block then branch else (tagpat, block')
     | None, _
     | _, None ->
-        (* [wt_dead] agrees with [meet] and [Final.lub]. *)
+        (* [dead_bits] agrees with [meet] and [Final.lub]. *)
         assert false
 
 (* [wt] checks a program. *)
